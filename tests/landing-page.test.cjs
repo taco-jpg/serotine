@@ -63,12 +63,14 @@ test("unique targets, keyboard skip link and real non-prefetching app routes", (
   for (const link of find("a")) {
     assert.notEqual(link.props.href, "#")
     if (link.props.href.startsWith("#")) assert.ok(ids.includes(link.props.href.slice(1)))
-    if (link.props.href.startsWith("/")) assert.ok(["/", "/login"].includes(link.props.href))
-    if (link.props.href === "/login") assert.equal(link.props.prefetch, false)
+    if (link.props.href.startsWith("/")) assert.ok(["/", "/login", "/chat"].includes(link.props.href))
+    if (["/login", "/chat"].includes(link.props.href)) assert.equal(link.props.prefetch, false)
     if (link.props.target === "_blank") { assert.match(link.props.rel, /noopener/); assert.match(link.props.rel, /noreferrer/) }
   }
-  // Header, hero and closing entries; each is a real, non-prefetching route.
-  assert.equal(find("a").filter(e => e.props.href === "/login").length, 3)
+  // "Open app" goes straight to /chat, which sends anyone without an identity
+  // to /login; the hero and closing entries start at /login.
+  assert.deepEqual(find("a").filter(e => e.props.href === "/chat").map(e => e.text), ["Open app"])
+  assert.equal(find("a").filter(e => e.props.href === "/login").length, 2)
   assert.ok(find("a").some(e => e.text === "Skip to content" && e.props.href === "#main"))
 })
 

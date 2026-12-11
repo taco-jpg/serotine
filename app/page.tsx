@@ -40,7 +40,7 @@ export default function LandingPage() {
           <a href="#things-to-know">Limits</a>
           <a href={repository} target="_blank" rel="noopener noreferrer">Source <Arrow direction="diagonal" /></a>
         </nav>
-        <div className={styles.headerActions}><ThemeControl /><Button asChild variant="outline" className={styles.headerEntry}><Link prefetch={false} href="/login">Open app</Link></Button></div>
+        <div className={styles.headerActions}><ThemeControl /><Button asChild variant="outline" className={styles.headerEntry}><Link prefetch={false} href="/chat">Open app</Link></Button></div>
       </header>
       <main id="main" tabIndex={-1}>
         <section className={styles.story} data-story aria-labelledby="hero-title">

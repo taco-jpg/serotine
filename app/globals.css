@@ -11,9 +11,12 @@
   --type-caption: 0.75rem;
   --type-body: 0.875rem;
   --type-title: 1.25rem;
-  --radius-control: 0.25rem;
-  --radius-surface: 0.5rem;
-  --surface-shadow: 0 12px 32px -24px color-mix(in srgb, var(--foreground) 28%, transparent);
+  --radius-control: 0.625rem;
+  --radius-surface: 1rem;
+  --radius-bubble: 1.125rem;
+  --radius-bubble-joined: 0.375rem;
+  --surface-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 6%, transparent), 0 24px 48px -20px color-mix(in srgb, var(--foreground) 30%, transparent);
+  --float-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 8%, transparent), 0 8px 24px -8px color-mix(in srgb, var(--foreground) 28%, transparent);
   --motion-feedback: 120ms;
   --motion-enter: 160ms;
   --motion-list: 200ms;
@@ -45,7 +48,7 @@
   --chart-3: #2a3d1b;
   --chart-4: #698353;
   --chart-5: #95a785;
-  --radius: 0.375rem;
+  --radius: 0.625rem;
   --sidebar: #dfe7d2;
   --sidebar-foreground: #171b14;
   --sidebar-primary: #3c5f22;
@@ -102,7 +105,7 @@
 }
 
 @theme inline {
-  --font-sans: ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-serif: ui-serif, Georgia, serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --color-background: var(--background);
@@ -274,6 +277,7 @@
   font-family: inherit;
 }
 
+@layer components {
 [data-slot="button"], [data-slot="input"], [data-slot="textarea"],
 [data-slot="dropdown-menu-item"], [data-slot="select-item"],
 .chat-shell a, .chat-shell button {
@@ -294,6 +298,7 @@
   animation-duration: var(--motion-enter);
   animation-timing-function: var(--motion-ease);
 }
+}
 @keyframes product-disclose { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 /* Mounted only when these controls become visible, never on route replacement. */
 .chat-shell [role="search"], .chat-shell #message-tools:not(.hidden),
@@ -302,3 +307,10 @@
   :root { --motion-feedback: 0ms; --motion-enter: 0ms; --motion-list: 0ms; --motion-panel: 0ms; --motion-modal: 0ms; }
   *, *::before, *::after { animation-iteration-count: 1 !important; }
 }
+
+/* A newly arrived message rises into place; transform only, so list measurement is unaffected. */
+@keyframes message-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+.message-enter { animation: message-in 280ms var(--motion-ease) both; }

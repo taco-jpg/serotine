@@ -53,11 +53,11 @@ function ConversationCallHistory({ owner, conversationId }: { owner: string; con
   }, [owner, conversationId])
   const error = actionError || loadError
   if (!rows.length && !error) return null
-  return <details className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-muted-foreground" data-call-history>
+  return <details className="mb-3 rounded-xl border border-border/70 px-3 py-2 text-xs text-muted-foreground" data-call-history>
     <summary className="cursor-pointer py-1 font-medium">Call history{rows.length ? ` (${rows.length})` : ""}</summary>
     {error && <p role="alert" className="py-2">{error}</p>}
-    <ul className="mt-1 divide-y divide-border">
-      {rows.slice(0, limit).map(row => <li key={row.id} className="flex min-w-0 items-center gap-2 py-1.5">
+    <ul className="mt-1 divide-y divide-border/70">
+      {rows.slice(0, limit).map(row => <li key={row.id} className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5">
         {row.mode === "video" ? <Video className="size-4 shrink-0" aria-hidden /> : <Phone className="size-4 shrink-0" aria-hidden />}
         <div className="min-w-0 flex-1">
           <p>{row.direction === "incoming" ? "Incoming" : "Outgoing"} {row.mode === "video" ? "video" : "voice"} call · {summary(row)}</p>

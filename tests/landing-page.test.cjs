@@ -67,7 +67,8 @@ test("unique targets, keyboard skip link and real non-prefetching app routes", (
     if (link.props.href === "/login") assert.equal(link.props.prefetch, false)
     if (link.props.target === "_blank") { assert.match(link.props.rel, /noopener/); assert.match(link.props.rel, /noreferrer/) }
   }
-  assert.equal(find("a").filter(e => e.props.href === "/login").length, 2)
+  // Header, hero and closing entries; each is a real, non-prefetching route.
+  assert.equal(find("a").filter(e => e.props.href === "/login").length, 3)
   assert.ok(find("a").some(e => e.text === "Skip to content" && e.props.href === "#main"))
 })
 

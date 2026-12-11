@@ -92,7 +92,7 @@ export function enhanceLanding(root: HTMLElement): () => void {
       "--px": `${px}px`, "--py": `${py}px`,
     }
     for (const [key, value] of Object.entries(values)) story!.style.setProperty(key, String(value))
-    const caption = active ? "A little room, for you." : p < .25 ? "A thought, on its way." : p < .65 ? "A little distance between." : "And then, a conversation."
+    const caption = active ? "This demo stays on this page." : p < .25 ? "Written on your device." : p < .65 ? "Sealed before it leaves." : "Delivered. Only Mara can open it."
     if (edge!.textContent !== caption) edge!.textContent = caption
     const reveal = moving() ? ease((window.innerHeight * .92 - endBox.top) / (window.innerHeight * .6)) : 1
     continuation!.style.setProperty("--reveal", String(reveal))
@@ -144,7 +144,7 @@ export function enhanceLanding(root: HTMLElement): () => void {
 
   function clearRoom(announce = false) {
     count = 0; log!.replaceChildren(); form!.reset()
-    status!.textContent = announce ? "A fresh page." : ""
+    status!.textContent = announce ? "Cleared. Start fresh." : ""
     fields!.disabled = false; viewport!.scrollTop = 0
     echo!.textContent = defaultEcho; echoCaption!.textContent = defaultEchoCaption
   }
@@ -160,12 +160,12 @@ export function enhanceLanding(root: HTMLElement): () => void {
     if (disposed || !room!.open) return
     const text = note!.value.trim().slice(0, MAX_NOTE_LENGTH)
     if (!text) { status!.textContent = "A word or two is enough."; note!.focus({ preventScroll: true }); return }
-    if (count >= MAX_DEMO_NOTES) { status!.textContent = "This little room is full. Start again for a fresh page."; return }
+    if (count >= MAX_DEMO_NOTES) { status!.textContent = "That’s the limit for this demo. Start again to clear it."; return }
     const nearBottom = viewport!.scrollHeight - viewport!.clientHeight - viewport!.scrollTop < 48
-    append("You", text); append("Room · scripted", replyFor(text, count)); count++
+    append("You", text); append("Scripted reply", replyFor(text, count)); count++
     note!.value = ""
     echo!.textContent = text; echoCaption!.textContent = "Your note, still only on this page."
-    status!.textContent = count === MAX_DEMO_NOTES ? "This little room is full. Start again for a fresh page." : "Note added. Your words continue further down the page."
+    status!.textContent = count === MAX_DEMO_NOTES ? "That’s the limit for this demo. Start again to clear it." : "Added. Your note also waits at the end of this page."
     if (nearBottom) viewport!.scrollTop = viewport!.scrollHeight
     note!.focus({ preventScroll: true })
   }

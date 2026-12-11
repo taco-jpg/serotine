@@ -13,12 +13,12 @@ export function DirectDelivery({ messaging, conversationId, privateMode }: { mes
   const picker = useRef<HTMLInputElement>(null)
   useEffect(() => () => { transfer.current?.abort() }, [conversationId])
   const act = async (action: () => Promise<unknown>) => { setBusy(true); setError(""); try { await action() } catch (cause) { setError(cause instanceof Error ? cause.message : "Direct setup failed.") } finally { setBusy(false) } }
-  return <div className="border-b border-border px-4 py-2 text-xs">
+  return <div className="border-b border-border/70 bg-card/40 px-4 py-1.5 text-xs text-muted-foreground sm:px-6">
     <details>
-      <summary className="cursor-pointer py-1">Delivery: {mode === "direct-only" ? "Force P2P" : "Encrypted relay"}</summary>
-      <p className="my-2 max-w-2xl leading-6">{DIRECT_NOTICE}</p>
-      <p className="mb-2 text-muted-foreground">Earlier relay traffic remains earlier traffic. Switching modes does not resend pending direct messages. Force P2P supports text and files up to 2 MiB; polls, edits, pins, voice recording and server file tools are unavailable.</p>
-      {mode === "relay" ? <><label className="mb-2 flex items-start gap-2"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />I understand online-only delivery and network address sharing.</label><Button size="sm" disabled={!consent || busy} onClick={() => void act(() => messaging.setDeliveryMode(conversationId, "direct-only"))}>Enable Force P2P</Button></>
+      <summary className="cursor-pointer select-none py-1 font-medium hover:text-foreground marker:text-muted-foreground">Delivery: {mode === "direct-only" ? "Force P2P" : "Encrypted relay"}</summary>
+      <p className="my-2 max-w-2xl leading-relaxed">{DIRECT_NOTICE}</p>
+      <p className="mb-2 leading-relaxed text-muted-foreground">Earlier relay traffic remains earlier traffic. Switching modes does not resend pending direct messages. Force P2P supports text and files up to 2 MiB; polls, edits, pins, voice recording and server file tools are unavailable.</p>
+      {mode === "relay" ? <><label className="mb-2 flex items-start gap-2"><input type="checkbox" className="accent-primary" checked={consent} onChange={event => setConsent(event.target.checked)} />I understand online-only delivery and network address sharing.</label><Button size="sm" disabled={!consent || busy} onClick={() => void act(() => messaging.setDeliveryMode(conversationId, "direct-only"))}>Enable Force P2P</Button></>
         : <Button size="sm" variant="outline" disabled={busy || progress !== null} onClick={() => void act(() => messaging.setDeliveryMode(conversationId, "relay"))}>Use encrypted relay for new messages</Button>}
     </details>
     {mode === "direct-only" && <div className="mt-2 flex flex-wrap items-center gap-2">

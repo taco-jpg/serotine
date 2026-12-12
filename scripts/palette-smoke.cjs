@@ -83,12 +83,15 @@ async function main() {
     await page.locator(`#message-${messageId}`).waitFor()
 
     const preferences = target => target.evaluate(key => JSON.parse(localStorage.getItem(key)), paletteKey)
-    async function applied(target, id, mode, background) {
-      await target.waitForFunction(({ id, mode, background }) => {
+    // Presets share neutral grounds and differ by accent, so a preset is checked
+    // by its --primary; custom palettes are checked by their --background.
+    async function applied(target, id, mode, expected) {
+      const [token, value] = Array.isArray(expected) ? expected : ['--background', expected]
+      await target.waitForFunction(({ id, mode, token, value }) => {
         const root = document.documentElement
         return root.dataset.palette === id && root.classList.contains(mode) && root.style.colorScheme === mode
-          && (!background || getComputedStyle(root).getPropertyValue('--background').trim().toLowerCase() === background)
-      }, { id, mode, background })
+          && (!value || getComputedStyle(root).getPropertyValue(token).trim().toLowerCase() === value)
+      }, { id, mode, token, value })
       const chrome = await target.evaluate(() => ({ expected: getComputedStyle(document.documentElement).getPropertyValue('--theme-chrome').trim().toLowerCase(), actual: [...document.querySelectorAll('meta[name="theme-color"]')].map(node => node.content.toLowerCase()) }))
       assert.ok(chrome.actual.length && chrome.actual.every(color => color === chrome.expected), 'browser chrome follows the applied palette')
     }
@@ -128,21 +131,21 @@ async function main() {
     let dialog = await openPalettes()
     await dialog.getByRole('button', { name: 'Forest', exact: true }).click()
     await dialog.getByRole('button', { name: 'Done', exact: true }).click()
-    await applied(page, 'forest', 'light', '#e4f5eb')
+    await applied(page, 'forest', 'light', ['--primary', '#15803d'])
     await chooseMode(page, 'Dark')
-    await applied(page, 'forest', 'dark', '#061a13')
+    await applied(page, 'forest', 'dark', ['--primary', '#4ade80'])
     await page.reload(); await message.waitFor()
-    await applied(page, 'forest', 'dark', '#061a13')
+    await applied(page, 'forest', 'dark', ['--primary', '#4ade80'])
     await chooseMode(page, 'System')
-    await applied(page, 'forest', 'light', '#e4f5eb')
+    await applied(page, 'forest', 'light', ['--primary', '#15803d'])
     await page.emulateMedia({ colorScheme: 'dark' })
-    await applied(page, 'forest', 'dark', '#061a13')
+    await applied(page, 'forest', 'dark', ['--primary', '#4ade80'])
     await chooseMode(page, 'Dark')
     const second = await context.newPage()
     await second.goto(chatUrl)
     await second.getByRole('textbox', { name: 'Message', exact: true }).waitFor()
     dialog = await openPalettes()
-    for (const [name, id, background] of [['Lavender', 'lavender', '#1c0c30'], ['Rose', 'rose', '#2a0c1b'], ['Monochrome', 'monochrome', '#101010'], ['Ocean', 'ocean', '#071630']]) {
+    for (const [name, id, background] of [['Lavender', 'lavender', ['--primary', '#b69cff']], ['Rose', 'rose', ['--primary', '#ff8fab']], ['Monochrome', 'monochrome', ['--primary', '#f4f4f5']], ['Ocean', 'ocean', ['--primary', '#2dd4bf']]]) {
       await dialog.getByRole('button', { name, exact: true }).click()
       await applied(page, id, 'dark', background)
       await applied(second, id, 'dark', background)
@@ -172,7 +175,7 @@ async function main() {
     await dialog.getByRole('button', { name: 'New theme', exact: true }).click()
     await customize()
     await noOverflow('editor-desktop')
-    await applied(page, 'ocean', 'dark', '#071630')
+    await applied(page, 'ocean', 'dark', ['--primary', '#2dd4bf'])
     assert.deepEqual(await preferences(page), beforeDraft, 'draft changes do not persist before saving')
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     assert.deepEqual(await preferences(page), beforeDraft, 'cancel discards the draft')
@@ -262,7 +265,7 @@ async function main() {
     console.log('PASS readable recovery, 390px/320px picker/editor, reset, invalid/valid imports and deletion')
 
     await dialog.getByRole('button', { name: 'Forest', exact: true }).click()
-    await applied(page, 'forest', 'dark', '#061a13')
+    await applied(page, 'forest', 'dark', ['--primary', '#4ade80'])
     await page.evaluate(key => {
       const original = Storage.prototype.setItem
       window.restorePaletteStorage = () => { Storage.prototype.setItem = original }
@@ -273,7 +276,7 @@ async function main() {
     }, paletteKey)
     await dialog.getByRole('button', { name: 'Ocean', exact: true }).click()
     await dialog.getByRole('alert').waitFor()
-    await applied(page, 'forest', 'dark', '#061a13')
+    await applied(page, 'forest', 'dark', ['--primary', '#4ade80'])
     await dialog.getByRole('button', { name: 'Restore default palette', exact: true }).click()
     await applied(page, 'default', 'dark')
     assert.equal((await preferences(page)).selectedId, 'forest', 'failed storage writes preserve the saved preference')

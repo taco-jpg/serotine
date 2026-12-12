@@ -159,10 +159,10 @@ async function main() {
     }
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(origin)
-    await page.locator('[data-room] summary').click()
-    await page.getByRole('textbox', { name: 'Your note', exact: true }).fill('Hello from the local demo')
-    await page.getByRole('button', { name: 'Send demo note', exact: true }).click()
-    await page.getByRole('log', { name: 'Demo conversation', exact: true }).getByText('Hello from the local demo', { exact: true }).waitFor()
+    const sealBefore = await page.locator('[data-seal-output]').textContent()
+    await page.getByRole('textbox', { name: 'You write', exact: true }).fill('Hello from the local demo')
+    await page.waitForFunction(previous => document.querySelector('[data-seal-output]').textContent !== previous, sealBefore)
+    assert.ok(!(await page.locator('[data-seal-output]').textContent()).includes('Hello'))
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
     await page.screenshot({ path: path.join(artifacts, 'landing-phone.png'), fullPage: true, animations: 'disabled', style: 'nextjs-portal { display: none; }' })
     await page.goto(`${origin}/chat/${bob.publicKey}`)
@@ -172,7 +172,7 @@ async function main() {
     await page.getByRole('complementary', { name: 'Inbox', exact: true }).waitFor()
     await page.screenshot({ path: path.join(artifacts, 'inbox-phone.png'), fullPage: true, animations: 'disabled', style: 'nextjs-portal { display: none; }' })
     assert.deepEqual(errors, [])
-    console.log(`PASS shared light/dark/custom themes, local demo and mobile navigation; artifacts: ${artifacts}`)
+    console.log(`PASS shared light/dark/custom themes, seal demo and mobile navigation; artifacts: ${artifacts}`)
   } catch (error) {
     if (page) {
       fs.writeFileSync(path.join(artifacts, 'failure-dom.txt'), await page.locator('body').innerText().catch(() => 'Page unavailable'))

@@ -9,6 +9,6 @@ export function MessageText({ content, query }: { content: string; query: string
   const pattern = literalSearch(query)
   if (!pattern) return <>{content}</>
   return <>{content.split(pattern).map((part, index) => index % 2
-    ? <mark key={index} className="rounded-md bg-amber-200 text-zinc-950">{part}</mark>
+    ? <mark key={index} className="rounded-md bg-primary/15 text-foreground ring-1 ring-primary/25">{part}</mark>
     : <Fragment key={index}>{part}</Fragment>)}</>
 }

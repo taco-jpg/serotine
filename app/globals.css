@@ -1,10 +1,15 @@
+/* Layer order for the Astryx parts of the landing page: Tailwind utilities
+ * still win over Astryx component styles, and Astryx beats the base reset. */
+@layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
 @import "tailwindcss";
 @import "tw-animate-css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  /* Shared structure and motion: palettes may change colors, never geometry. */
+  /* Shared structure and motion: palettes may change colors, never geometry.
+   * The colors below are themeVariables() of the default palette in
+   * lib/themes.ts; tests/themes.test.cjs fails if the two drift apart. */
   --space-unit: 0.25rem;
   --content-reading: 68ch;
   --content-wide: 77.5rem;
@@ -24,84 +29,84 @@
   --motion-modal: 180ms;
   --motion-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
   /* Canvas, raised surfaces, and sidebar remain distinct in both themes. */
-  --background: #eeefe7;
-  --foreground: #171b14;
-  --card: #f6f7ef;
-  --card-foreground: #171b14;
-  --popover: #f6f7ef;
-  --popover-foreground: #171b14;
-  --primary: #3c5f22;
+  --background: #f7f7f8;
+  --foreground: #18181b;
+  --card: #ffffff;
+  --card-foreground: #18181b;
+  --popover: #ffffff;
+  --popover-foreground: #18181b;
+  --primary: #1d4ed8;
   --primary-foreground: #ffffff;
-  --secondary: #e6e8e0;
-  --secondary-foreground: #171b14;
-  --muted: #e6e8e0;
-  --muted-foreground: #5d6655;
-  --accent: #d1d9c6;
-  --accent-foreground: #3c5f22;
+  --secondary: #efefef;
+  --secondary-foreground: #18181b;
+  --muted: #efefef;
+  --muted-foreground: #5f5f68;
+  --accent: #d2dcf7;
+  --accent-foreground: #1d4ed8;
   --destructive: #b91c1c;
   --destructive-foreground: #ffffff;
-  --border: #d0d1c9;
-  --input: #c3c5bd;
-  --ring: #3c5f22;
-  --chart-1: #3c5f22;
-  --chart-2: #334e1f;
-  --chart-3: #2a3d1b;
-  --chart-4: #698353;
-  --chart-5: #95a785;
+  --border: #d8d8d9;
+  --input: #cacacc;
+  --ring: #1d4ed8;
+  --chart-1: #1d4ed8;
+  --chart-2: #1c41a9;
+  --chart-3: #1b337a;
+  --chart-4: #5478e0;
+  --chart-5: #8aa3e8;
   --radius: 0.625rem;
-  --sidebar: #dfe7d2;
-  --sidebar-foreground: #171b14;
-  --sidebar-primary: #3c5f22;
+  --sidebar: #f0f0f2;
+  --sidebar-foreground: #18181b;
+  --sidebar-primary: #1d4ed8;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #b8c6a8;
+  --sidebar-accent: #bdc9ec;
   --sidebar-accent-foreground: #000000;
-  --sidebar-border: #c3cab7;
-  --sidebar-ring: #3c5f22;
-  --message-incoming: #f3f4ec;
-  --message-incoming-foreground: #171b14;
-  --message-outgoing: #d5ebba;
-  --message-outgoing-foreground: #233019;
-  --theme-chrome: #eeefe7;
+  --sidebar-border: #d2d2d4;
+  --sidebar-ring: #1d4ed8;
+  --message-incoming: #ffffff;
+  --message-incoming-foreground: #18181b;
+  --message-outgoing: #dbe6fe;
+  --message-outgoing-foreground: #172554;
+  --theme-chrome: #f7f7f8;
 }
 
 .dark {
-  --background: #0b0e0b;
-  --foreground: #eeefe7;
-  --card: #131812;
-  --card-foreground: #eeefe7;
-  --popover: #131812;
-  --popover-foreground: #eeefe7;
-  --primary: #ccff89;
+  --background: #0e0e10;
+  --foreground: #f4f4f5;
+  --card: #18181b;
+  --card-foreground: #f4f4f5;
+  --popover: #18181b;
+  --popover-foreground: #f4f4f5;
+  --primary: #7aa2ff;
   --primary-foreground: #000000;
-  --secondary: #222721;
-  --secondary-foreground: #eeefe7;
-  --muted: #222721;
-  --muted-foreground: #a1aa99;
-  --accent: #38462a;
-  --accent-foreground: #ccff89;
+  --secondary: #27272a;
+  --secondary-foreground: #f4f4f5;
+  --muted: #27272a;
+  --muted-foreground: #a1a1aa;
+  --accent: #2c3449;
+  --accent-foreground: #7aa2ff;
   --destructive: #fb7185;
   --destructive-foreground: #000000;
-  --border: #2b2e2a;
-  --input: #383b37;
-  --ring: #ccff89;
-  --chart-1: #ccff89;
-  --chart-2: #d5fba1;
-  --chart-3: #ddf7b8;
-  --chart-4: #9cc36a;
-  --chart-5: #6c874a;
-  --sidebar: #17200e;
-  --sidebar-foreground: #eeefe7;
-  --sidebar-primary: #ccff89;
+  --border: #2e2e30;
+  --input: #3c3c3e;
+  --ring: #7aa2ff;
+  --chart-1: #7aa2ff;
+  --chart-2: #99b7fd;
+  --chart-3: #b7cbfa;
+  --chart-4: #5f7dc3;
+  --chart-5: #445888;
+  --sidebar: #131315;
+  --sidebar-foreground: #f4f4f5;
+  --sidebar-primary: #7aa2ff;
   --sidebar-primary-foreground: #000000;
-  --sidebar-accent: #42562c;
-  --sidebar-accent-foreground: #ccff89;
-  --sidebar-border: #353d2c;
-  --sidebar-ring: #ccff89;
-  --message-incoming: #171d14;
-  --message-incoming-foreground: #eeefe7;
-  --message-outgoing: #30411d;
-  --message-outgoing-foreground: #eff5e7;
-  --theme-chrome: #0b0e0b;
+  --sidebar-accent: #2c354d;
+  --sidebar-accent-foreground: #7aa2ff;
+  --sidebar-border: #333334;
+  --sidebar-ring: #7aa2ff;
+  --message-incoming: #1f1f23;
+  --message-incoming-foreground: #f4f4f5;
+  --message-outgoing: #1e3166;
+  --message-outgoing-foreground: #eef3ff;
+  --theme-chrome: #0e0e10;
 }
 
 @theme inline {

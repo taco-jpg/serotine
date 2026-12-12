@@ -93,3 +93,24 @@ test('invalid or executable-looking imports fail without changing current prefer
   assert.throws(() => normalizeCustomTheme({ ...custom(), light: Object.assign(Object.create({ accent: '#ffffff' }), {}) }))
   assert.deepEqual(prefs, before)
 })
+
+test('globals.css carries exactly the default palette in both modes', () => {
+  const css = fs.readFileSync(path.join(__dirname, '../app/globals.css'), 'utf8')
+  const block = selector => {
+    const start = css.indexOf(`${selector} {`)
+    assert.ok(start >= 0, `${selector} block exists`)
+    return css.slice(start, css.indexOf('\n}', start))
+  }
+  const declared = text => Object.fromEntries([...text.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6});/g)]
+    .map(([, name, value]) => [name, value.toLowerCase()]))
+  const fallback = PRESET_THEMES.find(theme => theme.id === DEFAULT_THEME_ID)
+  for (const [selector, mode] of [[':root', 'light'], ['.dark', 'dark']]) {
+    const tokens = declared(block(selector))
+    for (const [name, value] of Object.entries(themeVariables(fallback[mode]))) {
+      assert.equal(tokens[name], value, `${selector} ${name} matches the default ${mode} palette`)
+    }
+  }
+  const layout = fs.readFileSync(path.join(__dirname, '../app/layout.tsx'), 'utf8')
+  assert.match(layout, new RegExp(`light\\)", color: "${fallback.light.background}"`))
+  assert.match(layout, new RegExp(`dark\\)", color: "${fallback.dark.background}"`))
+})

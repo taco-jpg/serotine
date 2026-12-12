@@ -44,26 +44,27 @@ function preset(id: string, name: string, light: string[], dark: string[]): Colo
 }
 
 export const PRESET_THEMES: ColorTheme[] = [
-  // Each palette carries its hue through the canvas, sidebar, and conversation.
-  // Keep the default colors and derived tokens in sync with globals.css.
+  // One neutral system for every palette: zinc greys for the canvas, surfaces
+  // and sidebar; a palette changes only the accent and the outgoing bubble.
+  // globals.css holds themeVariables() of the default; tests keep them equal.
   preset('default', 'Default',
-    ['#eeefe7', '#171b14', '#f6f7ef', '#dfe7d2', '#3c5f22', '#5d6655', '#f3f4ec', '#171b14', '#d5ebba', '#233019'],
-    ['#0b0e0b', '#eeefe7', '#131812', '#17200e', '#ccff89', '#a1aa99', '#171d14', '#eeefe7', '#30411d', '#eff5e7']),
+    ['#f7f7f8', '#18181b', '#ffffff', '#f0f0f2', '#1d4ed8', '#5f5f68', '#ffffff', '#18181b', '#dbe6fe', '#172554'],
+    ['#0e0e10', '#f4f4f5', '#18181b', '#131315', '#7aa2ff', '#a1a1aa', '#1f1f23', '#f4f4f5', '#1e3166', '#eef3ff']),
   preset('forest', 'Forest',
-    ['#e4f5eb', '#102d21', '#f4fcf7', '#c7ead5', '#075b38', '#3e6351', '#effbf3', '#102d21', '#ace1c2', '#103b26'],
-    ['#061a13', '#e3fff0', '#0c2b20', '#073424', '#64f5ae', '#9accb1', '#103d2b', '#e3fff0', '#155738', '#e7fff0']),
+    ['#f7f7f8', '#18181b', '#ffffff', '#f0f0f2', '#15803d', '#5f5f68', '#ffffff', '#18181b', '#dcfce7', '#14532d'],
+    ['#0e0e10', '#f4f4f5', '#18181b', '#131315', '#4ade80', '#a1a1aa', '#1f1f23', '#f4f4f5', '#143d26', '#ecfdf3']),
   preset('ocean', 'Ocean',
-    ['#e5efff', '#132849', '#f4f8ff', '#c9ddff', '#164aa6', '#435c82', '#edf4ff', '#132849', '#b3d1ff', '#12376b'],
-    ['#071630', '#e9f2ff', '#10264a', '#0c2145', '#86c3ff', '#a2b9dc', '#15325a', '#e9f2ff', '#1d467c', '#f0f7ff']),
+    ['#f7f7f8', '#18181b', '#ffffff', '#f0f0f2', '#0f766e', '#5f5f68', '#ffffff', '#18181b', '#ccfbf1', '#134e4a'],
+    ['#0e0e10', '#f4f4f5', '#18181b', '#131315', '#2dd4bf', '#a1a1aa', '#1f1f23', '#f4f4f5', '#113f3c', '#effefb']),
   preset('lavender', 'Lavender',
-    ['#f1eaff', '#2e1746', '#fbf6ff', '#e2d1fa', '#643198', '#6a507f', '#f6edff', '#2e1746', '#d4b8f0', '#3c1e55'],
-    ['#1c0c30', '#f5eaff', '#2c1446', '#321850', '#d5adff', '#bca3d8', '#392057', '#f5eaff', '#532d7b', '#fbf2ff']),
+    ['#f7f7f8', '#18181b', '#ffffff', '#f0f0f2', '#6d28d9', '#5f5f68', '#ffffff', '#18181b', '#ede9fe', '#2e1065'],
+    ['#0e0e10', '#f4f4f5', '#18181b', '#131315', '#b69cff', '#a1a1aa', '#1f1f23', '#f4f4f5', '#2e1f5e', '#f5f3ff']),
   preset('rose', 'Rose',
-    ['#fff0f5', '#4b1730', '#fff8fb', '#f8d2e2', '#94234e', '#80516b', '#fff1f7', '#4b1730', '#f5b9d0', '#5e1936'],
-    ['#2a0c1b', '#ffedf4', '#40142a', '#49132e', '#ff9bc6', '#d4a2b9', '#511c36', '#ffedf4', '#702446', '#fff0f6']),
+    ['#f7f7f8', '#18181b', '#ffffff', '#f0f0f2', '#be123c', '#5f5f68', '#ffffff', '#18181b', '#ffe4e6', '#4c0519'],
+    ['#0e0e10', '#f4f4f5', '#18181b', '#131315', '#ff8fab', '#a1a1aa', '#1f1f23', '#f4f4f5', '#4a1424', '#fff1f2']),
   preset('monochrome', 'Monochrome',
-    ['#ededed', '#171717', '#fafafa', '#dadada', '#242424', '#575757', '#ffffff', '#171717', '#bfbfbf', '#151515'],
-    ['#101010', '#f7f7f7', '#1c1c1c', '#242424', '#f5f5f5', '#b7b7b7', '#292929', '#f7f7f7', '#454545', '#ffffff']),
+    ['#f7f7f8', '#18181b', '#ffffff', '#f0f0f2', '#18181b', '#5f5f68', '#ffffff', '#18181b', '#e4e4e7', '#18181b'],
+    ['#0e0e10', '#f4f4f5', '#18181b', '#131315', '#f4f4f5', '#a1a1aa', '#1f1f23', '#f4f4f5', '#3f3f46', '#fafafa']),
 ]
 
 const hexColor = /^#[\da-f]{6}$/i
@@ -106,7 +107,7 @@ function readColors(value: unknown, fallback: ThemeColors, label: string): Theme
     if (!own(input, key)) continue
     const color = input[key]
     if (typeof color !== 'string' || !hexColor.test(color)) {
-      throw new Error(`${label}.${key} must be a six-digit hex color, such as #ccff89.`)
+      throw new Error(`${label}.${key} must be a six-digit hex color, such as #1d4ed8.`)
     }
     colors[key] = color.toLowerCase()
   }

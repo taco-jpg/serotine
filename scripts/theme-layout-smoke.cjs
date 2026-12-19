@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process')
 const http = require('node:http')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
+const { localBrowserEnvironment } = require('./local-browser-support.cjs')
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3111'
 assert.match(port, /^\d+$/)
@@ -28,8 +29,9 @@ async function main() {
   const baseline = process.argv.includes('--baseline')
   const artifacts = process.env.SEROTINE_BROWSER_ARTIFACTS || fs.mkdtempSync('/tmp/serotine-theme-layout-')
   fs.mkdirSync(artifacts, { recursive: true })
+  const env = await localBrowserEnvironment(root, artifacts)
   const logPath = path.join(artifacts, 'server.log'), log = fs.openSync(logPath, 'w')
-  const server = spawn(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), ...(process.env.SEROTINE_SERVER_MODE === 'production' ? ['start'] : ['dev', '--webpack']), '--port', port, '--hostname', '127.0.0.1'], { cwd: root, stdio: ['ignore', log, log] })
+  const server = spawn(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), ...(process.env.SEROTINE_SERVER_MODE === 'production' ? ['start'] : ['dev', '--webpack']), '--port', port, '--hostname', '127.0.0.1'], { cwd: root, env, stdio: ['ignore', log, log] })
   let browser
   try {
     let ready = false
@@ -195,11 +197,15 @@ async function main() {
           const event = kind === 'paste' ? new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true })
           target.dispatchEvent(event)
         }, { kind, name })
-        await page.locator('footer').getByText(name, { exact: false }).waitFor()
-        await page.getByRole('button', { name: 'Send file', exact: true }).waitFor()
+        const composer = page.getByRole('form', { name: 'Message composer', exact: true })
+        const pending = composer.getByRole('list', { name: 'Pending attachments', exact: true })
+        const send = composer.getByRole('button', { name: 'Send message', exact: true })
+        await pending.getByText(name, { exact: true }).waitFor()
+        await composer.locator('button[aria-label="Send message"]:enabled').waitFor()
         assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false', `${kind} works with tools closed`)
-        await page.locator('footer').getByRole('button', { name: 'Remove', exact: true }).click()
-        await page.getByRole('button', { name: 'Send file', exact: true }).waitFor({ state: 'hidden' })
+        await pending.getByRole('button', { name: `Remove ${name}`, exact: true }).click()
+        await pending.waitFor({ state: 'hidden' })
+        assert.equal(await send.isDisabled(), true, 'removing the only attachment leaves an empty composer')
       }
       console.log('PASS compact composer, textarea expansion/recovery, grouped timestamps, full message time, toolbar access and closed-toolbar paste/drop')
       await chooseTheme(page, 'Light')
@@ -224,6 +230,8 @@ async function main() {
       console.log('PASS light/dark persistence, explicit override, system selection and live OS theme changes')
 
       const inbox = page.getByRole('complementary', { name: 'Inbox', exact: true })
+      const expandedWidth = (await inbox.boundingBox()).width
+      assert.equal(expandedWidth, 336, 'the 1280px viewport has a 21rem sidebar')
       await inbox.getByRole('button', { name: 'Collapse sidebar', exact: true }).click()
       await page.waitForFunction(() => document.querySelector('#serotine-sidebar').getBoundingClientRect().width === 64)
       assert.equal(await page.evaluate(() => localStorage.getItem('serotine_sidebar_collapsed')), 'true')
@@ -258,7 +266,7 @@ async function main() {
       await inbox.locator(`a[href="/chat/${owner.publicKey}"]:visible`).click()
       await message.waitFor()
       await inbox.getByRole('button', { name: 'Expand sidebar', exact: true }).click()
-      await page.waitForFunction(() => document.querySelector('#serotine-sidebar').getBoundingClientRect().width === 264)
+      await page.waitForFunction(width => document.querySelector('#serotine-sidebar').getBoundingClientRect().width === width, expandedWidth)
       console.log('PASS sidebar collapse, rail actions/navigation, persisted preference and expansion')
 
       await message.fill('Browser sent theme check')
@@ -299,7 +307,13 @@ async function main() {
       await localOnly(phoneContext)
       const phone = await phoneContext.newPage()
       phone.on('pageerror', error => errors.push(error.message))
+      // This storage snapshot includes the last open chat. Let navigation finish
+      // before testing the inbox so we never target the transient loading view.
       await phone.goto(`${origin}/chat`)
+      await phone.waitForURL(`${origin}/chat/${owner.publicKey}`)
+      // Next's development badge occupies the same corner as the attachment button.
+      await phone.addStyleTag({ content: 'nextjs-portal { display: none !important; }' })
+      await phone.getByRole('link', { name: 'Back to conversations', exact: true }).tap()
       const phoneInbox = phone.getByRole('complementary', { name: 'Inbox', exact: true })
       await phoneInbox.waitFor()
       assert.equal(Math.round((await phoneInbox.boundingBox()).width), 390, 'collapsed desktop preference still gives a full phone inbox')
@@ -342,6 +356,9 @@ async function main() {
       await phoneInbox.locator(`a[href="/chat/${bob.publicKey}"]:visible`).tap()
       await phoneMessage.waitFor()
       await capture(phone, 'phone-320-direct-dark')
+      await phone.getByRole('button', { name: 'Options for Study partner', exact: true }).tap()
+      await phone.getByRole('menuitem', { name: 'Select messages', exact: true }).tap()
+      await phone.getByRole('region', { name: 'Message selection' }).getByRole('button', { name: 'Cancel selection', exact: true }).tap()
       await phone.getByRole('button', { name: 'Options for Study partner', exact: true }).tap()
       await phone.getByRole('menuitem', { name: 'Search conversation', exact: true }).tap()
       await phone.getByRole('search', { name: 'Search saved messages', exact: true }).waitFor()

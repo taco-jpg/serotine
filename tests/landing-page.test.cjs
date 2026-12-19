@@ -36,8 +36,8 @@ vm.runInNewContext(compile(source, "page.tsx").outputText, {
     if (name === "next/link") return { default: props => React.createElement("a", props, props.children) }
     if (name === "./landing.module.css") return { default: classes }
     if (name === "./landing-client") return clientModule
-    if (name === "@/components/ui/identity-icon") return { IdentityIcon: () => React.createElement("span", { "aria-hidden": true }) }
-    if (name === "@/components/ui/app-logo") return { AppLogo: () => React.createElement("span", {}, "serotine.") }
+    if (name === "@/components/ui/lake") return { Lake: () => React.createElement("span", { "aria-hidden": true }) }
+    if (name === "@/components/ui/app-logo") return { AppLogo: () => React.createElement("span", {}, "serotine") }
     if (name === "@/components/ui/button") return { Button: props => props.children }
     // The landing page's Astryx parts, rendered as the elements they produce.
     if (name === "./landing-astryx") return {

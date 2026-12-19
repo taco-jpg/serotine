@@ -19,6 +19,7 @@ async function main() {
     page.on("pageerror", error => errors.push(error.message))
     await page.goto(url, { waitUntil: "domcontentloaded" })
     await page.locator("#hero-title").waitFor()
+    if (javaScriptEnabled) await page.locator("[data-seal-input]:read-write").waitFor()
     return { context, page }
   }
   const noOverflow = async (page, label) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${label}: horizontal overflow`)
@@ -26,7 +27,7 @@ async function main() {
     for (const theme of ["light", "dark"]) for (const [width, height] of viewports) {
       const label = `${theme} ${width}x${height}`
       const { context, page } = await open({ viewport: { width, height }, colorScheme: theme })
-      await page.waitForFunction(() => !document.querySelector("[class*=themeToggle]")?.disabled)
+      await page.evaluate(() => document.fonts.ready)
       await noOverflow(page, label)
       assert.equal(await page.locator("h1").count(), 1)
       const view = await page.evaluate(() => {
@@ -35,7 +36,7 @@ async function main() {
         return { title: box("#hero-title").bottom, action: box('a[href="/login"]').bottom, input: box("[data-seal-input]").top, viewport: innerHeight, landing, body: getComputedStyle(document.body).backgroundColor }
       })
       assert.ok(view.title <= view.viewport && view.action <= view.viewport, `${label}: headline and primary action are in the first view`)
-      if (width > 800) assert.ok(view.input < view.viewport, `${label}: the seal sits beside the headline`)
+      if (width > 800) assert.ok(view.input < view.viewport, `${label}: the message demo begins in the first view`)
       assert.equal(view.landing, view.body, `${label}: the landing page uses the app background`)
       if (screenshots && [390, 1440].includes(width)) await page.screenshot({ path: path.join(screenshots, `landing-${theme}-${width}.png`), fullPage: true, animations: "disabled" })
       await context.close()
@@ -50,9 +51,12 @@ async function main() {
     const after = await output.textContent()
     assert.match(after, /^[0-9a-f]{1,4}( [0-9a-f]{1,4})*$/)
     assert.ok(!after.includes("bridge"), "the relay view never shows the typed text")
+    assert.equal(await page.locator("[data-seal-recipient]").textContent(), "meet me at the bridge", "the recipient preview mirrors the input")
     await input.fill("x".repeat(400))
     assert.equal((await input.inputValue()).length, 280, "the note is capped")
     await noOverflow(page, "long note")
+    await page.setViewportSize({ width: 320, height: 740 })
+    await noOverflow(page, "long note on a phone")
 
     const toggle = page.getByRole("button", { name: "Switch to dark theme", exact: true })
     await toggle.click()

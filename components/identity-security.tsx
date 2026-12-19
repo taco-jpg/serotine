@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react"
 import { Loader2, ShieldAlert } from "lucide-react"
+import { KeyFingerprints } from "@/components/key-fingerprints"
 import { Button } from "@/components/ui/button"
 import { replaceRetiredIdentity, type Identity } from "@/lib/identity"
 import { createRequestProof } from "@/lib/request-auth"
@@ -28,6 +29,7 @@ export function IdentitySecurity({ identity, onBusyChange }: { identity: Identit
     } finally { setBusy(false); onBusyChange?.(false) }
   }
   return <div className="min-w-0 space-y-4">
+    <KeyFingerprints key={identity.publicKey} identity={identity} />
     <div className="space-y-2 text-sm text-muted-foreground">
       <h3 className="font-semibold text-foreground">Leaked a backup password?</h3>
       <p>Downloaded backups cannot be erased or have their password changed remotely. Someone with an old file and its password can still read what is inside.</p>

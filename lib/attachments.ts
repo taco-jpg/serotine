@@ -2,7 +2,7 @@ import type { Identity } from "./identity"
 import { assertRelayFileRoute } from "./direct-policy"
 import { nativeStorageLimits } from "./native-persistence"
 import type { AttachmentMeta, GroupState, MessagingContextValue } from "./messaging-types"
-import { ID_PATTERN, MAX_EVENT_PACKET_LENGTH, MAX_MESSAGE_LENGTH, MAX_RETAINED_EVENT_BYTES, MAX_RETAINED_EVENT_COUNT, PUBLIC_KEY_PATTERN } from "./protocol"
+import { ID_PATTERN, MAX_EVENT_PACKET_LENGTH, PQ_PACKET_OVERHEAD, MAX_MESSAGE_LENGTH, MAX_RETAINED_EVENT_BYTES, MAX_RETAINED_EVENT_COUNT, PUBLIC_KEY_PATTERN } from "./protocol"
 
 export const MAX_FILE_BYTES = 1024 * 1024 * 1024
 export const LEGACY_MAX_FILE_BYTES = 50 * 1024 * 1024
@@ -25,7 +25,7 @@ export function legacyAttachmentFileLimit(group?: GroupState): number {
   // client. 4 KiB covers recipients and the remaining generated event fields.
   const envelopeBytes = 4096 + new TextEncoder().encode(JSON.stringify(group)).byteLength
   const plainBytes = ATTACHMENT_CHUNK_BYTES * 4 / 3 + envelopeBytes
-  const packetBytes = 4 * Math.ceil((plainBytes + 16) / 3) + 44
+  const packetBytes = 4 * Math.ceil((plainBytes + 16) / 3) + PQ_PACKET_OVERHEAD
   // Existing signed-event and relay bounds still apply to each individual chunk.
   if (plainBytes > 60000 || packetBytes > MAX_EVENT_PACKET_LENGTH) return 0
   // Reserve another full packet for metadata and round down for a clear UI cap.

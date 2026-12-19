@@ -112,6 +112,7 @@ function harness(options = {}) {
     },
   }
   const hook = loader({ react, '@/lib/relay-client': actions, '@/lib/storage': storage,
+    '@/lib/pq-peer': { enrollDevice: async () => {} },
     '@/lib/crypto': { ...cryptoFunctions, decryptFromPeer: (...args) => options.decrypt ? options.decrypt(...args) : cryptoFunctions.decryptFromPeer(...args) },
     '@/lib/identity': { loadIdentity: async () => options.loadIdentity ? options.loadIdentity() : alice, validateAddress: async address => address.toLowerCase() },
     '@/config/webrtc': { RTC_CONFIG: {} },

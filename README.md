@@ -2,6 +2,8 @@
 
 Browser-based, end-to-end encrypted messaging with device-local identities and an authenticated Cloudflare D1 relay. No email address or phone number is required.
 
+**Upgrading an existing address?** Sync pending messages first. The new [post-quantum messaging protocol](docs/post-quantum.md) requires updated clients and a fresh backup from the first upgraded device. Verify contact fingerprints under **Backups and linked devices → Security**.
+
 Direct voice/video calls, group calls, and community voice channels are described in [SIP 3 calling](docs/SIP-3-calling.md), including call privacy, WSS signaling, direct WebRTC/STUN routing, and browser support checks.
 
 ## Installed apps (SIP-10)
@@ -133,7 +135,7 @@ Without the key, the GIF picker explains that search is not configured; uploaded
 
 ## Deployment
 
-Deploy to **Cloudflare Workers with OpenNext**. Keep the `serotine_db` D1 binding in `wrangler.toml` pointed at the intended database. Create the private `serotine-files` R2 bucket for the `serotine_files` binding, apply migrations through `0008`, and configure retention before deploying this release; see [encrypted file storage setup](docs/large-file-uploads.md). Storage v2 also requires the Durable Object migration and payload lifecycle setup in [D1 write reduction and rollout](docs/d1-write-reduction.md).
+Deploy to **Cloudflare Workers with OpenNext**. Keep the `serotine_db` D1 binding in `wrangler.toml` pointed at the intended database. Create the private `serotine-files` R2 bucket for the `serotine_files` binding, apply migrations through `0009`, and configure retention before deploying this release; see [encrypted file storage setup](docs/large-file-uploads.md). Storage v2 also requires the Durable Object migration and payload lifecycle setup in [D1 write reduction and rollout](docs/d1-write-reduction.md).
 
 In Cloudflare Workers Builds, open **serotine → Settings → Build** and configure:
 
@@ -152,21 +154,21 @@ These commands are dashboard settings: committing `package.json` does not replac
 npm run deploy
 ```
 
-Both the existing relay schema and the new event tables initialize additively on authenticated requests. The new schema does not delete the old v2 queue or browser history. Reload both clients after deployment to use the new event protocol. Old clients can still send legacy messages, which the new identity-wide compatibility inbox can collect; old clients cannot display new group, file, or event messages. Upgrade both participants for normal conversations.
+The directory migration is additive. The original queue and saved history remain in place. Before deployment, follow the [upgrade and device recovery steps](docs/post-quantum.md). Existing saved messages stay readable. New clients reject older wire packets and cannot recover pending messages encrypted by the previous release.
 
-Files sent by the earlier attachment release remain readable. The compatibility inbox accepts its v3 envelopes (up to four files totaling 1 MiB) and saves the files before acknowledging the queued message. Existing local attachments, including unconfirmed sends, migrate into the current conversation view and remain included in full backups. New sends support up to 50 MiB using the same 30 KiB chunk format. Larger groups show a lower per-file cap that fits their encrypted delivery copies within the existing relay budgets. Update both participants to send and receive files above the previous 10 MiB limit. Full backups remain capped at 100 MiB, so attachment-heavy history may exceed that backup limit; sending files does not remove history to make a backup fit.
+The compatibility inbox still processes earlier attachment formats carried in authenticated version 4 packets. Existing local attachments, including unconfirmed sends, migrate into the current conversation view and remain included in full backups. New sends support up to 50 MiB using the same 30 KiB chunk format. Larger groups show a lower per-file cap that fits their encrypted delivery copies within the existing relay budgets. Update both participants to send and receive files above the previous 10 MiB limit. Full backups remain capped at 100 MiB, so attachment-heavy history may exceed that backup limit; sending files does not remove history to make a backup fit.
 
 The new retained event log is separate from the legacy acknowledged queue. It uses a monotonically increasing sequence for stable pagination, including multiple senders at the same timestamp. Each sender is limited to 2,000 event writes per minute and 16,000 retained rows totaling 512 MiB of ciphertext. Large transfers automatically pause at the rate limit and resume with their saved recipient confirmations. A large group file creates a separately encrypted copy for each recipient, so it consumes more relay storage than a direct attachment. Full encrypted backups remain capped at 100 MiB.
 
 ## Delivery and security
 
 - Public addresses are P-256 keys. Private keys are generated and stored on the device. Relay requests require ECDSA ownership proofs tied to the action, payload, timestamp, and single-use nonce.
-- New events and group membership descriptors carry signatures. Content is encrypted per recipient using ECDH-derived AES-256-GCM keys and fresh nonces. The relay sees routing addresses, timing, and ciphertext sizes, but not message text, group names, polls, or file contents.
+- New events and group membership descriptors carry signatures. Version 4 encrypts each copy with a fresh AES-256-GCM key protected by hybrid ML-KEM-1024 and P-384. Both ML-DSA-87 and ECDSA signatures are required. The relay sees routing addresses, timing, and ciphertext sizes, but not message text, group names, polls, or file contents.
 - Group membership changes are authorized by the group creator. Events bind their membership version and recipient list. Removed members do not receive messages addressed to the new membership. Previously received history cannot be recalled.
 - A relay-confirmed event is not automatically a delivered or read message. Direct chats use separate recipient receipts; read receipts can be disabled. Group/community attachment-completion acknowledgements control storage cleanup only and do not create reader lists.
 - Full backups use PBKDF2-SHA-256 with 600,000 iterations, a random salt, and AES-GCM. Restore validates identity ownership and message records before import.
 - Ordinary conversations use the retained encrypted event relay for device synchronization. **Force P2P** adds mutually agreed, direct-only encrypted text and files up to 2 MiB, with no relay or TURN fallback. Both participants must keep Serotine open and successfully connect.
-- Verify addresses through a trusted independent channel. Static identity keys do not provide forward secrecy or a Signal-style ratchet. A compromised device, extension, or served application can expose local plaintext and keys. This is not an anonymity network or independently audited security product.
+- Verify addresses and post-quantum fingerprints through a trusted independent channel. First contact still relies on the original P-256 address. Static identity keys do not provide forward secrecy or a Signal-style ratchet. A compromised device, extension, or served application can expose local plaintext and keys. This is not an anonymity network or independently audited security product.
 
 ## Troubleshooting
 

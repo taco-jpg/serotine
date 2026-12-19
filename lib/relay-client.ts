@@ -2,7 +2,7 @@ import { apiFetch } from "../native/shared/transport"
 import type * as Actions from "@/app/actions"
 import { EVENT_FEED_PAGE_SIZE, ID_PATTERN, MAX_EVENT_PACKET_LENGTH, MAX_PACKET_LENGTH, MAX_SIGNAL_PACKET_LENGTH, MESSAGE_PAGE_SIZE, PUBLIC_KEY_PATTERN, type RequestProof, validRetentionScopes } from "./protocol"
 
-type RelayAction = "message:send" | "message:list" | "message:inbox" | "message:ack" | "signal:send" | "signal:read" | "event:send" | "event:sync" | "identity:retire"
+type RelayAction = "keys:publish" | "keys:read" | "message:send" | "message:list" | "message:inbox" | "message:ack" | "signal:send" | "signal:read" | "event:send" | "event:sync" | "identity:retire"
 type JsonObject = Record<string, unknown>
 const TIMEOUT_MS = 15_000
 const UNEXPECTED = "The messaging relay returned an unexpected response. Reload Serotine and reconnect. Your saved messages are still on this browser."
@@ -28,6 +28,7 @@ function validResult(action: RelayAction, value: unknown, data: unknown, proof: 
       && (value.retryAfterMs === undefined || (typeof value.retryAfterMs === "number" && Number.isSafeInteger(value.retryAfterMs) && value.retryAfterMs > 0 && value.retryAfterMs <= 120000))
   }
   if (value.success !== true) return false
+  if (action === "keys:read") return value.bundle === null || (object(value.bundle) && object(data) && value.bundle.address === data.address)
   if (action === "signal:read") {
     return value.signal === null || (object(value.signal) && packet(value.signal.encryptedData, MAX_SIGNAL_PACKET_LENGTH))
   }
@@ -126,3 +127,5 @@ export const storeEncryptedEvent = (data: Parameters<typeof Actions.storeEncrypt
 export const getEventFeed: typeof Actions.getEventFeed = (data, proof) => relay("event:sync", data, proof)
 export const getLegacyInbox: typeof Actions.getLegacyInbox = (data, proof) => relay("message:inbox", data, proof)
 export const retireIdentity: typeof Actions.retireIdentity = (data, proof) => relay("identity:retire", data, proof)
+export const publishPeerKey: typeof Actions.publishPeerKey = (data, proof) => relay("keys:publish", data, proof)
+export const readPeerKey: typeof Actions.readPeerKey = (data, proof) => relay("keys:read", data, proof)

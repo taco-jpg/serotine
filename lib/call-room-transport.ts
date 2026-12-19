@@ -31,7 +31,7 @@ export function createCallRoomTransport(identity: Identity, sessionId = crypto.r
         || wire.expiresAt > time + CALL_SIGNAL_TTL_MS + CALL_CLOCK_SKEW_MS || seen.has(wire.id)
         || !state.participants.some(p => p.publicKey === wire.sender && p.sessionId === wire.senderSession && p.expiresAt > time)
         || !state.participants.some(p => p.publicKey === identity.publicKey && p.sessionId === sessionId && p.expiresAt > time)) return null
-      const decoded: unknown = JSON.parse(await decryptFromPeer(wire.encryptedData, await key, wire.sender))
+      const decoded: unknown = JSON.parse(await decryptFromPeer(wire.encryptedData, await key, wire.sender, "incoming"))
       if (!isCallObject(decoded) || !isCallObject(decoded.envelope) || !isCallObject(decoded.proof)) return null
       const envelope = decoded.envelope
       for (const field of ["id", "roomId", "sender", "recipient", "senderSession", "targetSession", "expiresAt"] as const) if (wire[field] !== envelope[field]) return null

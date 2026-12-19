@@ -1,8 +1,8 @@
 import { AUTH_WINDOW_MS, ID_PATTERN, PUBLIC_KEY_PATTERN, requestText, type RequestProof } from "./protocol"
-import { hexToArrayBuffer, arrayBufferToHex } from "./crypto"
+import { hexToArrayBuffer, arrayBufferToHex } from "./encoding"
 
 // Existing addresses are P-256 public points. Proofs require possession of their
-// matching private key, without a server account or a public-key registry.
+// matching private key. This also authenticates directory reads and enrollment.
 export async function createRequestProof(action: string, payload: unknown, privateJwk: JsonWebKey, publicKey: string, timestamp = Date.now()): Promise<RequestProof> {
   const proof = { publicKey, timestamp, nonce: crypto.randomUUID() }
   const key = await crypto.subtle.importKey("jwk", { ...privateJwk, key_ops: ["sign"] }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])

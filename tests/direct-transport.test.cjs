@@ -24,6 +24,14 @@ async function until(predicate) {
   const deadline = Date.now() + 2000
   while (!predicate()) { if (Date.now() > deadline) throw new Error('The fake RTC operation did not settle'); await pause(2) }
 }
+// Real hybrid packets span multiple data-channel frames, even for receipts.
+function injectPacket(channel, packet) {
+  const id = crypto.randomUUID(), count = Math.ceil(packet.length / 8000)
+  for (let index = 0; index < count; index++) {
+    const data = packet.slice(index * 8000, (index + 1) * 8000)
+    channel.onmessage({ data: JSON.stringify({ id, index, count, data }) })
+  }
+}
 async function identity() {
   const keys = await cryptography.generateEncryptionKeyPair()
   return { version: 2, publicKey: await cryptography.exportPublicKeyToHex(keys.publicKey), privateKey: await cryptography.exportKey(keys.privateKey) }
@@ -217,7 +225,7 @@ test('an acknowledgement encrypted by a different identity is rejected', async t
   await until(() => h.frames.some(frame => frame.side === 1))
   const key = await cryptography.importKey(outsider.privateKey, 'encryption', 'private')
   const data = await cryptography.encryptForPeer(JSON.stringify({ session: h.signals[0].session, ack: event.id }), key, h.alice.publicKey)
-  h.pcs[0].channel.onmessage({ data: JSON.stringify({ id: crypto.randomUUID(), index: 0, count: 1, data }) })
+  injectPacket(h.pcs[0].channel, data)
   await failed
   assert.equal(h.peers[0].status(h.bob.publicKey).state, 'failed')
 })
@@ -229,7 +237,7 @@ test('a correctly encrypted acknowledgement for a different session is rejected'
   await until(() => h.frames.some(frame => frame.side === 1))
   const key = await cryptography.importKey(h.bob.privateKey, 'encryption', 'private')
   const data = await cryptography.encryptForPeer(JSON.stringify({ session: crypto.randomUUID(), ack: event.id }), key, h.alice.publicKey)
-  h.pcs[0].channel.onmessage({ data: JSON.stringify({ id: crypto.randomUUID(), index: 0, count: 1, data }) })
+  injectPacket(h.pcs[0].channel, data)
   await failed
 })
 
@@ -241,7 +249,7 @@ test('a matching peer and session cannot acknowledge a different event ID', asyn
   await until(() => h.frames.some(frame => frame.side === 1))
   const key = await cryptography.importKey(h.bob.privateKey, 'encryption', 'private')
   const data = await cryptography.encryptForPeer(JSON.stringify({ session: h.signals[0].session, ack: crypto.randomUUID() }), key, h.alice.publicKey)
-  h.pcs[0].channel.onmessage({ data: JSON.stringify({ id: crypto.randomUUID(), index: 0, count: 1, data }) })
+  injectPacket(h.pcs[0].channel, data)
   await pause(15); assert.equal(resolved, false)
   h.release(); await sent
 })

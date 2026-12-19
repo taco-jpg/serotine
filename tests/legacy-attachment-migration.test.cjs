@@ -26,7 +26,10 @@ const store = {
   getSyncCursor: async owner => cursors.get(owner) || 0,
   saveSyncCursor: async (owner, value) => { cursors.set(owner, value) },
 }
+const pins = new Map()
+const runtimeStorage = { getItem: key => pins.get(key) ?? null, setItem: (key, value) => pins.set(key, value) }
 const relay = {
+  publishPeerKey: async (data, proof) => ({ success: await authentication.verifyRequestProof('keys:publish', data, proof) }),
   storeEncryptedEvent: async (data, proof) => {
     assert.equal(await authentication.verifyRequestProof('event:send', data, proof), true)
     attempts.push({ owner: proof.publicKey, ...data })
@@ -56,7 +59,7 @@ function load(filename) {
     if (specifier.startsWith('.')) return load(path.resolve(path.dirname(filename), specifier))
     return require(specifier)
   }
-  new Function('require', 'module', 'exports', 'navigator', 'window', 'localStorage', output)(sourceRequire, module, module.exports, {}, new EventTarget(), { getItem: () => null })
+  new Function('require', 'module', 'exports', 'navigator', 'window', 'localStorage', output)(sourceRequire, module, module.exports, {}, new EventTarget(), runtimeStorage)
   return module.exports
 }
 const cryptography = load(path.join(root, 'lib/crypto.ts'))

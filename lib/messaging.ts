@@ -1,3 +1,4 @@
+import { enrollDevice, KeyStorageError, PeerKeyError } from "./pq-peer"
 import { ProfileService } from "./profile-service"
 import { validProfileWire } from "./profiles"
 import { GROUP_INVITATION_MS, signGroupInvitation, signGroupAcceptance, validateGroupInvitation, validateGroupAcceptance, type GroupInvitationPreview, type GroupAdmissionStatus } from "./group-admission"
@@ -1138,6 +1139,10 @@ export class MessagingEngine {
     try {
       const run = async () => {
         this.assertActive()
+        // Bind this device before advancing any cursor or releasing the outbox.
+        // A linked device with the wrong backup must be able to retry after restore.
+        await enrollDevice(this.key!)
+        this.assertActive()
         // Community sends must see retained membership updates before fanout.
         // Direct/group delivery retains its established retry behavior.
         await this.refresh()
@@ -1301,7 +1306,16 @@ export class MessagingEngine {
             record.delivered = [...new Set([...record.delivered, recipientPubKey])]
             if (record.event.recipients.every(peer => record.delivered.includes(peer))) { record.error = undefined; record.failedRecipients = undefined }
             await saveStoredEvent(owner, record)
-          } catch (error) { if (this.disposed) return; record.error = error instanceof Error ? error.message : "Sending failed. Retry when connected."; record.failedRecipients = [...new Set([...(record.failedRecipients ?? []), recipientPubKey])]; transportFailed = true; await saveStoredEvent(owner, record); break }
+          } catch (error) {
+            if (this.disposed) return
+            const message = error instanceof Error ? error.message : "Sending failed. Retry when connected."
+            record.error = error instanceof PeerKeyError ? `${shortAddress(recipientPubKey)}: ${message}` : message
+            record.failedRecipients = [...new Set([...(record.failedRecipients ?? []), recipientPubKey])]
+            await saveStoredEvent(owner, record)
+            if (error instanceof PeerKeyError) continue
+            transportFailed = true
+            break
+          }
         }
       }))
       if (transportFailed || Date.now() < this.outboxRetryAt) break
@@ -1359,10 +1373,13 @@ export class MessagingEngine {
         let event: MessagingEvent
         try {
           const peer = packet.senderPubKey === owner ? packet.recipientPubKey : packet.senderPubKey
-          event = JSON.parse(await decryptFromPeer(packet.encryptedData, this.key!, peer)) as MessagingEvent
+          event = JSON.parse(await decryptFromPeer(packet.encryptedData, this.key!, peer, packet.senderPubKey === owner ? "outgoing" : "incoming")) as MessagingEvent
           if (!await validateMessagingEvent(event, packet) || event.route === "direct-only") continue
           if (event.author !== owner && !event.recipients.includes(owner)) continue
-        } catch { continue } // Invalid ciphertext must not stall unrelated messages.
+        } catch (error) {
+          if (error instanceof KeyStorageError || error instanceof PeerKeyError) throw error
+          continue // A malformed packet must not stall unrelated messages.
+        }
         this.assertActive()
         const key = eventStorageKey(event)
         const existing = this.records.find(r => r.key === key)
@@ -1496,7 +1513,7 @@ export class MessagingEngine {
       for (const packet of result.messages) {
         this.assertActive()
         try {
-          const envelope = JSON.parse(await decryptFromPeer(packet.encryptedData, this.key!, packet.senderPubKey))
+          const envelope = JSON.parse(await decryptFromPeer(packet.encryptedData, this.key!, packet.senderPubKey, "incoming"))
           if (!isEnvelope(envelope, packet.senderPubKey, owner) || envelope.id !== packet.id) continue
           await this.persistLegacyEvents(await legacyMessageEvents(envelope), false, packet.createdAt, existing)
           changed = true

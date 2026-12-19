@@ -41,7 +41,10 @@ const store = {
   getSyncCursor: async owner => cursors.get(owner) || 0,
   saveSyncCursor: async (owner, value) => { cursors.set(owner, value) },
 }
+const pins = new Map()
+const runtimeStorage = { getItem: key => pins.get(key) ?? null, setItem: (key, value) => pins.set(key, value) }
 const relay = {
+  publishPeerKey: async (data, proof) => ({ success: await authentication.verifyRequestProof('keys:publish', data, proof) }),
   storeEncryptedEvent: async (data, proof) => {
     assert.equal(await authentication.verifyRequestProof('event:send', data, proof), true)
     attempts.push({ owner: proof.publicKey, ...data })
@@ -74,7 +77,7 @@ function load(filename) {
     if (specifier.startsWith('.')) return load(path.resolve(path.dirname(filename), specifier))
     return require(specifier)
   }
-  new Function('require', 'module', 'exports', 'navigator', 'window', 'localStorage', 'fetch', output)(sourceRequire, module, module.exports, {}, runtimeWindow, { getItem: () => null }, async (url, options) => {
+  new Function('require', 'module', 'exports', 'navigator', 'window', 'localStorage', 'fetch', output)(sourceRequire, module, module.exports, {}, runtimeWindow, runtimeStorage, async (url, options) => {
     assert.equal(url, '/api/files')
     const { action, data, proof } = JSON.parse(options.body)
     assert.equal(action, 'file:delivery')

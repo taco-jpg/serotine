@@ -5,6 +5,8 @@ import { getDB, RelayConfigurationError, type D1DatabaseBinding } from "@/lib/db
 import { requestProofFailureMessage, verifyRequestProofResult } from "@/lib/request-auth"
 import { relayFailureKind } from "@/lib/relay-diagnostics"
 import { ensureEventRelaySchema } from "@/lib/event-relay-schema"
+import { ensurePeerKeys } from "@/lib/pq-schema"
+import { verifyBundle, exactFields, SUITE, type PublicBundle } from "@/lib/pq-public"
 import { ensureIdentityRetirementSchema } from "@/lib/identity-retirement-schema"
 import { ensureRetentionSchema } from "@/lib/retention-schema"
 import { registerRetention, assertRetentionOpen, RetentionError } from "@/lib/retention-server"
@@ -102,6 +104,54 @@ async function limitWrites(db: D1DatabaseBinding, proof: RequestProof, action: s
   if ((row?.count ?? 0) > limit) throw new RateLimitError("Too many requests. Wait a minute and try again.")
 }
 
+// First enrollment wins, including two old linked devices upgrading concurrently.
+// A retry can carry a fresh binding signature but must name the same two keys.
+export async function publishPeerKey(data: PublicBundle, proof: RequestProof): Promise<{ success: true } | Failure> {
+  try {
+    if (!await verifyBundle(data, proof.publicKey)) throw new RequestError("Invalid post-quantum key binding.")
+    const db = await authorize("keys:publish", data, proof)
+    await limitWrites(db, proof, "keys:publish", 30)
+    await ensurePeerKeys(db)
+    await db.prepare(`INSERT OR IGNORE INTO PeerEncryptionKey(address, kem, verification, binding)
+      SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey = ?)`)
+      .bind(proof.publicKey, data.kem, data.verification, data.binding, proof.publicKey).run()
+    await requireActiveIdentity(db, proof.publicKey)
+    const row = await db.prepare("SELECT kem, verification FROM PeerEncryptionKey WHERE address = ?")
+      .bind(proof.publicKey).first<PublicBundle>()
+    if (!row || row.kem !== data.kem || row.verification !== data.verification) {
+      throw new RequestError("This address already has different post-quantum keys. Restore a fresh backup from the device that upgraded first.")
+    }
+    return { success: true }
+  } catch (error) { return failure(error) }
+}
+
+export async function readPeerKey(data: { address: string }, proof: RequestProof): Promise<{ success: true; bundle: PublicBundle | null } | Failure> {
+  try {
+    if (!exactFields(data, ["address"])) throw new RequestError("Invalid key request.")
+    checkPeer(data.address)
+    const db = await authorize("keys:read", data, proof)
+    await requireActiveIdentity(db, data.address, true)
+    await limitWrites(db, proof, "keys:read", 500)
+    await ensurePeerKeys(db)
+    const bundle = await db.prepare("SELECT address, kem, verification, binding FROM PeerEncryptionKey WHERE address = ?")
+      .bind(data.address).first<PublicBundle>()
+    return { success: true, bundle }
+  } catch (error) { return failure(error) }
+}
+
+// Give pre-upgrade senders a visible error instead of confirming messages that
+// the recipient cannot open. Clients independently authenticate the full packet.
+async function checkPacketVersion(db: D1DatabaseBinding, sender: string, data: { recipientPubKey: string; encryptedData: string }) {
+  try {
+    const packet = JSON.parse(data.encryptedData)
+    if (packet?.version === 4 && packet.suite === SUITE && packet.sender?.address === sender && packet.recipient === data.recipientPubKey) return
+  } catch { /* Older relay formats are opaque. */ }
+  await ensurePeerKeys(db)
+  const upgraded = await db.prepare("SELECT 1 FROM PeerEncryptionKey WHERE address IN (?, ?) LIMIT 1")
+    .bind(sender, data.recipientPubKey).first()
+  if (upgraded) throw new RequestError("This address requires post-quantum encryption. Update Serotine on both devices and retry.")
+}
+
 export async function storeEncryptedMessage(data: { id: string; recipientPubKey: string; encryptedData: string }, proof: RequestProof): Promise<{ success: true } | Failure> {
   try {
     checkPeer(data.recipientPubKey)
@@ -115,6 +165,7 @@ export async function storeEncryptedMessage(data: { id: string; recipientPubKey:
     const existing = await db.prepare("SELECT id FROM RelayMessage WHERE recipientPubKey = ? AND senderPubKey = ? AND id = ?")
       .bind(data.recipientPubKey, proof.publicKey, data.id).first()
     if (existing) return { success: true }
+    await checkPacketVersion(db, proof.publicKey, data)
     const storedPayload = await storeRelayPayload(data.encryptedData)
     // Keep both quotas in the insert: concurrent sends cannot overfill a sender's inboxes.
     const inserted = await db.prepare(`INSERT INTO RelayMessage (id, senderPubKey, recipientPubKey, encryptedData, createdAt, expiresAt)
@@ -209,6 +260,7 @@ export async function storeEncryptedEvent(data: { id: string; recipientPubKey: s
     const existing = await db.prepare("SELECT id FROM RelayEvent WHERE recipientPubKey = ? AND senderPubKey = ? AND id = ?")
       .bind(data.recipientPubKey, proof.publicKey, data.id).first()
     if (existing) return { success: true }
+    await checkPacketVersion(db, proof.publicKey, data)
     const storedPayload = await storeRelayPayload(data.encryptedData, retentionScope ? { id: retentionScope, timestamp: data.retention!.timestamp, db } : undefined)
     // Admission and insertion are one statement, preventing concurrent requests
     // from overshooting the per-identity row/byte budget. Triggers maintain usage.
@@ -282,6 +334,7 @@ export async function storeSignal(data: { recipientPubKey: string; encryptedData
     const db = await authorize("signal:send", data, proof)
     await requireActiveIdentity(db, data.recipientPubKey, true)
     await limitWrites(db, proof, "signal:send", 20)
+    await checkPacketVersion(db, proof.publicKey, data)
     await db.prepare("DELETE FROM RelaySignal WHERE expiresAt <= ?").bind(Date.now()).run()
     const inserted = await db.prepare(`INSERT INTO RelaySignal (senderPubKey, recipientPubKey, encryptedData, expiresAt)
       SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey IN (?, ?))

@@ -63,10 +63,10 @@ test('group preflight respects member fanout and rejects excess bytes before rea
     previous = limit
   }
   const limit = files.legacyAttachmentFileLimit(group)
-  assert.equal(limit, 12 * 1024 * 1024)
+  assert.equal(limit, 10 * 1024 * 1024)
   assert.doesNotThrow(() => files.validateAttachmentFile({ size: limit, name: 'maximum.bin' }, limit))
   const oversized = { size: limit + 1, name: 'oversized.bin', arrayBuffer() { assert.fail('preflight must not read file') } }
-  await assert.rejects(files.sendAttachment(() => assert.fail('preflight must not queue events'), group.id, oversized, 'file', undefined, undefined, group), /This group supports files up to 12.0 MB/)
+  await assert.rejects(files.sendAttachment(() => assert.fail('preflight must not queue events'), group.id, oversized, 'file', undefined, undefined, group), /This group supports files up to 10.0 MB/)
   await assert.rejects(files.sendAttachment(() => assert.fail('must not queue'), group.id, oversized), /Group details are unavailable/)
   assert.equal(files.legacyAttachmentFileLimit({ ...group, extra: 'x'.repeat(20000) }), 0, 'oversized signed group details cannot create invalid chunk packets')
 })

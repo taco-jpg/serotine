@@ -1,7 +1,10 @@
 import { decryptFromPeer, encryptForPeer, importKey } from "./crypto"
 import { directIceConfiguration, DIRECT_SIGNAL_TTL, signDirectSignal, validDirectSignal, validDirectSdp, verifiedDirectPair, type DirectSignal, type DirectStatus } from "./direct-protocol"
+import { PQ_PACKET_OVERHEAD } from "./protocol"
 import type { Identity } from "./identity"
 import type { MessagingEvent } from "./messaging-types"
+
+const MAX_DIRECT_PACKET = 90_000 + PQ_PACKET_OVERHEAD
 
 interface Dependencies {
   signal: (signal: DirectSignal) => Promise<void>
@@ -21,6 +24,8 @@ const fail = (reason = "The direct connection is unavailable. Reconnect while bo
 
 /** No message relay or file-storage dependency exists in this transport. */
 export class DirectTransport {
+  private key?: Promise<CryptoKey>
+  private deviceKey() { return this.key ??= importKey(this.identity.privateKey, "encryption", "private") }
   private connections = new Map<string, Connection>()
   private disposed = false
   private seen = new Set<string>()
@@ -126,10 +131,10 @@ export class DirectTransport {
     c.channel!.send(wire)
   }
   private async encrypted(c: Connection, id: string, value: object) {
-    const key = await importKey(this.identity.privateKey, "encryption", "private")
+    const key = await this.deviceKey()
     const encrypted = await encryptForPeer(JSON.stringify({ session: c.session, ...value }), key, c.peer)
     const size = Math.min(8000, Math.floor((c.pc.sctp?.maxMessageSize || 16384) / 2))
-    if (size < 512 || encrypted.length > 90000) throw fail("This direct event exceeds the supported bound.")
+    if (size < 512 || encrypted.length > MAX_DIRECT_PACKET) throw fail("This direct event exceeds the supported bound.")
     const count = Math.ceil(encrypted.length / size)
     const send = c.wire.then(async () => { for (let index = 0; index < count; index++) await this.frame(c, { id, index, count, data: encrypted.slice(index * size, (index + 1) * size) }) })
     c.wire = send.catch(() => {}); await send
@@ -137,16 +142,16 @@ export class DirectTransport {
   private async receive(c: Connection, raw: string) {
     await this.route(c)
     const frame = JSON.parse(raw) as { id: string; index: number; count: number; data: string }
-    if (typeof frame.id !== "string" || frame.id.length > 100 || !Number.isInteger(frame.count) || frame.count < 1 || frame.count > 180
+    if (typeof frame.id !== "string" || frame.id.length > 100 || !Number.isInteger(frame.count) || frame.count < 1 || frame.count > Math.ceil(MAX_DIRECT_PACKET / 512)
       || !Number.isInteger(frame.index) || frame.index < 0 || frame.index >= frame.count || typeof frame.data !== "string" || frame.data.length > 8000 || Object.keys(frame).length !== 4) throw fail("Invalid direct frame.")
     if (!c.assembly) c.assembly = { id: frame.id, count: frame.count, pieces: [], bytes: 0 }
     const a = c.assembly
-    if (a.id !== frame.id || a.count !== frame.count || frame.index !== a.pieces.length || a.bytes + frame.data.length > 90000) throw fail("Interleaved or oversized direct event rejected.")
+    if (a.id !== frame.id || a.count !== frame.count || frame.index !== a.pieces.length || a.bytes + frame.data.length > MAX_DIRECT_PACKET) throw fail("Interleaved or oversized direct event rejected.")
     a.pieces.push(frame.data); a.bytes += frame.data.length
     if (a.pieces.length !== a.count) return
     c.assembly = undefined
-    const key = await importKey(this.identity.privateKey, "encryption", "private")
-    const value = JSON.parse(await decryptFromPeer(a.pieces.join(""), key, c.peer)) as { session: string; event?: MessagingEvent; ack?: string }
+    const key = await this.deviceKey()
+    const value = JSON.parse(await decryptFromPeer(a.pieces.join(""), key, c.peer, "incoming")) as { session: string; event?: MessagingEvent; ack?: string }
     if (value.session !== c.session || !this.active(c)) throw fail("The direct event belongs to another session.")
     if (value.ack) { if (c.pending?.id === value.ack) { c.pending.resolve(); c.pending = undefined }; return }
     const event = value.event

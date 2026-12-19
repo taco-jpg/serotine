@@ -48,6 +48,7 @@ const store = {
   saveSyncCursor: async (owner, value) => { cursors.set(owner, value) },
 }
 const relay = {
+  publishPeerKey: async (data, proof) => ({ success: await authentication.verifyRequestProof('keys:publish', data, proof) }),
   storeEncryptedEvent: async (data, proof) => {
     assert.equal(await authentication.verifyRequestProof('event:send', data, proof), true)
     attempts.push({ owner: proof.publicKey, ...data })

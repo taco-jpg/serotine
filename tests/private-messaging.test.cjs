@@ -31,6 +31,7 @@ const store = {
   },
 }
 const relay = {
+  publishPeerKey: async (data, proof) => ({ success: await authentication.verifyRequestProof('keys:publish', data, proof) }),
   storeEncryptedEvent: async (data, proof) => {
     assert.equal(await authentication.verifyRequestProof('event:send', data, proof), true)
     if (!packets.some(packet => packet.id === data.id)) packets.push({ ...data, senderPubKey: proof.publicKey, sequence: packets.length + 1, createdAt: Date.now() })

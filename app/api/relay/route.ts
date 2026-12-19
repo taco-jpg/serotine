@@ -1,6 +1,6 @@
 import {
   deleteMessage, getMyMessages, getSignal, storeEncryptedMessage, storeSignal,
-  getEventFeed, getLegacyInbox, storeEncryptedEvent, retireIdentity,
+  getEventFeed, getLegacyInbox, storeEncryptedEvent, retireIdentity, publishPeerKey, readPeerKey,
 } from "@/app/actions"
 import { ID_PATTERN, MAX_EVENT_PACKET_LENGTH, MAX_PACKET_LENGTH, MAX_SIGNAL_PACKET_LENGTH, PUBLIC_KEY_PATTERN, validRetentionScopes, type RequestProof } from "@/lib/protocol"
 import { requestProofFailureMessage } from "@/lib/request-auth"
@@ -131,6 +131,12 @@ export async function POST(request: Request): Promise<Response> {
   try {
     // An explicit allowlist keeps this endpoint from invoking arbitrary server exports.
     switch (body.action) {
+      case "keys:publish":
+        if (!keys(data, ["address", "kem", "verification", "binding"]) || data.address !== proof.publicKey) break
+        return json(await publishPeerKey(data as unknown as Parameters<typeof publishPeerKey>[0], proof))
+      case "keys:read":
+        if (!keys(data, ["address"]) || !peer(data.address)) break
+        return json(await readPeerKey(data as { address: string }, proof))
       case "identity:retire":
         if (!keys(data, [])) break
         return json(await retireIdentity(data as Record<string, never>, proof))

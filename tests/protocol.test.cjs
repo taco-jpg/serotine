@@ -113,7 +113,7 @@ beforeEach(() => {
 })
 after(() => sqlite?.close())
 
-test('real P-256/AES-GCM round trip preserves Unicode and uses fresh IVs', async () => {
+test('real hybrid KEM and AES-GCM round trip preserves Unicode and uses fresh IVs', async () => {
   const plaintext = JSON.stringify(envelope())
   const first = await cryptography.encryptForPeer(plaintext, alice.pair.privateKey, bob.publicKey)
   const second = await cryptography.encryptForPeer(plaintext, alice.pair.privateKey, bob.publicKey)

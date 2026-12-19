@@ -9,6 +9,9 @@ export const MAX_SIGNAL_PACKET_LENGTH = 64000
 export const MESSAGE_PAGE_SIZE = 4
 // Rich events use independent bounds and send attachments in separate chunks.
 export const MAX_EVENT_CONTENT_LENGTH = 48000
+// Includes both hybrid encapsulations, wrapped keys, public binding and
+// two signatures. Keep this upper bound covered by the wire-size test.
+export const PQ_PACKET_OVERHEAD = 18_000
 export const MAX_EVENT_PACKET_LENGTH = 128000
 export const EVENT_FEED_PAGE_SIZE = 50
 // Shared retained-history budgets; attachment preflight accounts for group fanout.

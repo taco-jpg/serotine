@@ -50,6 +50,7 @@
     "@astryxdesign/theme-matcha": "0.7.23",
     "@capacitor/core": "8.5.2",
     "@hookform/resolvers": "^3.10.0",
+    "@noble/post-quantum": "0.8.0",
     "@radix-ui/react-accordion": "1.2.2",
     "@radix-ui/react-alert-dialog": "1.1.4",
     "@radix-ui/react-aspect-ratio": "1.1.1",

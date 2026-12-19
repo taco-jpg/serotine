@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { storeSignal, getSignal, storeEncryptedMessage, getMyMessages, deleteMessage } from "@/lib/relay-client"
 import { encryptForPeer, decryptFromPeer, importKey } from "@/lib/crypto"
 import { loadIdentity, validateAddress, type Identity } from "@/lib/identity"
+import { enrollDevice } from "@/lib/pq-peer"
 import { createRequestProof } from "@/lib/request-auth"
 import { isEnvelope, ID_PATTERN, MAX_MESSAGE_LENGTH, MAX_PACKET_LENGTH, MAX_SIGNAL_PACKET_LENGTH, type Envelope, type InboxCursor, type InboxRequest } from "@/lib/protocol"
 import { validateAttachments, type MessageAttachment } from "@/lib/legacy-attachments"
@@ -90,7 +91,7 @@ export function useP2PChat(targetPubKey: string) {
     }
     const receive = async (encrypted: string, expectedId?: string) => {
       if (!session || !now() || encrypted.length > MAX_PACKET_LENGTH) return false
-      const envelope: unknown = JSON.parse(await decryptFromPeer(encrypted, session.privateKey, targetPubKey))
+      const envelope: unknown = JSON.parse(await decryptFromPeer(encrypted, session.privateKey, targetPubKey, "incoming"))
       if (!isEnvelope(envelope, targetPubKey, session.identity.publicKey) || (expectedId && envelope.id !== expectedId)) return false
       if (received.has(envelope.id)) return true
       const message: ChatMessage = { id: envelope.id, peerPubKey: targetPubKey, senderPubKey: targetPubKey, content: envelope.content, ...(envelope.attachments ? { attachments: envelope.attachments } : {}), timestamp: envelope.timestamp, delivery: "received" }
@@ -164,7 +165,7 @@ export function useP2PChat(targetPubKey: string) {
         if (!result.success || !now()) return
         if (result.signal) {
           if (result.signal.encryptedData.length > MAX_SIGNAL_PACKET_LENGTH) return
-          const plaintext = await decryptFromPeer(result.signal.encryptedData, session.privateKey, targetPubKey)
+          const plaintext = await decryptFromPeer(result.signal.encryptedData, session.privateKey, targetPubKey, "incoming")
           if (plaintext.length > MAX_SIGNAL_PACKET_LENGTH) return
           const packet = JSON.parse(plaintext) as SignalPacket
           if (!now()) return
@@ -201,6 +202,8 @@ export function useP2PChat(targetPubKey: string) {
       polling = true
       try {
         if (!navigator.onLine) throw new Error("You are offline. Reconnect to send and receive messages.")
+        await enrollDevice(session.privateKey)
+        if (!now()) return
         const data: InboxRequest = { senderPubKey: targetPubKey, ...(cursor ? { after: cursor } : {}) }
         const result = await withRelayTimeout(getMyMessages(data, await proof("message:list", data)))
         if (!result.success) throw new Error(result.error)

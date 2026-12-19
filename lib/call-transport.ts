@@ -36,7 +36,7 @@ export function createCallTransport(identity: Identity, sessionId = crypto.rando
       const time = now()
       if (wire.recipient !== identity.publicKey || (wire.targetSession !== null && wire.targetSession !== sessionId)
         || wire.expiresAt <= time || wire.expiresAt > time + CALL_INVITE_TTL_MS + CALL_CLOCK_SKEW_MS || seen.has(wire.id)) return null
-      const decoded: unknown = JSON.parse(await decryptFromPeer(wire.encryptedData, await key, wire.sender))
+      const decoded: unknown = JSON.parse(await decryptFromPeer(wire.encryptedData, await key, wire.sender, "incoming"))
       if (!isCallObject(decoded) || !isCallObject(decoded.envelope) || !isCallObject(decoded.proof)) return null
       const envelope = decoded.envelope
       for (const field of ["id", "callId", "sender", "recipient", "senderSession", "targetSession", "expiresAt"] as const) {

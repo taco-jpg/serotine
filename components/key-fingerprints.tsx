@@ -42,11 +42,13 @@ export function KeyFingerprints({ identity }: { identity: Identity }) {
     } finally { setBusy(false) }
   }
 
-  return <section className="min-w-0 space-y-2 rounded-md border p-3 text-sm" aria-labelledby={id}>
-    <h3 id={id} className="font-semibold">Post-quantum key fingerprints</h3>
-    <p className="text-xs text-muted-foreground">Compare all groups with your contact in person or over another trusted channel before sharing sensitive information. Stop if they differ.</p>
+  return <section className="min-w-0 space-y-2.5 text-sm" aria-labelledby={id}>
+    <h3 id={id} className="text-base font-semibold">Post-quantum key fingerprints</h3>
+    <p className="text-[13px] leading-relaxed text-muted-foreground">Compare all groups with your contact in person or over another trusted channel before sharing sensitive information. Stop if they differ.</p>
     <p className="text-xs font-medium">Your fingerprint</p>
-    <p className="select-all break-words font-mono text-xs">{own || "Loading…"}</p>
+    <div className="rounded-lg bg-muted px-3 py-2.5">
+      <p className="fingerprint">{own || "Loading…"}</p>
+    </div>
     <label htmlFor={id + "-address"} className="block pt-1 text-xs font-medium">Contact address</label>
     <Input id={id + "-address"} className="font-mono text-xs" autoComplete="off" spellCheck={false}
       placeholder="Paste the full address" value={address} disabled={busy}
@@ -55,6 +57,9 @@ export function KeyFingerprints({ identity }: { identity: Identity }) {
       {busy ? "Checking…" : "Show contact fingerprint"}
     </Button>
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    {result && <p role="status" className="select-all break-words font-mono text-xs">{result}</p>}
+    {result && <div role="status" className="space-y-2">
+      <p className="text-xs font-medium">Contact fingerprint</p>
+      <div className="rounded-lg bg-muted px-3 py-2.5"><p className="fingerprint">{result}</p></div>
+    </div>}
   </section>
 }

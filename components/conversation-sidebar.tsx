@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useRef, useState } from "react"
-import { Archive, ArchiveRestore, Bell, BellOff, File, Mic, BarChart3, Users, UserRound, CheckCheck, Clock3, CircleAlert, Hash, Loader2, MoreHorizontal } from "lucide-react"
+import { Archive, ArchiveRestore, Bell, BellOff, File, Mic, BarChart3, Users, Bookmark, CheckCheck, Clock3, CircleAlert, Hash, Loader2, MoreHorizontal } from "lucide-react"
 import { IdentityIcon } from "@/components/ui/identity-icon"
 import { useCommunities } from "@/components/messaging-provider"
 import { Button } from "@/components/ui/button"
@@ -39,11 +39,11 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
     ? conversation.members.length === 0 ? "Closed" : "Left group"
     : null
   const name = conversation.kind === "self" ? "Message yourself" : conversation.name
-  const secondaryText = selected ? "text-sidebar-accent-foreground/75" : "text-muted-foreground"
-  const icon = customIcon || (conversation.kind === "group" ? <span className="flex size-9 shrink-0 items-center justify-center rounded-full border-0 bg-primary/12 text-primary"><Users className="size-4" /></span>
-    : conversation.kind === "self" ? <span className="flex size-9 shrink-0 items-center justify-center rounded-full border-0 bg-primary/12 text-primary"><UserRound className="size-4" /></span>
-      : <IdentityIcon pubKey={conversation.id} size={36} />)
-  const rowStyle = selected ? "bg-sidebar-accent text-sidebar-accent-foreground" : "hover:bg-sidebar-accent/45"
+  const secondaryText = selected ? "text-sidebar-accent-foreground" : "text-muted-foreground"
+  const icon = customIcon || (conversation.kind === "group" ? <span className={`flex ${collapsed ? "size-9" : "size-10"} shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary`}><Users className="size-4" /></span>
+    : conversation.kind === "self" ? <span className={`flex ${collapsed ? "size-9" : "size-10"} shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary`}><Bookmark className="size-4" /></span>
+      : <IdentityIcon pubKey={conversation.id} name={name} size={collapsed ? 34 : 40} />)
+  const rowStyle = selected ? "bg-sidebar-accent/55 text-sidebar-accent-foreground" : "hover:bg-sidebar/70"
   if (collapsed) return <Link
     href={href || conversationHref(conversation.id)}
     aria-current={selected ? "page" : undefined}
@@ -52,14 +52,14 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
     className={`relative flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none ${rowStyle}`}
   >
     {icon}
-    {conversation.unreadCount > 0 && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-4 text-primary-foreground ring-2 ring-sidebar">{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</span>}
+    {conversation.unreadCount > 0 && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-4 text-primary-foreground ring-2 ring-card">{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</span>}
   </Link>
-  return <div className={`group/row flex items-center gap-0.5 rounded-lg transition-colors motion-reduce:transition-none ${rowStyle}`}>
-    <Link href={href || conversationHref(conversation.id)} aria-current={selected ? "page" : undefined} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-lg px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+  return <div className={`conversation-row flex items-center rounded-xl transition-colors motion-reduce:transition-none ${rowStyle}`}>
+    <Link href={href || conversationHref(conversation.id)} aria-current={selected ? "page" : undefined} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-xl py-3 pr-1 pl-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
       {icon}
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5"><span className={`truncate text-sm text-foreground ${conversation.unreadCount ? "font-semibold" : "font-medium"}`}>{name}</span>{conversation.archived && <Archive className="size-3 shrink-0 text-muted-foreground" aria-label="Archived" />}{conversation.notificationMode === "muted" && <BellOff className="size-3 shrink-0 text-muted-foreground" aria-label="Muted" />}<span className={`ml-auto shrink-0 tabular-nums text-[11px] ${secondaryText}`}>{last ? messageTime(last.timestamp) : ""}</span></span>
-        <span className={`mt-0.5 flex items-center gap-1 text-[13px] ${secondaryText}`}>
+        <span className="flex items-center gap-1.5"><span className={`truncate text-[15px] text-foreground ${conversation.unreadCount ? "font-bold" : "font-semibold"}`}>{name}</span>{conversation.archived && <Archive className="size-3 shrink-0 text-muted-foreground" aria-label="Archived" />}{conversation.notificationMode === "muted" && <BellOff className="size-3 shrink-0 text-muted-foreground" aria-label="Muted" />}<span className={`ml-auto shrink-0 tabular-nums text-[11px] ${secondaryText}`}>{last ? messageTime(last.timestamp) : ""}</span></span>
+        <span className={`mt-0.5 flex items-center gap-1.5 text-[13px] ${secondaryText}`}>
           {groupStatus && <span className="shrink-0 text-[10px] text-destructive">{groupStatus} ·</span>}
           {outgoing && last?.delivery === "pending" && <Clock3 className="size-3 shrink-0" aria-label="Queued" />}
           {(conversation.sendError || (outgoing && last?.delivery === "failed")) && <CircleAlert className="size-3 shrink-0 text-destructive" aria-label="Delivery issue in this conversation" />}
@@ -89,7 +89,7 @@ export function CommunityRow({ community, selected, owner, displayName, collapse
   }
   return <ConversationRow conversation={conversation} selected={selected} owner={owner} displayName={displayName} collapsed={collapsed}
     href={communityHref(community.id)} preview={preview} actions={actions}
-    icon={<span className="flex size-9 shrink-0 items-center justify-center rounded-full border-0 bg-primary/12 text-primary"><Hash className="size-4" aria-label="Community" /></span>} />
+    icon={<span className={`flex ${collapsed ? "size-9" : "size-10"} shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary`}><Hash className="size-4" aria-label="Community" /></span>} />
 }
 
 export function CommunityInboxActions({ community, archived, selected, onError, onNotice }: {

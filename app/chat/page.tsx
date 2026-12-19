@@ -1,38 +1,40 @@
 "use client"
 
+import { useContext } from "react"
 import Link from "next/link"
-import { ArrowUpRight, Lock, UserRound } from "lucide-react"
-import { useCommunities, useMessaging } from "@/components/messaging-provider"
+import { Bookmark, QrCode, UserRoundPlus } from "lucide-react"
+import { InboxContext } from "@/components/chat/inbox-context"
+import { useMessaging } from "@/components/messaging-provider"
 import { Button } from "@/components/ui/button"
+import { Lake } from "@/components/ui/lake"
+import { conversationHref } from "@/lib/conversation-route"
 
 export default function ChatIndexPage() {
-  const { identity, conversations, preferences } = useMessaging()
-  const { model } = useCommunities()
-  const unread = conversations.filter(conversation => !conversation.blocked && !conversation.request && !conversation.archived).reduce((sum, conversation) => sum + conversation.unreadCount, 0)
-    + model.communities.filter(community => community.joined && !community.deleted && !preferences.archived.includes(community.id)).reduce((sum, community) => sum + community.unreadCount, 0)
+  const { identity, ready } = useMessaging()
+  const inbox = useContext(InboxContext)
+  if (!inbox || !identity || !ready) return <p role="status" className="m-auto text-sm text-muted-foreground">Opening your inbox…</p>
+  const { count, unread, addContact, invite } = inbox
 
-  return <div className="flex h-full min-h-0 flex-col overflow-y-auto">
-    <header className="flex min-h-15 shrink-0 items-center justify-between gap-4 border-b border-border px-6">
-      <p className="app-eyebrow">Your inbox</p>
-      <span className="text-xs text-muted-foreground">{unread ? `${unread} unread` : "All caught up"}</span>
-    </header>
-    <div className="flex flex-1 flex-col justify-center px-8 py-10 lg:px-14">
-      <div className="mx-auto w-full max-w-3xl">
-        <div className="mb-7 flex items-center gap-3"><span aria-hidden="true" className="size-1.5 bg-primary" /><p className="app-eyebrow">A little less noise.</p></div>
-        <h1 className="max-w-2xl text-5xl leading-[1.02] font-medium tracking-[-0.065em] text-foreground lg:text-7xl">Good conversations.<br /><span className="text-primary">Your space.</span></h1>
-        <p className="mt-6 max-w-md text-sm leading-7 text-muted-foreground">{unread ? `You have ${unread} unread message${unread === 1 ? "" : "s"}. Open a conversation to pick up where you left off.` : "A thought, a plan, a conversation worth having. Choose a chat or invite someone in."}</p>
-        {identity && <Button asChild className="mt-7 h-11 gap-7 px-4"><Link href={`/chat/${identity.publicKey}`}><UserRound className="size-4" />Message yourself<ArrowUpRight className="size-4" /></Link></Button>}
-        <div className="mt-12 grid grid-cols-2 border-y border-border text-left lg:mt-16">
-          <div className="py-5 pr-6">
-            <div className="mb-3 flex items-center justify-between gap-3"><span className="app-eyebrow">01 / Private by design</span><Lock className="size-3.5 shrink-0 text-primary" /></div>
-            <p className="max-w-60 text-xs leading-6 text-muted-foreground">Messages and shared files are encrypted on your device.</p>
-          </div>
-          <div className="border-l border-border py-5 pl-6">
-            <div className="mb-3 flex items-center justify-between gap-3"><span className="app-eyebrow">02 / Keep it together</span><ArrowUpRight className="size-3.5 shrink-0 text-primary" /></div>
-            <p className="max-w-60 text-xs leading-6 text-muted-foreground">Save thoughts, links, and files in a conversation with yourself.</p>
-          </div>
+  return (
+    <div className="h-full min-h-0 overflow-y-auto">
+      <div className="lakeside flex min-h-full flex-col items-center justify-center px-6 pt-14 pb-[clamp(11rem,16vw,18rem)] text-center">
+        <Lake />
+        <h1 className="display-title text-[clamp(2.2rem,3.9vw,3.5rem)]">
+          {count ? "Select a conversation" : "Start a conversation"}
+        </h1>
+        <p className="mt-3 max-w-sm text-[15px] leading-relaxed text-balance text-muted-foreground">
+          {unread ? `You have ${unread} unread message${unread === 1 ? "" : "s"}.`
+            : count ? "Choose a chat in your inbox or invite a friend."
+              : "Add a friend with their address or QR code, or share yours so they can find you."}
+        </p>
+        <div className="mt-7 flex flex-wrap justify-center gap-3">
+          <Button className="h-11 has-[>svg]:px-5" onClick={addContact}><UserRoundPlus />Add a friend</Button>
+          <Button variant="outline" className="h-11 has-[>svg]:px-5" onClick={invite}><QrCode />Share my QR code</Button>
         </div>
+        <Link className="mt-4 inline-flex min-h-11 items-center gap-2 text-sm text-muted-foreground hover:text-primary focus-visible:outline-2 focus-visible:outline-ring" href={conversationHref(identity.publicKey)}>
+          <Bookmark className="size-4" /> Message yourself
+        </Link>
       </div>
     </div>
-  </div>
+  )
 }

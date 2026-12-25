@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Loader2, Search } from "lucide-react"
+import { Gif, Loader2, Search } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -11,7 +11,7 @@ import { GiphyAttribution } from "./giphy-attribution"
 export function GifPicker({ disabled = false, onSelectGif }: { disabled?: boolean; onSelectGif: (url: string) => void }) {
   const [open, setOpen] = useState(false)
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button type="button" variant="ghost" size="sm" disabled={disabled} aria-label="Search GIFs" title="Search GIFs" className="font-bold">GIF</Button></DialogTrigger>
+    <DialogTrigger asChild><button type="button" className="tool" disabled={disabled} aria-label="Search GIFs"><Gif aria-hidden="true" /><span>GIFs</span></button></DialogTrigger>
     <DialogContent className="max-w-xl">
       <DialogHeader>
         <DialogTitle>Find a GIF</DialogTitle>

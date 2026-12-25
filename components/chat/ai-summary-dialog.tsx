@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Loader2, Send, Sparkles } from "lucide-react"
+import { Loader2, Send, Sparkles } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { requestAiSummary } from "@/lib/ai-summary-client"

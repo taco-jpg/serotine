@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Check, Copy, Eye, EyeOff, KeyRound, Loader2, Timer, Trash2 } from "lucide-react"
+import { Check, Copy, Eye, EyeOff, KeyRound, Loader2, Timer, Trash2 } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"

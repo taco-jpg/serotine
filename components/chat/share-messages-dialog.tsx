@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Loader2, Share2, X } from "lucide-react"
+import { Loader2, Share2, X } from "@/components/ui/icons"
 import { useCommunities, useMessaging } from "@/components/messaging-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -21,10 +21,10 @@ export function MessageSelectionToolbar({ source, messages, selected, onCancel }
   onCancel: () => void
 }) {
   const [open, setOpen] = useState(false)
-  return <><div role="region" aria-label="Message selection" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-3 py-2">
-    <span role="status" className="min-w-0 flex-1 text-sm">{selected.length}/{MAX_SHARED_MESSAGES} selected</span>
-    <Button size="sm" disabled={!selected.length} onClick={() => setOpen(true)}><Share2 className="size-4" />Share selected</Button>
-    <Button size="sm" variant="ghost" onClick={onCancel}><X className="size-4" />Cancel selection</Button>
+  return <><div role="region" aria-label="Message selection" className="thread-select">
+    <span role="status" className="min-w-0 flex-1">{selected.length}/{MAX_SHARED_MESSAGES} selected</span>
+    <Button size="sm" disabled={!selected.length} onClick={() => setOpen(true)}><Share2 />Share<span className="sr-only"> selected</span></Button>
+    <Button size="sm" variant="ghost" onClick={onCancel}><X />Cancel<span className="sr-only"> selection</span></Button>
   </div>{open && <ShareMessagesDialog source={source} messages={messages} selected={selected} onClose={() => setOpen(false)} onComplete={onCancel} />}</>
 }
 

@@ -69,6 +69,7 @@ function harness(options = {}) {
       if (specifier === '@/lib/plugins') return load('lib/plugins.ts')
       if (specifier === '@/lib/identity') return { shortAddress: pub => pub }
       if (specifier === '@/lib/protocol') return { MAX_MESSAGE_LENGTH: 8000 }
+      if (specifier === '@/lib/message-dates') return load('lib/message-dates.ts')
       if (specifier === '@/lib/mention-display') return { formatMentionText: text => text }
       if (specifier === '@/components/message-text') return { literalSearch: () => null }
       if (specifier === '@/lib/attachments') return {

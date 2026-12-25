@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { Loader2, Puzzle, ShieldCheck, Trash2 } from "lucide-react"
+import { Loader2, Puzzle, ShieldCheck, Trash2 } from "@/components/ui/icons"
 import { useMessaging } from "@/components/messaging-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"

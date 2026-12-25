@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { BarChart3, Check, Loader2, Plus, UserMinus, X } from "lucide-react"
+import { BarChart3, CheckSmall, Loader2, Plus, UserMinus, X } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -58,16 +58,25 @@ export function PollCard({ question, options, votes, myPub, disabled, onVote }: 
   const [error, setError] = useState("")
   const validVotes = Object.values(votes).filter(id => options.some(option => option.id === id))
   const total = validVotes.length
-  return <div className="min-w-48 space-y-3 sm:min-w-64"><div className="flex items-start gap-2"><BarChart3 className="mt-0.5 size-4 shrink-0" /><p className="font-medium">{question}</p></div><div role="group" aria-label={question} className="space-y-2">{options.map(option => {
-    const count = validVotes.filter(id => id === option.id).length
-    const percentage = total ? Math.round(count / total * 100) : 0
-    const selected = votes[myPub] === option.id
-    return <button key={option.id} type="button" disabled={disabled || busy} aria-pressed={selected} onClick={async () => {
-      if (selected) return
-      setBusy(true); setError("")
-      try { await onVote(option.id) } catch (cause) { setError(errorText(cause)) } finally { setBusy(false) }
-    }} className="relative flex min-h-11 w-full items-center gap-2 overflow-hidden rounded-lg border border-current/15 px-3 py-2 text-left text-sm disabled:cursor-default"><span className="absolute inset-y-0 left-0 rounded-full bg-current/10 transition-all" style={{ width: `${percentage}%` }} /><span className="relative flex-1 break-words">{option.text}</span>{selected && <Check className="relative size-3.5 shrink-0" />}<span className="relative shrink-0 tabular-nums opacity-70">{count} · {percentage}%</span></button>
-  })}</div><p className="text-xs opacity-65">{busy ? "Saving vote…" : `${total} vote${total === 1 ? "" : "s"} · Choose one answer`}</p>{error && <p role="alert" className="text-xs">{error}</p>}</div>
+  return <div className="poll">
+    <p className="poll-question" dir="auto">{question}</p>
+    <div role="group" aria-label={question}>{options.map(option => {
+      const count = validVotes.filter(id => id === option.id).length
+      const selected = votes[myPub] === option.id
+      return <button key={option.id} type="button" className="poll-option" disabled={disabled || busy} aria-pressed={selected} onClick={async () => {
+        if (selected) return
+        setBusy(true); setError("")
+        try { await onVote(option.id) } catch (cause) { setError(errorText(cause)) } finally { setBusy(false) }
+      }}>
+        <span aria-hidden="true" className="poll-mark">{selected && <CheckSmall />}</span>
+        <span className="poll-text" dir="auto">{option.text}</span>
+        <span className="poll-count">{count}<span className="sr-only"> {count === 1 ? "vote" : "votes"}</span></span>
+        <span aria-hidden="true" className="poll-bar"><span style={{ transform: `scaleX(${total ? count / total : 0})` }} /></span>
+      </button>
+    })}</div>
+    <p className="poll-total">{busy ? "Saving vote…" : `${total} vote${total === 1 ? "" : "s"}`}</p>
+    {error && <p role="alert">{error}</p>}
+  </div>
 }
 
 export function EditMessageDialog({ message, onClose, onSave }: {

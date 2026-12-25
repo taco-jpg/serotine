@@ -163,7 +163,7 @@ async function main() {
       await growsAndRecovers(page, 'desktop')
       const grouped = await page.evaluate(ids => ids.map(id => {
         const row = document.getElementById(`message-${id}`), time = row.querySelector('time')
-        return { continuation: row.dataset.messageRun === 'continuation', timestampHidden: time.parentElement.getBoundingClientRect().height <= 1, dateTime: time.dateTime, fullTime: new Date(time.dateTime).toLocaleString() }
+        return { continuation: row.dataset.messageRun === 'continuation', timestampHidden: time.parentElement.getBoundingClientRect().height <= 1, dateTime: time.dateTime, fullTime: new Date(time.dateTime).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) }
       }), fixture.quickNotes)
       assert.ok(grouped.slice(1).every(row => row.continuation), 'consecutive notes share a message run')
       assert.deepEqual(grouped.map(row => row.timestampHidden), [true, true, true, true, false], 'only the final note repeats a visible timestamp')

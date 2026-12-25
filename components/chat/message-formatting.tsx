@@ -1,7 +1,7 @@
 "use client"
 
 import { useDeferredValue, useEffect, useId, useRef, useState, type RefObject } from "react"
-import { Code2, Sigma } from "lucide-react"
+import { Code2, Sigma } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -58,8 +58,8 @@ export function MessageFormattingTools({ content, inputRef, disabled = false, on
   }
 
   return <>
-    <Button type="button" variant="ghost" size="sm" disabled={disabled} onPointerDown={event => event.preventDefault()} onClick={() => open("math")}><Sigma className="size-4" />Math</Button>
-    <Button type="button" variant="ghost" size="sm" disabled={disabled} onPointerDown={event => event.preventDefault()} onClick={() => open("code")}><Code2 className="size-4" />Code</Button>
+    <button type="button" className="tool" disabled={disabled} onPointerDown={event => event.preventDefault()} onClick={() => open("math")}><Sigma /><span>Math</span></button>
+    <button type="button" className="tool" disabled={disabled} onPointerDown={event => event.preventDefault()} onClick={() => open("code")}><Code2 /><span>Code</span></button>
     <Dialog open={!!session && !disabled} onOpenChange={value => { if (!value) setSession(null) }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" onOpenAutoFocus={event => { event.preventDefault(); sourceInput.current?.focus() }} onCloseAutoFocus={event => {
         event.preventDefault()
@@ -86,5 +86,5 @@ export function MessageFormattingTools({ content, inputRef, disabled = false, on
 export function MessageFormattingPreview({ content }: { content: string }) {
   const deferred = useDeferredValue(content)
   if (!hasRichFormatting(content)) return null
-  return <div role="region" aria-label="Message preview" className="mt-2 min-w-0 rounded-xl border border-border/70 bg-muted/20 px-3 py-2"><p className="mb-1 text-[11px] font-medium text-muted-foreground">Live preview</p><div className="max-h-40 overflow-auto text-sm"><RichMessage preview text={deferred} /></div></div>
+  return <div role="region" aria-label="Message preview" className="composer-preview"><p>Live preview</p><div className="max-h-40 overflow-auto"><RichMessage preview text={deferred} /></div></div>
 }

@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { UserRound } from "lucide-react"
+import { UserRound } from "@/components/ui/icons"
 import type { ProfileMedia } from "@/lib/profile-media"
 import type { ProfileValues } from "@/lib/profiles"
 import { shortAddress } from "@/lib/identity"
@@ -26,13 +26,22 @@ export function ProfileImage({ media, alt, className = "" }: { media: ProfileMed
   return <img ref={node} alt={alt} loading="lazy" decoding="async" src={`data:${useFullImage ? media.mime : "image/png"};base64,${useFullImage ? media.data : media.still}`} onError={() => setFailed(true)} className={`object-cover ${className}`} style={{ objectPosition: `center ${media.position ?? 50}%` }} />
 }
 
+// Deep enough that white initials keep 4.5:1 on every one of them.
+const TILE_COLORS = ["#4c7650", "#96572f", "#2f7278", "#a3485a", "#79662a", "#456a92", "#7f4f77", "#5b6a60"]
+/** Same person or community, same colour, on every device. */
+export function tileColor(key: string): string {
+  return TILE_COLORS[[...key].reduce((value, letter) => (value * 31 + letter.charCodeAt(0)) >>> 0, 7) % TILE_COLORS.length]
+}
+
+export function initialsOf(name = ""): string {
+  return name.trim().split(/\s+/u).filter(part => /[\p{L}\p{N}]/u.test(part)).slice(0, 2).map(part => Array.from(part.replace(/^[^\p{L}\p{N}]+/u, ""))[0]).join("").toUpperCase()
+}
+
 export function FallbackProfileIcon({ pubKey, name, size = 32 }: { pubKey: string; name?: string; size?: number }) {
-  const hue = [...pubKey].reduce((value, letter) => (value * 31 + letter.charCodeAt(0)) % 360, 0)
-  const initials = name?.trim().split(/\s+/u).slice(0, 2).map(part => Array.from(part)[0]).join("").toUpperCase()
+  const initials = name?.startsWith(pubKey.slice(0, 6)) ? "" : initialsOf(name)
   return (
-    <span aria-hidden="true" className="profile-initials inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold tracking-tight"
-      style={{ width: size, height: size, fontSize: size * .36, "--avatar-hue": hue } as React.CSSProperties}>
-      {initials && !name?.startsWith(pubKey.slice(0, 6)) ? initials : <UserRound size={size * .52} strokeWidth={1.8} />}
+    <span aria-hidden="true" className="avatar-tile rounded-full" style={{ width: size, height: size, fontSize: size * .38, "--tile": tileColor(pubKey) } as React.CSSProperties}>
+      {initials || <UserRound width={size * .56} height={size * .56} />}
     </span>
   )
 }

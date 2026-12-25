@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { File as FileIcon, FolderHeart, Pencil, Plus, Trash2 } from "lucide-react"
+import { Backpack, File as FileIcon, Pencil, Plus, Trash2 } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -147,7 +147,7 @@ function ScopedFileBankPicker({ owner, disabled = false, onSelectFile }: FileBan
   const filtered = entries.filter(entry => entry.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const bytes = entries.reduce((total, entry) => total + entry.size, 0)
   return <Dialog open={open} onOpenChange={changeOpen}>
-    <DialogTrigger asChild><Button type="button" variant="ghost" size="icon" disabled={unavailable || !owner} aria-label="Open Backpack" title="Backpack"><FolderHeart aria-hidden="true" className="size-4" /></Button></DialogTrigger>
+    <DialogTrigger asChild><button type="button" className="tool" disabled={unavailable || !owner} aria-label="Open Backpack"><Backpack aria-hidden="true" /><span>Backpack</span></button></DialogTrigger>
     <DialogContent className="max-w-2xl">
       <DialogHeader>
         <DialogTitle>Backpack</DialogTitle>

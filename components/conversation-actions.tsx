@@ -2,21 +2,26 @@
 
 import { useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Archive, ArchiveRestore, Loader2, MoreHorizontal, Trash2 } from "lucide-react"
+import { Archive, ArchiveRestore, Loader2, MoreHorizontal, Trash2, UserRound, Users } from "@/components/ui/icons"
 import { ProfileSharingDialog, ProfileViewDialog } from "@/components/profile/profile-settings"
 import { useMessaging } from "@/components/messaging-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { usePressMenu } from "@/hooks/use-press-menu"
 import { conversationFromPathname } from "@/lib/conversation-route"
 import type { ConversationRecord } from "@/lib/messaging-types"
 
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : "This chat could not be updated. Please try again."
 
-export function ConversationActions({ conversation, disabled = false, children, onError, onNotice }: {
+/** One menu for a chat, on its inbox row and in its header. What you can do now comes first,
+ * anything that removes something comes last. */
+export function ConversationActions({ conversation, disabled = false, header = false, children, destructive, onError, onNotice }: {
   conversation: ConversationRecord
   disabled?: boolean
+  header?: boolean
   children?: React.ReactNode
+  destructive?: React.ReactNode
   onError: (message: string) => void
   onNotice?: (message: string) => void
 }) {
@@ -30,6 +35,9 @@ export function ConversationActions({ conversation, disabled = false, children, 
   const actionLock = useRef(false)
   const openDeleteAfterMenu = useRef(false)
   const cancelDelete = useRef<HTMLButtonElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  usePressMenu(trigger, ".chat-row", () => setOpen(true))
   const restoreLabel = conversation.blocked ? "Unarchive chat" : conversation.request ? "Restore to requests" : "Restore to inbox"
 
   async function archive() {
@@ -59,19 +67,25 @@ export function ConversationActions({ conversation, disabled = false, children, 
     finally { actionLock.current = false; setBusy(false) }
   }
 
+  // Notes to yourself have nobody to block and always keep their place in the inbox.
+  const own = conversation.kind === "self"
   return <>
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="mr-1 size-11 shrink-0 text-muted-foreground md:size-8" aria-label={`Options for ${conversation.name}`} title="Chat options" aria-busy={busy} disabled={disabled || busy || !messaging.ready}>{busy ? <Loader2 className="size-4 animate-spin" /> : <MoreHorizontal className="size-4" />}</Button></DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="[&_[role=menuitem]]:min-h-11" onCloseAutoFocus={event => {
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild><button ref={trigger} type="button" className={header ? "thread-action" : "chat-row-menu"} aria-label={`Options for ${conversation.name}`} title={header ? "More options" : "Chat options"} aria-busy={busy} disabled={disabled || busy || !messaging.ready}>{busy ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}</button></DropdownMenuTrigger>
+      <DropdownMenuContent align="end" onCloseAutoFocus={event => {
         if (!openDeleteAfterMenu.current) return
         event.preventDefault()
         openDeleteAfterMenu.current = false
         setDeleteError(""); setDeleteOpen(true)
       }}>
-        {conversation.kind === "direct" && <><DropdownMenuItem onSelect={() => setProfileOpen(true)}>View profile</DropdownMenuItem>{!conversation.request && !conversation.blocked && <DropdownMenuItem onSelect={() => setSharingOpen(true)}>Profile sharing</DropdownMenuItem>}</>}
-        <DropdownMenuItem disabled={busy} onSelect={() => void archive()}>{conversation.archived ? <ArchiveRestore /> : <Archive />}{conversation.archived ? restoreLabel : "Archive chat"}</DropdownMenuItem>
-        <DropdownMenuItem disabled={busy} variant="destructive" onSelect={() => { openDeleteAfterMenu.current = true }}><Trash2 />Delete chat…</DropdownMenuItem>
-        {children && <><DropdownMenuSeparator />{children}</>}
+        {children}
+        {conversation.kind === "direct" && <>{children && header && <DropdownMenuSeparator />}<DropdownMenuItem onSelect={() => setProfileOpen(true)}><UserRound />View profile</DropdownMenuItem>{!conversation.request && !conversation.blocked && <DropdownMenuItem onSelect={() => setSharingOpen(true)}><Users />Profile sharing</DropdownMenuItem>}</>}
+        {!own && <>
+          {(children || conversation.kind === "direct") && <DropdownMenuSeparator />}
+          <DropdownMenuItem disabled={busy} onSelect={() => void archive()}>{conversation.archived ? <ArchiveRestore /> : <Archive />}{conversation.archived ? restoreLabel : "Archive chat"}</DropdownMenuItem>
+          {destructive}
+          <DropdownMenuItem disabled={busy} variant="destructive" onSelect={() => { openDeleteAfterMenu.current = true }}><Trash2 />Delete chat…</DropdownMenuItem>
+        </>}
       </DropdownMenuContent>
     </DropdownMenu>
     {sharingOpen && <ProfileSharingDialog peer={conversation.id} onClose={() => setSharingOpen(false)} />}

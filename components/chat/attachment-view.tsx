@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from "react"
 import { saveDownload } from "@/lib/save-download"
-import { Download, FileText, LoaderCircle, Maximize2, X } from "lucide-react"
+import { AudioPlayer } from "@/components/chat/audio-player"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { FileTile } from "@/components/ui/file-tile"
+import { Download, X } from "@/components/ui/icons"
 import type { Identity } from "@/lib/identity"
 import { downloadRemoteAttachment, MAX_AUTO_PREVIEW_BYTES, type AttachmentDownload } from "@/lib/file-upload-client"
 import type { AttachmentMeta } from "@/lib/messaging-types"
@@ -26,8 +28,44 @@ function snapshotAttachment(previous: AttachmentSnapshot | null, metadata: Attac
   return { metadata: { ...metadata }, chunks: pieces }
 }
 
+// A row that scrolls away and back loads its photo again. Remembering the shape keeps the
+// space ready, so the conversation never jumps while it does.
+const shapes = new Map<string, { width: number; height: number }>()
+const MAX_WIDTH = 400, MAX_HEIGHT = 416
+function shapeOf(metadata: AttachmentMeta): React.CSSProperties | undefined {
+  const shape = shapes.get(metadata.sha256)
+  if (!shape) return undefined
+  const scale = Math.min(1, MAX_WIDTH / shape.width, MAX_HEIGHT / shape.height)
+  return { width: Math.round(shape.width * scale), aspectRatio: `${shape.width} / ${shape.height}` }
+}
+function remember(metadata: AttachmentMeta, width: number, height: number) {
+  if (width && height) shapes.set(metadata.sha256, { width, height })
+}
+
+/** The viewer fills the window, so the dark around a photo has to close it. */
+function closeFromBackdrop(event: React.MouseEvent<HTMLElement>) {
+  if (event.target === event.currentTarget) event.currentTarget.querySelector<HTMLElement>('[data-slot="dialog-close"]')?.click()
+}
+
+/** The picture, film or recording itself. Shared by files kept in the chat and files on the relay. */
+function preview(metadata: AttachmentMeta, url: string, blob: Blob | undefined, onError: () => void) {
+  const kind = attachmentPreviewKind(metadata.mime), name = safeFilename(metadata.name), voice = metadata.kind === "voice"
+  if (kind === "image") return <Dialog key={url}>
+    <DialogTrigger asChild><button type="button" aria-label={`Enlarge ${name}`} className="media-open"><img src={url} alt={name} decoding="async" style={shapeOf(metadata)} onLoad={event => remember(metadata, event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)} onError={onError} /></button></DialogTrigger>
+    <DialogContent className="lightbox" onClick={closeFromBackdrop}>
+      <DialogHeader><DialogTitle>{name}</DialogTitle><DialogDescription>{formatFileSize(metadata.size)}</DialogDescription></DialogHeader>
+      <img src={url} alt={name} decoding="async" onError={onError} />
+      <a href={url} download={name}><Download />Download original</a>
+    </DialogContent>
+  </Dialog>
+  if (kind === "video") return <video controls playsInline preload="metadata" src={url} aria-label={`Play ${name}`} style={shapeOf(metadata)} onLoadedMetadata={event => remember(metadata, event.currentTarget.videoWidth, event.currentTarget.videoHeight)} onError={onError}>Your browser cannot play this video. Download it instead.</video>
+  return <AudioPlayer blob={blob} cacheKey={metadata.sha256} duration={metadata.duration} voice={voice}><audio preload="metadata" src={url} aria-label={voice ? "Voice message" : name} onError={onError} /></AudioPlayer>
+}
+
+const details = (metadata: AttachmentMeta) => `${formatFileSize(metadata.size)}${metadata.mime === "image/gif" ? " · GIF" : ""}`
+
 export function AttachmentView({ metadata, chunks, identity }: { metadata: AttachmentMeta; chunks: AttachmentChunk[]; identity?: Identity | null }) {
-  const [result, setResult] = useState<{ snapshot: AttachmentSnapshot; url?: string; error?: string } | null>(null)
+  const [result, setResult] = useState<{ snapshot: AttachmentSnapshot; url?: string; blob?: Blob; error?: string } | null>(null)
   const [failedPreviewUrl, setFailedPreviewUrl] = useState<string | null>(null)
   const previousSnapshot = useRef<AttachmentSnapshot | null>(null)
   const valid = isAttachmentMeta(metadata)
@@ -42,67 +80,54 @@ export function AttachmentView({ metadata, chunks, identity }: { metadata: Attac
     assembleAttachment(snapshot.metadata, snapshot.chunks).then(blob => {
       if (disposed) return
       objectUrl = URL.createObjectURL(blob)
-      setResult({ snapshot, url: objectUrl })
+      setResult({ snapshot, url: objectUrl, blob })
     }).catch(cause => {
       if (!disposed) setResult({ snapshot, error: cause instanceof Error ? cause.message : "Unable to open this attachment." })
     })
     return () => { disposed = true; if (objectUrl) URL.revokeObjectURL(objectUrl) }
   }, [snapshot, complete])
 
-  if (!valid) return <p role="alert" className="text-sm text-destructive">This attachment has invalid details.</p>
+  if (!valid) return <p role="alert" className="file-note text-destructive">This attachment has invalid details.</p>
   if (metadata.remote) return <RemoteAttachmentView key={metadata.id + metadata.sha256} metadata={metadata} identity={identity} />
   const activeResult = result?.snapshot === snapshot ? result : null
-  const preview = attachmentPreviewKind(metadata.mime)
+  const kind = attachmentPreviewKind(metadata.mime)
   const name = safeFilename(metadata.name)
   const url = activeResult?.url
-  const visual = preview === "image" || preview === "video"
-  const previewFailed = !!url && failedPreviewUrl === url
-  return <div className={`min-w-0 max-w-full ${visual ? "w-[28rem]" : "w-80 rounded-xl border border-current/10 bg-current/[0.04] px-3 py-2"}`}>
-    {!complete && <div role="status" className="space-y-1 text-xs">
-      <span>Receiving file · {progress}%</span>
-      <progress aria-label="File received" max={100} value={progress} className="h-1 w-full accent-primary" />
-    </div>}
-    {complete && !activeResult && <p role="status" className="flex items-center gap-2 text-xs"><LoaderCircle className="size-3 animate-spin" aria-hidden="true" />Checking file…</p>}
-    {activeResult?.error && <p role="alert" className="text-sm text-destructive">{activeResult.error}</p>}
-    {url && !previewFailed && <>
-      {preview === "image" && <Dialog key={url}>
-        <DialogTrigger asChild><button type="button" aria-label={`Enlarge ${name}`} className="group relative block min-h-11 min-w-11 w-full cursor-zoom-in overflow-hidden rounded-xl bg-black/10 focus-visible:outline-2 focus-visible:outline-offset-2">
-          <img src={url} alt={name} loading="lazy" decoding="async" className="block max-h-[min(16rem,35dvh)] w-full object-contain" onError={() => setFailedPreviewUrl(url)} />
-          <span aria-hidden="true" className="absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-black/65 px-2 py-1 text-xs text-white"><Maximize2 className="size-3" />Enlarge</span>
-        </button></DialogTrigger>
-        <DialogContent className="max-w-6xl gap-3 p-3 sm:p-4">
-          <DialogHeader><DialogTitle className="text-base leading-snug [overflow-wrap:anywhere]">{name}</DialogTitle><DialogDescription>{formatFileSize(metadata.size)} · Full image</DialogDescription></DialogHeader>
-          <img src={url} alt={name} decoding="async" className="mx-auto block max-h-[calc(var(--app-height,100dvh)-12rem)] max-w-full rounded-xl object-contain" onError={() => setFailedPreviewUrl(url)} />
-          <a href={url} download={name} className="inline-flex min-h-11 w-fit items-center gap-2 rounded-md px-2 text-sm underline underline-offset-4 focus-visible:outline-2"><Download className="size-4" aria-hidden="true" />Download original</a>
-        </DialogContent>
-      </Dialog>}
-      {preview === "video" && <video controls playsInline preload="metadata" src={url} aria-label={`Play ${name}`} className="block max-h-[min(16rem,35dvh)] w-full rounded-xl bg-black object-contain" onError={() => setFailedPreviewUrl(url)}>Your browser cannot play this video. Download it below.</video>}
-      {preview === "audio" && <audio controls preload="metadata" src={url} aria-label={metadata.kind === "voice" ? "Play voice message" : `Play ${name}`} className="mt-2 w-full max-w-full" onError={() => setFailedPreviewUrl(url)}>Your browser cannot play this audio. Download it below.</audio>}
-    </>}
-    {previewFailed && <p role="status" className="px-1 text-xs">This {preview} cannot be previewed in your browser. You can still download the original below.</p>}
-    <div className="flex min-h-8 min-w-0 items-center gap-2">
-      {!visual && <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-current/[0.07]"><FileText className="size-4 shrink-0" aria-hidden="true" /></span>}
-      <div className="flex min-w-0 flex-1 items-baseline gap-2">
-        <p title={name} className="min-w-0 truncate text-sm font-medium">{metadata.kind === "voice" ? "Voice message · " : ""}{name}</p>
-        <p className="shrink-0 text-xs opacity-60">{formatFileSize(metadata.size)}{metadata.mime === "image/gif" ? " · GIF" : ""}</p>
-      </div>
-      {url && <a href={url} download={name} aria-label={`Download ${name}`} title="Download original" className="inline-flex size-11 md:size-9 shrink-0 items-center justify-center rounded-full hover:bg-current/10 focus-visible:outline-2"><Download className="size-4" aria-hidden="true" /></a>}
+  const failed = !!url && failedPreviewUrl === url
+  const download = url && <a href={url} download={name} aria-label={`Download ${name}`} title={`Download ${name}`} className="file-action"><Download /></a>
+  const waiting = !complete ? <div role="status">
+    <span>Receiving file · {progress}%</span>
+    <progress aria-label="File received" max={100} value={progress} />
+  </div> : !activeResult && <p role="status">Checking file…</p>
+  // Until it has arrived, a photo keeps a place of its own size.
+  if ((kind === "image" || kind === "video") && !failed && !activeResult?.error) return <div className="media" data-kind={kind}>
+    {url ? preview(metadata, url, activeResult.blob, () => setFailedPreviewUrl(url)) : <div className="media-wait" style={shapeOf(metadata)}>{waiting}</div>}
+    {download}
+  </div>
+  if (kind === "audio" && metadata.kind === "voice" && url && !failed) return <div className="file" data-kind="voice">{preview(metadata, url, activeResult.blob, () => setFailedPreviewUrl(url))}{download}</div>
+  return <div className="file">
+    <FileTile name={name} mime={metadata.mime} />
+    <div className="file-text">
+      <p title={name}>{metadata.kind === "voice" ? "Voice message" : name}</p>
+      {activeResult?.error ? <p role="alert" className="text-destructive">{activeResult.error}</p> : waiting || <p>{details(metadata)}</p>}
+      {failed && <p role="status">Your browser cannot show this {kind}. You can still download it.</p>}
+      {kind === "audio" && url && !failed && preview(metadata, url, activeResult.blob, () => setFailedPreviewUrl(url))}
     </div>
+    {download}
   </div>
 }
 
 
 type DownloadSession = { descriptor: string; active: boolean; controller?: AbortController; resource?: AttachmentDownload; url?: string }
 function RemoteAttachmentView({ metadata, identity }: { metadata: AttachmentMeta; identity?: Identity | null }) {
-  const [state, setState] = useState<{ progress: number; loading?: boolean; url?: string; error?: string; saved?: boolean }>({ progress: 0 })
+  const [state, setState] = useState<{ progress: number; loading?: boolean; url?: string; blob?: Blob; error?: string; saved?: boolean }>({ progress: 0 })
   const [previewFailed, setPreviewFailed] = useState(false)
   const sessionRef = useRef<DownloadSession | null>(null)
   // The descriptor is small (at most 256 hashes). A changed signed descriptor
   // invalidates an existing download immediately, including in-place mutations.
   const descriptor = JSON.stringify(metadata)
   const identityKey = identity?.publicKey
-  const preview = attachmentPreviewKind(metadata.mime), name = safeFilename(metadata.name)
-  const visual = preview === "image" || preview === "video"
+  const kind = attachmentPreviewKind(metadata.mime), name = safeFilename(metadata.name)
 
   async function download(session: DownloadSession, autoPreview: boolean) {
     if (!identity || !session.active || session.descriptor !== descriptor || session.controller) return
@@ -117,7 +142,7 @@ function RemoteAttachmentView({ metadata, identity }: { metadata: AttachmentMeta
       await session.resource?.dispose()
       session.resource = resource
       session.url = resource.blob ? URL.createObjectURL(resource.blob) : undefined
-      setState({ progress: 100, url: session.url, saved: !resource.blob })
+      setState({ progress: 100, url: session.url, blob: resource.blob, saved: !resource.blob })
       // Memory/OPFS fallback needs an explicit browser download after verification.
       if (!autoPreview && session.url) {
         if (resource.blob) await saveDownload(resource.blob, name)
@@ -132,7 +157,7 @@ function RemoteAttachmentView({ metadata, identity }: { metadata: AttachmentMeta
     const session: DownloadSession = { descriptor, active: true }
     sessionRef.current = session
     setState({ progress: 0 }); setPreviewFailed(false)
-    if (identity && preview && metadata.size <= MAX_AUTO_PREVIEW_BYTES) void download(session, true)
+    if (identity && kind && metadata.size <= MAX_AUTO_PREVIEW_BYTES) void download(session, true)
     return () => {
       session.active = false; session.controller?.abort()
       if (session.url) URL.revokeObjectURL(session.url)
@@ -144,21 +169,27 @@ function RemoteAttachmentView({ metadata, identity }: { metadata: AttachmentMeta
 
   const currentDescriptor = sessionRef.current?.descriptor === descriptor
   const url = currentDescriptor ? state.url : undefined
-  return <div className={`min-w-0 max-w-full ${visual && url ? "w-[28rem]" : "w-80 rounded-xl border border-current/10 bg-current/[0.04] px-3 py-2"}`}>
-    {state.loading && <div role="status" className="space-y-1 text-xs"><span>Downloading · {state.progress}%</span><progress aria-label="File downloaded" max={100} value={state.progress} className="h-1 w-full accent-primary" /></div>}
-    {state.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
-    {state.saved && <p role="status" className="text-xs">File saved.</p>}
-    {url && !previewFailed && <>
-      {preview === "image" && <Dialog key={url}><DialogTrigger asChild><button type="button" aria-label={`Enlarge ${name}`} className="block min-h-11 min-w-11 w-full cursor-zoom-in overflow-hidden rounded-xl focus-visible:outline-2"><img src={url} alt={name} loading="lazy" decoding="async" className="block max-h-[min(16rem,35dvh)] w-full object-contain" onError={() => setPreviewFailed(true)} /></button></DialogTrigger><DialogContent className="max-w-6xl gap-3 p-3 sm:p-4"><DialogHeader><DialogTitle className="text-base [overflow-wrap:anywhere]">{name}</DialogTitle><DialogDescription>{formatFileSize(metadata.size)} · Full image</DialogDescription></DialogHeader><img src={url} alt={name} className="mx-auto block max-h-[calc(var(--app-height,100dvh)-12rem)] max-w-full object-contain" onError={() => setPreviewFailed(true)} /></DialogContent></Dialog>}
-      {preview === "video" && <video controls playsInline preload="metadata" src={url} aria-label={`Play ${name}`} className="block max-h-[min(16rem,35dvh)] w-full rounded-xl object-contain" onError={() => setPreviewFailed(true)} />}
-      {preview === "audio" && <audio controls preload="metadata" src={url} aria-label={metadata.kind === "voice" ? "Play voice message" : `Play ${name}`} className="mt-2 w-full max-w-full" onError={() => setPreviewFailed(true)} />}
-    </>}
-    {previewFailed && <p className="text-xs">This file cannot be previewed. Download the original below.</p>}
-    <div className="flex min-h-11 min-w-0 items-center gap-2"><span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-current/[0.07]"><FileText className="size-4 shrink-0" aria-hidden="true" /></span><div className="min-w-0 flex-1"><p title={name} className="truncate text-sm font-medium">{metadata.kind === "voice" ? "Voice message · " : ""}{name}</p><p className="text-xs opacity-60">{formatFileSize(metadata.size)}</p></div>
-      {state.loading ? <button type="button" aria-label={`Cancel downloading ${name}`} className="inline-flex size-11 md:size-9 shrink-0 items-center justify-center rounded-full hover:bg-current/10" onClick={() => sessionRef.current?.controller?.abort()}><X className="size-4" /></button>
-        : url ? <a href={url} download={name} aria-label={`Download ${name}`} className="inline-flex size-11 md:size-9 shrink-0 items-center justify-center rounded-full hover:bg-current/10"><Download className="size-4" /></a>
-          : <button type="button" disabled={!identity} aria-label={`Download ${name}`} className="inline-flex size-11 md:size-9 shrink-0 items-center justify-center rounded-full hover:bg-current/10 disabled:opacity-50" onClick={() => { if (sessionRef.current) void download(sessionRef.current, false) }}><Download className="size-4" /></button>}
+  const show = url && !previewFailed ? preview(metadata, url, state.blob, () => setPreviewFailed(true)) : null
+  const expires = metadata.remote?.expiresAt ? new Date(metadata.remote.expiresAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null
+  const action = state.loading ? <button type="button" aria-label={`Cancel downloading ${name}`} title="Cancel" className="file-action" onClick={() => sessionRef.current?.controller?.abort()}><X /></button>
+    : url ? <a href={url} download={name} aria-label={`Download ${name}`} title={`Download ${name}`} className="file-action"><Download /></a>
+      : <button type="button" disabled={!identity} aria-label={`Download ${name}`} title={`Download ${name}. The copy you download is checked and stays on this device; the server copy is temporary.`} className="file-action" onClick={() => { if (sessionRef.current) void download(sessionRef.current, false) }}><Download /></button>
+  const waiting = state.loading && <div role="status"><span>Downloading · {state.progress}%</span><progress aria-label="File downloaded" max={100} value={state.progress} /></div>
+  if (kind === "image" || kind === "video") {
+    if (show) return <div className="media" data-kind={kind}>{show}{action}</div>
+    if (state.loading && metadata.size <= MAX_AUTO_PREVIEW_BYTES) return <div className="media" data-kind={kind}><div className="media-wait" style={shapeOf(metadata)}>{waiting}</div>{action}</div>
+  }
+  if (show && metadata.kind === "voice") return <div className="file" data-kind="voice">{show}{action}</div>
+  return <div className="file">
+    <FileTile name={name} mime={metadata.mime} />
+    <div className="file-text">
+      <p title={name}>{metadata.kind === "voice" ? "Voice message" : name}</p>
+      {waiting || <p>{details(metadata)}{!url && !state.saved && expires ? ` · until ${expires}` : ""}</p>}
+      {state.saved && <p role="status">File saved.</p>}
+      {state.error && <p role="alert" className="text-destructive">{state.error}</p>}
+      {previewFailed && <p role="status">Your browser cannot show this file. You can still download it.</p>}
+      {show}
     </div>
-    {!url && !state.loading && !state.saved && <p className="pt-1 pb-1 text-[11px] leading-snug opacity-55">Verified downloads are kept locally. Server copies are temporary and may disappear after everyone receives the file. {metadata.remote?.expiresAt ? `Expires by ${new Date(metadata.remote.expiresAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}.` : "Uncollected files expire within 30 days."}</p>}
+    {action}
   </div>
 }

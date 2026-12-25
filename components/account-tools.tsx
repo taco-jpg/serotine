@@ -1,20 +1,19 @@
 "use client"
 
 import { useEffect, useId, useState } from "react"
-import { Download, HardDriveDownload, Loader2, MonitorSmartphone, Upload } from "lucide-react"
+import { Download, Loader2, MonitorSmartphone, Upload } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { IdentityConflictError, loadArchivedIdentities, shortAddress, type ArchivedIdentity, type Identity } from "@/lib/identity"
 import { backupFileLimit, exportFullBackup, restoreBackup } from "@/lib/full-backup"
 import { RestoreConfirmation } from "@/components/auth/restore-confirmation"
 import { IdentitySecurity } from "@/components/identity-security"
 import { saveDownload } from "@/lib/save-download"
 
-export function AccountTools({ identity }: { identity: Identity }) {
+export function AccountTools({ identity, open, onOpenChange }: { identity: Identity; open: boolean; onOpenChange: (open: boolean) => void }) {
   const id = useId()
-  const [open, setOpen] = useState(false)
   const [mode, setMode] = useState<"backup" | "link" | "restore" | "security">("backup")
   const [password, setPassword] = useState("")
   const [confirmation, setConfirmation] = useState("")
@@ -63,10 +62,9 @@ export function AccountTools({ identity }: { identity: Identity }) {
   }
   return <Dialog open={open} onOpenChange={value => {
     if (busy) return
-    setOpen(value); setError(null); setStatus(null)
+    onOpenChange(value); setError(null); setStatus(null)
     if (!value) { setPassword(""); setConfirmation(""); setFile(null); setShowPassword(false); setConflict(null); setSource(null) }
   }}>
-    <DialogTrigger asChild><Button variant="ghost" size="icon" title="Backups and linked devices" aria-label="Backups and linked devices"><HardDriveDownload className="size-4" /></Button></DialogTrigger>
     <DialogContent className="max-h-[90dvh] overflow-y-auto">
       <DialogHeader><DialogTitle>{mode === "security" ? "Identity security" : mode === "link" ? "Link another device" : mode === "restore" ? "Restore a backup" : source ? "Back up a previous identity" : "Back up your conversations"}</DialogTitle>
         <DialogDescription>{mode === "security" ? "Compare encryption keys or retire an exposed address." : mode === "link" ? "Use the same Serotine identity on your computer and phone." : mode === "restore" ? "Restore a backup or switch to the identity from your other device. Conversations stay separate for each identity." : "Save an encrypted copy of your identity, contacts, messages, polls, files, voice messages and chat settings."}</DialogDescription>

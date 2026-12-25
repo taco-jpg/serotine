@@ -11,7 +11,7 @@ import { MAX_DISPLAY_MATH_LENGTH, MAX_INLINE_MATH_LENGTH, messageFormattingIssue
 
 function mentionedText(text: string, highlight: string, mentions: string[], displayName?: MentionDisplayName): ReactNode[] {
   return partitionMentionText(text, mentions, displayName).map((part, index) => part.publicKey
-    ? <span key={index} className="rounded bg-primary/10 px-0.5 font-medium text-primary"><MessageText content={part.text} query={highlight} /></span>
+    ? <span key={index} className="mention"><MessageText content={part.text} query={highlight} /></span>
     : <MessageText key={index} content={part.text} query={highlight} />)
 }
 
@@ -33,7 +33,7 @@ function linkedText(text: string, highlight: string, mentions: string[], display
     result.push(gifId
       ? <GifMessage key={`gif-${index}-${gifId}`} id={gifId} />
       : safe
-      ? <a key={`link-${index}`} href={href} target="_blank" rel="noopener noreferrer" className="break-all underline underline-offset-4"><MessageText content={href} query={highlight} /></a>
+      ? <a key={`link-${index}`} href={href} target="_blank" rel="noopener noreferrer" className="break-all underline underline-offset-3 decoration-current/40 hover:decoration-current"><MessageText content={href} query={highlight} /></a>
       : <MessageText key={`text-${index}`} content={href} query={highlight} />)
     result.push(<Fragment key={`tail-${index}`}>{match[0].slice(href.length)}</Fragment>)
     start = index + match[0].length
@@ -63,9 +63,9 @@ export const MathPreview = memo(function MathPreview({ expression, displayMode =
 })
 
 export const CodePreview = memo(function CodePreview({ code, language = "code", highlight = "" }: { code: string; language?: string; highlight?: string }) {
-  return <div className="my-2 min-w-0 overflow-hidden rounded-lg border border-current/15 bg-current/5">
-    <div className="border-b border-current/10 px-3 py-1 font-sans text-xs opacity-70">{language || "code"}</div>
-    <pre className="max-w-full overflow-x-auto p-3 text-xs leading-relaxed" tabIndex={0} aria-label={`${language || "code"} code`}><code><MessageText content={code} query={highlight} /></code></pre>
+  return <div className="code-block">
+    {language && language !== "code" && <div>{language}</div>}
+    <pre tabIndex={0} aria-label={`${language || "code"} code`}><code><MessageText content={code} query={highlight} /></code></pre>
   </div>
 })
 
@@ -73,11 +73,11 @@ export const RichMessage = memo(function RichMessage({ text, highlight = "", cla
   const parts = useMemo(() => parseMessageFormatting(text), [text])
   const issue = preview ? messageFormattingIssue(parts) : undefined
   let renderedMath = 0
-  return <div className={`min-w-0 whitespace-pre-wrap break-words ${className}`}>{parts.map((part, index) => {
+  return <div className={`rich-text min-w-0 whitespace-pre-wrap break-words ${className}`}>{parts.map((part, index) => {
     if (part.kind === "text") return <Fragment key={index}>{linkedText(part.text, highlight, mentions, displayName, preview)}</Fragment>
     if (part.kind === "code") return part.block
       ? <CodePreview key={index} code={part.text} language={part.language} highlight={highlight} />
-      : <code key={index} className="rounded bg-current/10 px-1 py-0.5 font-mono text-[0.9em]"><MessageText content={part.text} query={highlight} /></code>
+      : <code key={index} className="code-inline"><MessageText content={part.text} query={highlight} /></code>
     if (renderedMath++ >= 64) return <MessageText key={index} content={part.source} query={highlight} />
     return <MathPreview key={index} expression={part.text} displayMode={part.display} source={part.source} highlight={highlight} showErrors={preview} />
   })}{issue && <span className="mt-1 block font-sans text-xs text-destructive" role="status">{issue}</span>}</div>

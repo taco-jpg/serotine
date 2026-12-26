@@ -27,13 +27,26 @@ fn attached(ws: &WebSocket) -> Option<socket::State> {
 fn close(ws: &WebSocket, error: socket::Close) {
     let _ = ws.close(Some(error.code), Some(error.reason));
 }
+fn alarm_time(at: i64) -> worker::ScheduledTime {
+    worker::ScheduledTime::new(js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(
+        at as f64,
+    )))
+}
 
 impl CallSignalingHub {
+    fn diagnostic(&self, value: Value) {
+        if crate::variable(&self.env, "SEROTINE_CALL_SOCKET_DIAGNOSTICS").as_deref() == Some("true")
+        {
+            worker::console_log!("{}", value);
+        }
+    }
     async fn schedule(&self, at: i64) -> Result<()> {
         let storage = self.state.storage();
         if storage.get_alarm().await?.is_none_or(|alarm| alarm > at) {
-            // worker-rs interprets i64 alarm values as offsets, not timestamps.
-            storage.set_alarm((at - crate::now()).max(1)).await?;
+            let now = crate::now();
+            let deadline = at.max(now + 1);
+            storage.set_alarm(alarm_time(deadline)).await?;
+            self.diagnostic(json!({"metric":"serotine.call_socket_alarm","phase":"scheduled","now":now,"deadline":deadline}));
         }
         Ok(())
     }
@@ -211,7 +224,10 @@ impl DurableObject for CallSignalingHub {
     async fn alarm(&self) -> Result<Response> {
         let now = crate::now();
         let mut next = None;
-        for ws in self.state.get_websockets() {
+        let sockets = self.state.get_websockets();
+        let mut closed = 0;
+        self.diagnostic(json!({"metric":"serotine.call_socket_alarm","phase":"fired","now":now,"sockets":sockets.len()}));
+        for ws in sockets {
             if !alive(&ws) {
                 continue;
             }
@@ -222,13 +238,21 @@ impl DurableObject for CallSignalingHub {
             let deadline = state.deadline();
             if deadline <= now {
                 close(&ws, socket::Close::new(4001, "Reconnect calling."));
+                closed += 1;
             } else {
                 next = Some(next.map_or(deadline, |n: i64| n.min(deadline)));
             }
         }
         if let Some(next) = next {
-            self.schedule(next).await?;
+            // Re-arm directly inside the handler, matching the original hub.
+            // The request coalescer must not suppress the next alarm based on
+            // the storage view of the alarm currently being delivered.
+            self.state
+                .storage()
+                .set_alarm(alarm_time(next.max(crate::now() + 1)))
+                .await?;
         }
+        self.diagnostic(json!({"metric":"serotine.call_socket_alarm","phase":"completed","now":now,"closed":closed,"next":next}));
         Response::empty()
     }
     async fn websocket_message(

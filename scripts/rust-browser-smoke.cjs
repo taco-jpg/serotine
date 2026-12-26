@@ -260,7 +260,12 @@ main().catch(async error => {
     for (const [index, context] of browser.contexts().entries()) {
       const page = context.pages()[0]
       if (!page) continue
-      try { fs.writeFileSync(path.join(artifacts, `page-${index}.txt`), await page.locator('body').innerText()) } catch { /* closed page */ }
+      console.error(`Browser context ${index} URL: ${page.url()}`)
+      try {
+        const body = await page.locator('body').innerText()
+        fs.writeFileSync(path.join(artifacts, `page-${index}.txt`), body)
+        console.error(`Browser context ${index} body (first 8192 UTF-8 bytes):\n${Buffer.from(body).subarray(0, 8192).toString('utf8')}`)
+      } catch (captureError) { console.error(`Browser context ${index} body unavailable: ${captureError.message}`) }
       try { await page.screenshot({ path: path.join(artifacts, `page-${index}.png`), fullPage: true }) } catch { /* closed page */ }
     }
   }

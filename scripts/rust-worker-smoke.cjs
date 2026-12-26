@@ -57,7 +57,8 @@ async function start() {
     logHandle ||= fs.openSync(path.join(artifacts, 'workerd.log'), 'a')
     processHandle = spawn(process.execPath, [wrangler, 'dev', '--config', 'wrangler.rust.toml', '--local',
       '--ip', '127.0.0.1', '--port', new URL(origin).port, '--persist-to', persist, '--test-scheduled',
-      '--var', 'SUMMARY_AI_ENABLED:false', '--var', 'CALL_TURN_KEY_ID:', '--var', 'CALL_TURN_API_TOKEN:'],
+      '--var', 'SUMMARY_AI_ENABLED:false', '--var', 'CALL_TURN_KEY_ID:', '--var', 'CALL_TURN_API_TOKEN:',
+      '--var', 'SEROTINE_CALL_SOCKET_DIAGNOSTICS:true'],
     { cwd: root, env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', logHandle, logHandle] })
     processHandle.on('error', error => console.error(`Local workerd launch: ${error.message}`))
   }
@@ -180,6 +181,7 @@ CREATE TABLE RequestNonce(publicKey TEXT NOT NULL, nonce TEXT NOT NULL, action T
 CREATE TABLE CallPresence(publicKey TEXT NOT NULL, sessionId TEXT NOT NULL, peers TEXT NOT NULL, incomingPeers TEXT NOT NULL, expiresAt INTEGER NOT NULL, PRIMARY KEY(publicKey,sessionId));
 CREATE TABLE CallSession(callId TEXT PRIMARY KEY, caller TEXT NOT NULL, recipient TEXT NOT NULL, callerSession TEXT NOT NULL, recipientSession TEXT, status TEXT NOT NULL, createdAt INTEGER NOT NULL, inviteExpiresAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, callerAliveUntil INTEGER NOT NULL, recipientAliveUntil INTEGER NOT NULL, reason TEXT, noHistory INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE CallSignal(sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, callId TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, senderSession TEXT NOT NULL, targetSession TEXT, expiresAt INTEGER NOT NULL, encryptedData TEXT NOT NULL);
+CREATE TABLE CallRoomSignal(sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, roomId TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, senderSession TEXT NOT NULL, targetSession TEXT NOT NULL, expiresAt INTEGER NOT NULL, encryptedData TEXT NOT NULL);
 CREATE INDEX legacy_call_signal_recipient ON CallSignal(recipient,sequence);
 INSERT INTO RequestNonce VALUES(${literal(a.publicKey)},${literal(proof.proof.nonce)},'call:heartbeat',${now + 60_000});
 INSERT INTO CallPresence VALUES(${literal(a.publicKey)},${literal(a.sessionId)},${literal(JSON.stringify([b.publicKey]))},${literal(JSON.stringify([b.publicKey]))},${now + 120_000});
@@ -188,6 +190,8 @@ INSERT INTO CallSession VALUES(${literal(callId)},${literal(a.publicKey)},${lite
 INSERT INTO CallSignal VALUES(700,${literal(signalId)},${literal(callId)},${literal(a.publicKey)},${literal(b.publicKey)},${literal(a.sessionId)},NULL,${now + 40_000},${literal(encryptedData)});
 INSERT INTO CallSignal VALUES(900,${literal(randomUUID())},${literal(callId)},${literal(a.publicKey)},${literal(b.publicKey)},${literal(a.sessionId)},NULL,${now + 40_000},${literal(encryptedData)});
 DELETE FROM CallSignal WHERE sequence=900;
+INSERT INTO CallRoomSignal VALUES(1100,${literal(randomUUID())},${literal(`group:${randomUUID()}:admin:${a.publicKey}`)},${literal(a.publicKey)},${literal(b.publicKey)},${literal(a.sessionId)},${literal(b.sessionId)},${now + 30_000},${literal(encryptedData)});
+DELETE FROM CallRoomSignal;
 `)
   return { proof, callId, signalId, encryptedData }
 }
@@ -209,8 +213,24 @@ async function verifyLegacy(a, b, legacy) {
   assert.equal(highCursor.signals[0]?.id, nextSignal.id, 'Deleted source signal sequences must not be reused after migration.')
   assert.equal(highCursor.signals[0].sequence, 901)
   await request(a, 'call:finish', { callId: legacy.callId, reason: 'ended', noHistory: false })
+  const group = { id: `group:${randomUUID()}`, name: 'Worker migration room', admin: a.publicKey,
+    members: [a.publicKey, b.publicKey], epoch: 1, updatedAt: Date.now() }
+  const groupText = JSON.stringify(['serotine:group:v3', group.id, group.name, group.admin, group.members, group.epoch, group.updatedAt])
+  group.signature = Buffer.from(await webcrypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, a.pair.privateKey, new TextEncoder().encode(groupText))).toString('hex')
+  const target = { kind: 'group', group }
+  const joined = await request(a, 'room:join', { target, mode: 'voice', policy: 'all' })
+  await request(b, 'room:join', { target, mode: 'voice', policy: 'all' })
+  const roomId = joined.room.roomId
+  const roomSignal = { id: randomUUID(), roomId, sender: a.publicKey, recipient: b.publicKey,
+    senderSession: a.sessionId, targetSession: b.sessionId, expiresAt: Date.now() + 30_000, encryptedData: legacy.encryptedData }
+  await request(a, 'room:send', { signal: roomSignal })
+  const roomFeed = await request(b, 'room:poll', { target, after: 1100 })
+  assert.equal(roomFeed.signals[0]?.id, roomSignal.id, 'An entirely deleted source room feed must retain its allocation counter.')
+  assert.equal(roomFeed.signals[0].sequence, 1101)
+  await request(a, 'room:leave', { roomId })
+  await request(b, 'room:leave', { roomId })
   const fences = localD1("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'serotine_v2_fence_%'")
-  assert.equal(fences[0].results[0].n, 12)
+  assert.equal(fences[0].results[0].n, 15)
   localD1('UPDATE CallPresence SET expiresAt=expiresAt+1', true)
   passed('Original D1 cutover preserves nonce replay, surviving/deleted signal cursors, presence, device claims and old-writer fences')
 }

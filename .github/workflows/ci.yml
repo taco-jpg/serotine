@@ -11,20 +11,40 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
       - run: npm ci
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
       - run: npm test
       - run: npm run typecheck
-      - run: npm run db:migrate:local
+      - run: npm run typecheck:client
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
       - run: npm run build
-        env:
-          NEXT_TELEMETRY_DISABLED: 1
-      - run: test -f .open-next/worker.js
-      - name: Validate Worker bundle and bindings without deploying
+      - name: Validate Rust Worker bundle without deploying
         run: npm run deploy:check
+      - name: Exercise Rust Worker with local Cloudflare bindings
+        run: npm run test:rust-worker
+      - run: npx playwright install --with-deps chromium
+      - name: Exercise browser against Rust
+        run: |
+          cargo build --locked -p serotine-server
+          target/debug/serotine-server --listen 127.0.0.1:3310 --database /tmp/serotine-ci/relay.sqlite3 --objects /tmp/serotine-ci/objects > /tmp/serotine-ci.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          for attempt in $(seq 1 30); do curl --fail --silent http://127.0.0.1:3310/healthz && break || sleep 1; done
+          SEROTINE_TEST_URL=http://127.0.0.1:3310 npm run test:rust-browser

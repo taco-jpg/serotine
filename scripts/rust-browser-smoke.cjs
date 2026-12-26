@@ -1,0 +1,266 @@
+#!/usr/bin/env node
+/* eslint-disable no-console */
+/** Actual static browser UI against an isolated local Rust relay. No production
+ * URLs, connected identities, or user data are accepted by this harness. */
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const net = require('node:net')
+const { spawn } = require('node:child_process')
+const { once } = require('node:events')
+const { randomBytes } = require('node:crypto')
+const { chromium } = require('playwright')
+
+const root = path.resolve(__dirname, '..')
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+const artifacts = process.env.SEROTINE_RUST_BROWSER_ARTIFACTS || fs.mkdtempSync(path.join(os.tmpdir(), 'serotine-rust-browser-'))
+fs.mkdirSync(artifacts, { recursive: true })
+let server, browser, origin, serverLog
+const errors = [], apiFailures = [], stages = []
+const transferred = { encryptedEvents: 0, fileChunks: 0 }
+
+function localOrigin(value) {
+  const url = new URL(value)
+  assert.ok(['http:', 'https:'].includes(url.protocol) && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname), 'Browser tests require an isolated loopback relay.')
+  assert.equal(url.username + url.password + url.search + url.hash, '', 'Use a plain local origin without credentials or parameters.')
+  assert.equal(url.pathname, '/', 'Use the relay origin without a path.')
+  return url.origin
+}
+async function availablePort() {
+  const listener = net.createServer()
+  listener.listen(0, '127.0.0.1')
+  await once(listener, 'listening')
+  const port = listener.address().port
+  await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()))
+  return port
+}
+async function startServer() {
+  const supplied = process.env.SEROTINE_TEST_URL || process.env.SEROTINE_RUST_TEST_ORIGIN
+  if (supplied) return localOrigin(supplied)
+  const port = await availablePort()
+  const url = `http://127.0.0.1:${port}`
+  const executable = process.env.SEROTINE_RUST_SERVER || path.join(process.env.CARGO_TARGET_DIR || path.join(root, 'target'), 'debug', process.platform === 'win32' ? 'serotine-server.exe' : 'serotine-server')
+  assert.ok(fs.existsSync(executable), 'Build the native server first, or set SEROTINE_TEST_URL to an isolated running local instance.')
+  assert.ok(fs.existsSync(path.join(root, 'dist/client/index.html')), 'Build the static browser first: node scripts/build-client.mjs')
+  serverLog = fs.openSync(path.join(artifacts, 'server.log'), 'w')
+  server = spawn(executable, ['--listen', `127.0.0.1:${port}`, '--public-origin', url,
+    '--database', path.join(artifacts, 'relay.sqlite3'), '--objects', path.join(artifacts, 'objects'), '--assets', path.join(root, 'dist/client')],
+  { cwd: root, env: { ...process.env, SUMMARY_AI_ENABLED: 'false' }, stdio: ['ignore', serverLog, serverLog] })
+  server.on('error', error => errors.push(`Server launch: ${error.message}`))
+  return url
+}
+async function waitForServer() {
+  for (const until = Date.now() + 30_000; Date.now() < until;) {
+    if (server?.exitCode !== null && server?.exitCode !== undefined) throw new Error(`Local server exited: ${server.exitCode}`)
+    try { if ((await fetch(origin, { signal: AbortSignal.timeout(2000) })).ok) return } catch { /* local startup */ }
+    await pause(200)
+  }
+  throw new Error('The local Rust relay did not become ready.')
+}
+function passed(stage) { stages.push(stage); console.log(`PASS ${stage}`) }
+async function newPage() {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'light', acceptDownloads: true })
+  context.setDefaultTimeout(30_000)
+  // This suite needs no external content. It never queries GIPHY, AI, STUN,
+  // external URLs, or a production messaging service.
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url())
+    if (url.origin !== origin && /^https?:$/.test(url.protocol)) return route.abort('blockedbyclient')
+    return route.continue()
+  })
+  const page = await context.newPage()
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('request', request => {
+    const url = new URL(request.url())
+    if (url.origin !== origin) return
+    if (url.pathname === '/api/files' && request.method() === 'PUT') transferred.fileChunks++
+    if (url.pathname !== '/api/relay' || request.method() !== 'POST') return
+    try {
+      const body = request.postDataJSON()
+      if (body.action !== 'event:send') return
+      const packet = JSON.parse(body.data.encryptedData)
+      assert.equal(packet.version, 4, 'actual browser sends the existing v4 encrypted protocol')
+      assert.ok(!body.data.encryptedData.includes('Rust browser smoke plaintext'), 'message plaintext must remain outside the relay request')
+      transferred.encryptedEvents++
+    } catch (error) { errors.push(`Relay wire: ${error.message}`) }
+  })
+  page.on('response', async response => {
+    if (new URL(response.url()).origin === origin && response.url().includes('/api/') && response.status() >= 500) {
+      apiFailures.push(`${new URL(response.url()).pathname}: ${response.status()}`)
+    }
+  })
+  return page
+}
+async function createIdentity(page, visit = true) {
+  if (visit) await page.goto(`${origin}/login`)
+  await page.getByRole('heading', { name: 'Join Serotine', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Create my identity', exact: true }).click()
+  await page.waitForURL(`${origin}/chat`)
+  await page.getByRole('heading', { name: 'Start a conversation', exact: true }).waitFor()
+  await page.locator('[title="Inbox connected"]').waitFor()
+  await page.getByRole('button', { name: 'Share my QR code', exact: true }).click()
+  const invite = await page.getByLabel('Your invite link', { exact: true }).inputValue()
+  const address = new URLSearchParams(new URL(invite).hash.slice(1)).get('invite')
+  assert.match(address, /^04[0-9a-f]{128}$/)
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  return address
+}
+async function addContact(page, address, name) {
+  await page.getByRole('button', { name: 'Add a friend', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Address or invite link', { exact: true }).fill(address)
+  await dialog.locator('#contact-name').fill(name)
+  await dialog.getByRole('button', { name: 'Add contact', exact: true }).click()
+  await page.waitForURL(`${origin}/chat/${address}`)
+  await page.getByRole('heading', { name, exact: true }).waitFor()
+}
+async function send(page, message) {
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(message)
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
+}
+async function waitMessage(page, message) {
+  await page.getByRole('region', { name: 'Conversation messages', exact: true }).getByText(message, { exact: true }).waitFor()
+}
+async function downloadBytes(page, name) {
+  const pending = page.waitForEvent('download')
+  await page.getByLabel(`Download ${name}`, { exact: true }).click()
+  const download = await pending
+  assert.equal(download.suggestedFilename(), name)
+  const stream = await download.createReadStream()
+  assert.ok(stream, 'download produced a readable stream')
+  const chunks = []
+  for await (const chunk of stream) chunks.push(chunk)
+  return Buffer.concat(chunks)
+}
+
+async function main() {
+  origin = await startServer()
+  await waitForServer()
+  const installed = chromium.executablePath()
+  const executablePath = process.env.SEROTINE_CHROMIUM_PATH || (fs.existsSync(installed) ? installed : fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
+  browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote'] })
+  const a = await newPage()
+  await a.goto(origin)
+  await a.getByRole('heading', { name: /Only.*can read it\./, level: 1 }).waitFor()
+  assert.match(await a.locator('body').evaluate(element => getComputedStyle(element).fontFamily), /DM Sans/)
+  const marker = `document-${Date.now()}`
+  await a.evaluate(value => { window.__serotineSmokeDocument = value }, marker)
+  const modified = await a.getByRole('link', { name: 'Create your identity', exact: true }).first().evaluate(element => {
+    let prevented
+    const observe = event => { prevented = event.defaultPrevented; event.preventDefault() }
+    document.addEventListener('click', observe, { once: true })
+    element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: true }))
+    return prevented
+  })
+  assert.equal(modified, false, 'Ctrl-click retains the browser’s new-tab behavior')
+  await a.getByRole('link', { name: 'Create your identity', exact: true }).first().click()
+  await a.waitForURL(`${origin}/login`)
+  assert.equal(await a.evaluate(() => window.__serotineSmokeDocument), marker, 'internal link uses client routing')
+  const alice = await createIdentity(a, false)
+  const b = await newPage()
+  const bob = await createIdentity(b)
+  assert.notEqual(alice, bob)
+  passed('landing, CSS/fonts, real anchors, client navigation, two isolated identities')
+
+  await addContact(a, bob, 'Bob')
+  await addContact(b, alice, 'Alice')
+  const message = `Rust browser smoke plaintext ${Date.now()}`
+  await send(a, message)
+  await waitMessage(b, message)
+  const reply = `${message} reply`
+  await send(b, reply)
+  await waitMessage(a, reply)
+  assert.ok(transferred.encryptedEvents > 0)
+  passed('signed v4 encryption and bidirectional messages through the Rust relay')
+
+  const draft = 'Unsent navigation draft'
+  await a.getByRole('textbox', { name: 'Message', exact: true }).fill(draft)
+  await a.getByRole('button', { name: 'Archived', exact: true }).click()
+  await a.locator(`a[href="/chat/${alice}"]:visible`).first().click()
+  await a.waitForURL(`${origin}/chat/${alice}`)
+  assert.equal(await a.getByRole('button', { name: 'Archived', exact: true }).getAttribute('aria-pressed'), 'true', 'chat layout state survives conversation navigation')
+  await a.goBack()
+  await a.waitForURL(`${origin}/chat/${bob}`)
+  assert.equal(await a.getByRole('button', { name: 'Archived', exact: true }).getAttribute('aria-pressed'), 'true')
+  assert.equal(await a.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), draft)
+  assert.equal(await a.evaluate(() => window.__serotineSmokeDocument), marker)
+  await a.getByRole('button', { name: 'Inbox', exact: true }).click()
+  await a.getByRole('textbox', { name: 'Message', exact: true }).fill('')
+  passed('persistent chat provider, Back navigation, preserved local drafts')
+
+  const filename = 'rust-browser-smoke.bin'
+  const original = randomBytes(75_000)
+  await a.getByLabel('Choose attachments', { exact: true }).setInputFiles({ name: filename, mimeType: 'application/octet-stream', buffer: original })
+  await a.getByRole('button', { name: 'Send message', exact: true }).click()
+  await b.getByRole('region', { name: 'Conversation messages', exact: true }).getByText(filename, { exact: true }).waitFor()
+  assert.deepEqual(await downloadBytes(b, filename), original)
+  assert.ok(transferred.fileChunks > 0, 'browser uses staged ciphertext uploads against the Rust file service')
+  await b.reload()
+  await b.getByRole('heading', { name: 'Alice', exact: true }).waitFor()
+  await waitMessage(b, message)
+  assert.deepEqual(await downloadBytes(b, filename), original)
+  passed('staged encrypted file upload, byte-exact download, reload and cached-file persistence')
+
+  await a.getByRole('link', { name: 'Create or join a community', exact: true }).click()
+  await a.waitForURL(`${origin}/chat/communities`)
+  await a.getByRole('heading', { name: 'Communities', exact: true }).waitFor()
+  await a.getByRole('button', { name: 'Create', exact: true }).click()
+  const community = a.getByRole('dialog')
+  await community.getByLabel('Name', { exact: true }).fill('Rust smoke community')
+  await community.getByRole('button', { name: 'Create community', exact: true }).click()
+  await community.waitFor({ state: 'hidden' })
+  await a.getByLabel('Choose community', { exact: true }).waitFor()
+  assert.match(await a.getByLabel('Choose community', { exact: true }).innerText(), /Rust smoke community/)
+  assert.equal(await a.evaluate(() => window.__serotineSmokeDocument), marker)
+  await a.reload()
+  await a.getByLabel('Choose community', { exact: true }).waitFor()
+  assert.match(await a.getByLabel('Choose community', { exact: true }).innerText(), /Rust smoke community/)
+  passed('community route, creation, deep-link state and reload')
+
+  await a.goto(`${origin}/chat/${bob}`)
+  await a.getByRole('heading', { name: 'Bob', exact: true }).waitFor()
+  await a.setViewportSize({ width: 390, height: 844 })
+  const dimensions = await a.getByRole('textbox', { name: 'Message', exact: true }).evaluate(element => {
+    const box = element.getBoundingClientRect()
+    return { left: box.left, right: box.right, bottom: box.bottom, width: innerWidth, height: innerHeight, pageWidth: document.documentElement.scrollWidth }
+  })
+  assert.ok(dimensions.left >= 0 && dimensions.right <= dimensions.width + 1 && dimensions.bottom <= dimensions.height + 1, JSON.stringify(dimensions))
+  assert.ok(dimensions.pageWidth <= dimensions.width + 1, 'mobile page does not overflow horizontally')
+  await a.getByRole('link', { name: 'Back to conversations', exact: true }).click()
+  await a.waitForURL(`${origin}/chat`)
+  await a.locator(`a[href="/chat/${bob}"]:visible`).first().click()
+  await a.getByRole('heading', { name: 'Bob', exact: true }).waitFor()
+  await a.goto(`${origin}/chat/not-a-valid-address`)
+  await a.getByRole('heading', { name: 'This address isn’t here.', exact: true }).waitFor()
+  passed('mobile conversation/inbox navigation, viewport bounds and invalid-address route')
+
+  assert.deepEqual(errors, [], 'no unhandled browser exceptions')
+  assert.deepEqual(apiFailures, [], 'no server-side API failures')
+  fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify({ success: true, stages, transferred, browserErrors: errors, apiFailures }, null, 2) + '\n')
+  console.log(`PASS ${stages.length} browser integration stages; result: ${path.join(artifacts, 'result.json')}`)
+}
+main().catch(async error => {
+  console.error(error.stack || error.message)
+  if (errors.length) console.error('Browser errors:', errors)
+  if (apiFailures.length) console.error('API failures:', apiFailures)
+  if (browser) {
+    for (const [index, context] of browser.contexts().entries()) {
+      const page = context.pages()[0]
+      if (!page) continue
+      try { fs.writeFileSync(path.join(artifacts, `page-${index}.txt`), await page.locator('body').innerText()) } catch { /* closed page */ }
+      try { await page.screenshot({ path: path.join(artifacts, `page-${index}.png`), fullPage: true }) } catch { /* closed page */ }
+    }
+  }
+  console.error(`Debug artifacts: ${artifacts}`)
+  process.exitCode = 1
+}).finally(async () => {
+  if (browser) await browser.close()
+  if (server && server.exitCode === null) {
+    server.kill('SIGINT')
+    await Promise.race([once(server, 'exit'), pause(5000)])
+    if (server.exitCode === null) server.kill('SIGKILL')
+  }
+  if (serverLog !== undefined) fs.closeSync(serverLog)
+})

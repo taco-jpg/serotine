@@ -374,6 +374,11 @@ async function main() {
 main().catch(error => {
   fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify({ success: false, stages, error: error.stack, origin, persist, stores }, null, 2) + '\n')
   console.error(error.stack)
+  const runtimeLog = path.join(artifacts, 'workerd.log')
+  if (fs.existsSync(runtimeLog)) {
+    console.error('Local workerd diagnostics (bounded tail):')
+    console.error(fs.readFileSync(runtimeLog, 'utf8').slice(-16_000))
+  }
   console.error(`Worker integration artifacts: ${artifacts}`)
   process.exitCode = 1
 }).finally(async () => {

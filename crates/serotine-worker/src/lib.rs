@@ -39,7 +39,6 @@ pub fn config(env: &Env) -> serotine_core::Config {
             .split(',')
             .map(|s| s.trim().into())
             .collect(),
-        ..Default::default()
     }
 }
 pub async fn ensure_schema(env: &Env) -> Result<()> {
@@ -194,20 +193,20 @@ pub async fn main(mut request: Request, env: Env, runtime: worker::Context) -> R
         context.now = now();
         http::handle(&context, &meta, &body).await
     };
-    if path == "/api/calls" {
-        if let Ok(mut value) = serde_json::from_slice::<Value>(&output.body) {
-            let peers = value
-                .as_object_mut()
-                .and_then(|v| v.remove("_notify"))
-                .and_then(|v| v.as_array().cloned())
-                .unwrap_or_default();
-            output.body = serde_json::to_vec(&value)?;
-            if output.status == 200 && value["success"] != false && !peers.is_empty() {
-                let env = env.clone();
-                runtime.wait_until(async move {
-                    let _ = notify(&env, peers).await;
-                });
-            }
+    if path == "/api/calls"
+        && let Ok(mut value) = serde_json::from_slice::<Value>(&output.body)
+    {
+        let peers = value
+            .as_object_mut()
+            .and_then(|v| v.remove("_notify"))
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        output.body = serde_json::to_vec(&value)?;
+        if output.status == 200 && value["success"] != false && !peers.is_empty() {
+            let env = env.clone();
+            runtime.wait_until(async move {
+                let _ = notify(&env, peers).await;
+            });
         }
     }
     response(output)

@@ -416,9 +416,86 @@ async fn api_origin_limits_and_spa_fallback_are_isolated() {
         );
     }
     for path in [
-        "/api/no-such-endpoint",
-        "/api",
+        "/chat/not-a-valid-address",
+        "/chat/group%3Anot-a-uuid",
+        "/chat/unknown/child",
+    ] {
+        let response = h
+            .router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header("accept", "text/html,application/xhtml+xml;q=0.9")
+                    .header("sec-fetch-mode", "navigate")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        assert!(
+            response.headers()["content-type"]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html")
+        );
+        assert_eq!(
+            to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+            b"<!doctype html><title>Serotine</title>",
+            "The invalid-address route must load the client error page."
+        );
+    }
+    let response = h
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("HEAD")
+                .uri("/chat/not-a-valid-address")
+                .header("accept", "text/html")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(
+        to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    for path in ["/api/no-such-endpoint", "/api"] {
+        let response = h
+            .router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header("accept", "text/html")
+                    .header("sec-fetch-mode", "navigate")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert!(
+            response.headers()["content-type"]
+                .to_str()
+                .unwrap()
+                .starts_with("application/json")
+        );
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 1024).await.unwrap()).unwrap();
+        assert_eq!(body["success"], false);
+    }
+    for path in [
         "/missing.js",
+        "/chat/missing.js",
+        "/assets/missing.js",
         "/chat/not-an-address",
         "/../relay.sqlite3",
     ] {
@@ -429,6 +506,11 @@ async fn api_origin_limits_and_spa_fallback_are_isolated() {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert_ne!(
+            to_bytes(response.into_body(), 1024).await.unwrap().as_ref(),
+            b"<!doctype html><title>Serotine</title>",
+            "A missing asset must not receive the client document: {path}"
+        );
     }
     let call = h
         .action(

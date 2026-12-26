@@ -336,6 +336,24 @@ async fn static_file(State(state): State<Arc<Runtime>>, request: Request<Body>) 
         return not_found().await;
     }
     let spa = spa_path(request.uri().path());
+    let missing_chat_page = !spa
+        && request.uri().path().starts_with("/chat/")
+        && (request
+            .headers()
+            .get("sec-fetch-mode")
+            .is_some_and(|mode| mode == "navigate")
+            || request
+                .headers()
+                .get(header::ACCEPT)
+                .and_then(|accept| accept.to_str().ok())
+                .is_some_and(|accept| {
+                    accept.split(',').any(|media_type| {
+                        media_type
+                            .split(';')
+                            .next()
+                            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/html"))
+                    })
+                }));
     let method = request.method().clone();
     let headers = request.headers().clone();
     let result = ServeDir::new(&state.assets)
@@ -346,10 +364,17 @@ async fn static_file(State(state): State<Arc<Runtime>>, request: Request<Body>) 
         Ok(value) => value.map(Body::new),
         Err(_) => return not_found().await,
     };
-    if result.status() == StatusCode::NOT_FOUND && spa {
+    if result.status() == StatusCode::NOT_FOUND && (spa || missing_chat_page) {
         let mut request = Request::new(Body::empty());
         *request.method_mut() = method;
         *request.headers_mut() = headers;
+        if missing_chat_page {
+            // The client renders the invalid-address page from this document.
+            // It needs the full shell even if a prior document was cached.
+            request.headers_mut().remove(header::IF_NONE_MATCH);
+            request.headers_mut().remove(header::IF_MODIFIED_SINCE);
+            request.headers_mut().remove(header::RANGE);
+        }
         result = match ServeFile::new(state.assets.join("index.html"))
             .oneshot(request)
             .await
@@ -357,6 +382,9 @@ async fn static_file(State(state): State<Arc<Runtime>>, request: Request<Body>) 
             Ok(value) => value.map(Body::new),
             Err(_) => return not_found().await,
         };
+        if missing_chat_page && result.status().is_success() {
+            *result.status_mut() = StatusCode::NOT_FOUND;
+        }
     }
     result.headers_mut().insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -370,7 +398,7 @@ async fn static_file(State(state): State<Arc<Runtime>>, request: Request<Body>) 
         header::X_FRAME_OPTIONS,
         header::HeaderValue::from_static("DENY"),
     );
-    if spa {
+    if spa || missing_chat_page {
         result.headers_mut().insert(
             header::CACHE_CONTROL,
             header::HeaderValue::from_static("no-store"),

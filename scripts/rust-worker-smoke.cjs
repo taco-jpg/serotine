@@ -56,7 +56,7 @@ async function start() {
     origin ||= `http://127.0.0.1:${await availablePort()}`
     logHandle ||= fs.openSync(path.join(artifacts, 'workerd.log'), 'a')
     processHandle = spawn(process.execPath, [wrangler, 'dev', '--config', 'wrangler.rust.toml', '--local',
-      '--ip', '127.0.0.1', '--port', new URL(origin).port, '--persist-to', persist, '--test-scheduled',
+      '--ip', '127.0.0.1', '--port', new URL(origin).port, '--inspector-port', '0', '--persist-to', persist, '--test-scheduled',
       '--var', 'SUMMARY_AI_ENABLED:false', '--var', 'CALL_TURN_KEY_ID:', '--var', 'CALL_TURN_API_TOKEN:',
       '--var', 'SEROTINE_CALL_SOCKET_DIAGNOSTICS:true'],
     { cwd: root, env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', logHandle, logHandle] })
@@ -352,7 +352,10 @@ async function main() {
   unrelated.socket.send(Buffer.from([1, 2, 3]))
   assert.equal((await binaryClosed)[0], 1003)
   const unauthenticated = await socketClient(outsider, { auth: false })
-  const deadline = Promise.race([once(unauthenticated.socket, 'close'), pause(14_000).then(() => { throw new Error('Durable Object authentication alarm did not close the socket.') })])
+  // Locked Miniflare can retain TCP after a WebSocket close handshake (also
+  // reproduced with a minimal JavaScript Durable Object). Observe the protocol
+  // close frame so this deadline measures server authentication enforcement.
+  const deadline = Promise.race([once(unauthenticated.socket._receiver, 'conclude'), pause(14_000).then(() => { throw new Error('Durable Object authentication alarm did not close the socket.') })])
   assert.equal((await deadline)[0], 4001)
   passed('Hibernating WebSocket auth, HTTP peer wakeups, device claims, ACKs, replay, binary denial and alarm deadline')
 

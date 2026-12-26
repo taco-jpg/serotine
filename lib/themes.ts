@@ -44,29 +44,28 @@ function preset(id: string, name: string, light: string[], dark: string[]): Colo
 }
 
 export const PRESET_THEMES: ColorTheme[] = [
-  // Every palette is the same evening in another colour: a tinted sky behind the
-  // conversation, the other person's words on a plain surface, your own in the one
-  // deep tone (pale at night) that also marks buttons, and a warm accent kept for
-  // small signals. globals.css holds themeVariables() of the default; tests keep
-  // them equal.
+  // Every palette is one ink in another hue: a pale field behind everything, white
+  // panels on it, and a single deep tone for your own messages, buttons and links.
+  // Lightness and strength match step by step, so switching never changes how loud
+  // something is. globals.css holds themeVariables() of the default; tests keep them equal.
   preset('default', 'Default',
-    ['#d5e3ee', '#19273a', '#ffffff', '#f7f9fb', '#8f511c', '#56606f', '#ffffff', '#19273a', '#304969', '#ffffff'],
-    ['#121f2f', '#f0eae6', '#263549', '#0b1523', '#f3b793', '#99a6b8', '#263549', '#eef1f5', '#e9c5b7', '#142030']),
+    ['#c5dcd9', '#0b2734', '#ffffff', '#f9fbfb', '#01627c', '#465f69', '#ffffff', '#0b2734', '#02546d', '#f3fafc'],
+    ['#08151b', '#e6eff1', '#1b2e36', '#16272e', '#84cbdb', '#99aeb5', '#223841', '#e6eff1', '#0a5a70', '#f1fafc']),
   preset('forest', 'Forest',
-    ['#d9e6d9', '#1a2a20', '#ffffff', '#f7faf6', '#7a5510', '#536257', '#ffffff', '#1a2a20', '#2b5a40', '#ffffff'],
-    ['#13211a', '#ebeee6', '#26392f', '#0c1711', '#e8c37c', '#9aab9f', '#26392f', '#eef2ec', '#c4dcb9', '#14231a']),
+    ['#cddbc9', '#12291c', '#ffffff', '#fafbf9', '#2c6645', '#4c6053', '#ffffff', '#12291c', '#24583a', '#f5faf6'],
+    ['#0b160f', '#e8efea', '#202f25', '#1a281f', '#99ccab', '#9eafa4', '#28392e', '#e8efea', '#2b5d40', '#f3faf5']),
   preset('ocean', 'Ocean',
-    ['#cfe4e5', '#122c31', '#ffffff', '#f5faf9', '#95472a', '#4c6166', '#ffffff', '#122c31', '#0e5361', '#ffffff'],
-    ['#0e2227', '#e8eeec', '#1f3a40', '#08181c', '#f0b79c', '#93abaf', '#1f3a40', '#ebf1f0', '#a9dad6', '#0d2226']),
+    ['#c5dae6', '#0f253c', '#ffffff', '#f9fbfc', '#245a92', '#495c72', '#ffffff', '#0f253c', '#1d4d80', '#f5f9fe'],
+    ['#0a141f', '#e7eef5', '#1e2c3c', '#182534', '#92c2f9', '#9cacbe', '#253649', '#e7eef5', '#245385', '#f4f9fe']),
   preset('lavender', 'Lavender',
-    ['#e2def0', '#272238', '#ffffff', '#faf9fc', '#9b4568', '#5f5972', '#ffffff', '#272238', '#50407e', '#ffffff'],
-    ['#1d1930', '#eeeaf2', '#332d4b', '#131022', '#f0aebf', '#a9a2bd', '#332d4b', '#f0edf6', '#d5c6ee', '#211a38']),
+    ['#d9d7e9', '#241e3c', '#ffffff', '#fafafc', '#5b4a93', '#5b5673', '#ffffff', '#241e3c', '#4e3f81', '#f8f8fe'],
+    ['#13111f', '#edecf6', '#2b273d', '#252134', '#bfb2fa', '#aaa6be', '#353049', '#edecf6', '#534485', '#f8f7fe']),
   preset('rose', 'Rose',
-    ['#f0dcde', '#3a1f26', '#ffffff', '#fdf9f9', '#8a5414', '#70555a', '#ffffff', '#3a1f26', '#8a2f47', '#ffffff'],
-    ['#27151a', '#f3e9ea', '#41272e', '#1a0d11', '#efbe8e', '#b89fa4', '#41272e', '#f5eeef', '#f1bfc6', '#31131b']),
+    ['#ebd7d8', '#3a171e', '#ffffff', '#fcfafa', '#8c374c', '#725056', '#ffffff', '#3a171e', '#7a2e41', '#fef6f7'],
+    ['#1e0d10', '#f6eaeb', '#3c2327', '#331d21', '#f6a3b2', '#bea1a6', '#482b30', '#f6eaeb', '#7f3546', '#fef6f7']),
   preset('monochrome', 'Monochrome',
-    ['#e4e5e7', '#1a1b1d', '#ffffff', '#f8f8f9', '#3c3e42', '#5a5c61', '#ffffff', '#1a1b1d', '#2c2d30', '#ffffff'],
-    ['#151618', '#ededee', '#2a2b2e', '#0d0e0f', '#d8d9db', '#a0a2a6', '#2a2b2e', '#f1f1f2', '#e6e7e8', '#18191b']),
+    ['#d9dadc', '#222426', '#ffffff', '#fafbfb', '#55595d', '#595b5c', '#ffffff', '#222426', '#494c50', '#f8f8f9'],
+    ['#121314', '#ecedee', '#2a2b2c', '#232425', '#babec3', '#a9aaab', '#333536', '#ecedee', '#4e5155', '#f7f8f9']),
 ]
 
 const hexColor = /^#[\da-f]{6}$/i
@@ -241,18 +240,30 @@ export function themeVariables(colors: ThemeColors): Record<string, string> {
   const primaryText = readable(primary, own ? c.outgoingText : undefined)
   const muted = mix(c.surface, c.foreground, 0.07)
   const accent = mix(c.surface, primary, 0.12)
-  // The open chat takes the colour of the conversation beside it, unless this
-  // palette's sidebar is too close to that for the row to stand out.
-  const selected = [mix(c.sidebar, c.surface, 0.7), mix(c.sidebar, c.background, 0.95), mix(c.sidebar, primary, 0.14)]
-    .find(color => contrast(color, c.sidebar) >= 1.15) ?? mix(c.sidebar, c.foreground, 0.12)
+  // By day the open chat takes the colour of the field around the panels, unless the
+  // panel is too close to that for the row to stand out. At night it lifts instead.
+  const selected = [mix(c.sidebar, c.background, dark ? 0 : 0.64), mix(c.sidebar, c.foreground, 0.09), mix(c.sidebar, primary, 0.14)]
+    .find(color => contrast(color, c.sidebar) >= 1.15) ?? mix(c.sidebar, c.foreground, 0.14)
   // Lines are drawn on the background and on surfaces, so they start between the two.
   const ground = mix(c.background, c.surface, 0.5)
-  // A quoted message sits on a lighter patch of the bubble that quotes it.
-  const lifted = mix(c.outgoing, '#ffffff', luminance(c.outgoingText) > luminance(c.outgoing) ? 0.14 : 0.36)
-  const quote = contrast(lifted, c.outgoingText) >= 4.5 ? lifted : c.outgoing
+  // A quoted message is let into the bubble that quotes it, unless dark words need it lifted.
+  const quote = [mix(c.outgoing, dark ? c.background : c.foreground, 0.27), mix(c.outgoing, '#ffffff', 0.3)]
+    .find(color => contrast(color, c.outgoingText) >= Math.max(4.5, contrast(c.outgoing, c.outgoingText))) ?? c.outgoing
   // Found words stand out like a highlighter: pale on light pages, lit on dark ones.
-  const mark = dark ? c.accent : mix(c.surface, glow(c.accent), 0.42)
+  const mark = dark ? c.accent : mix(mix(c.surface, glow(c.accent), 0.34), c.accent, 0.08)
   const destructive = dark ? '#ff8c8f' : '#b3261e'
+  // The field behind the panels: the palette's background, lit from the top right and
+  // deeper towards the bottom left. Words straight on it stay readable from end to end.
+  const ink = luminance(c.outgoing) < luminance(c.accent) ? c.outgoing : c.accent
+  const lit = dark ? mix(c.background, ink, luminance(ink) < 0.16 ? 0.26 : 0.08) : mix(c.background, c.surface, 0.6)
+  const deep = mix(c.background, c.accent, dark ? 0.05 : 0.22)
+  const legible = (color: string) => [lit, c.background, deep].every(ground => contrast(color, ground) >= 4.5)
+  const field = legible(c.foreground)
+  const onField = [mix(c.foreground, c.background, 0.14)].find(legible) ?? c.foreground
+  // Times and file sizes are quieter than the words beside them, but never unreadable,
+  // whatever two colours somebody picks for a bubble.
+  const quiet = (text: string, ground: string, preferred: string) => [preferred, ...[0.24, 0.18, 0.12, 0.06].map(amount => mix(text, ground, amount))]
+    .find(color => contrast(color, ground) >= 4.6) ?? text
   return {
     '--background': c.background,
     '--foreground': c.foreground,
@@ -292,13 +303,13 @@ export function themeVariables(colors: ThemeColors): Record<string, string> {
     '--message-outgoing': c.outgoing,
     '--message-outgoing-foreground': c.outgoingText,
     '--message-outgoing-quote': quote,
-    // Behind a conversation, from top to bottom: the last of the light by day,
-    // a sky that lifts a little towards the horizon by night.
+    '--message-incoming-muted': quiet(c.incomingText, c.incoming, c.mutedText),
+    '--message-outgoing-muted': quiet(c.outgoingText, c.outgoing, mix(c.outgoingText, c.outgoing, 0.2)),
     '--mark': mark,
     '--mark-foreground': readable(mark, dark ? c.background : c.foreground),
-    '--canvas-high': dark ? mix(c.background, c.sidebar, 0.45) : c.background,
-    '--canvas-mid': dark ? c.background : mix(c.background, c.surface, 0.42),
-    '--canvas-low': dark ? mix(c.background, c.surface, 0.4) : mix(c.surface, glow(c.accent), 0.17),
+    '--field-lit': field ? lit : c.background,
+    '--field-deep': field ? deep : c.background,
+    '--field-foreground': onField,
     '--theme-chrome': c.background,
   }
 }

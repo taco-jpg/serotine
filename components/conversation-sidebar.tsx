@@ -47,7 +47,7 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
     ? conversation.members.length === 0 ? "Closed" : "Left group"
     : null
   const name = conversation.kind === "self" ? "Message yourself" : conversation.name
-  const size = collapsed ? 40 : 46
+  const size = collapsed ? 40 : 48
   const avatar = customAvatar || (conversation.kind === "group" ? <GroupAvatar members={conversation.members.filter(pub => pub !== owner)} displayName={displayName} size={size} />
     : conversation.kind === "self" ? <NoteAvatar size={size} />
       : <IdentityIcon pubKey={conversation.id} name={name} size={size} />)
@@ -108,7 +108,7 @@ export function CommunityRow({ community, selected, owner, displayName, collapse
   }
   return <ConversationRow conversation={conversation} selected={selected} owner={owner} displayName={displayName} collapsed={collapsed}
     href={communityHref(community.id)} place={last && channel ? `#${channel.name}` : undefined} notice={last?.hidden ? "Message hidden by a moderator." : undefined} actions={actions}
-    avatar={<CommunityAvatar id={community.id} name={community.name} size={collapsed ? 40 : 46} />} />
+    avatar={<CommunityAvatar id={community.id} name={community.name} size={collapsed ? 40 : 48} />} />
 }
 
 export function CommunityInboxActions({ community, archived, selected, onError, onNotice }: {

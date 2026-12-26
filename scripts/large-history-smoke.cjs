@@ -141,8 +141,12 @@ async function run() {
         await page.waitForFunction(() => document.querySelector('textarea')?.value === '')
         await history.getByText(price, { exact: true }).waitFor()
         assert.equal(await history.locator('.katex').count(), 0, 'currency does not become math')
-        await page.getByRole('button', { name: 'More message tools', exact: true }).click()
-        await page.getByRole('button', { name: 'Math', exact: true }).click()
+        // The tools close once one is chosen, so each choice opens them again.
+        const useTool = async name => {
+          await page.getByRole('button', { name: 'More message tools', exact: true }).click()
+          await page.getByRole('button', { name, exact: true }).click()
+        }
+        await useTool('Math')
         const dialog = page.getByRole('dialog'), preview = dialog.getByRole('region', { name: 'Formatting preview', exact: true })
         await dialog.getByRole('textbox', { name: 'LaTeX formula', exact: true }).fill('\\frac{x^2}{2}')
         await preview.locator('.katex').waitFor()
@@ -155,7 +159,7 @@ async function run() {
         assert.notEqual(await input.inputValue(), '', 'inserting math does not send it')
         await input.press('Enter'); await history.locator('.katex').waitFor()
         await page.waitForFunction(() => document.querySelector('textarea')?.value === '')
-        await page.getByRole('button', { name: 'Code', exact: true }).click()
+        await useTool('Code')
         const source = 'const price = "$4";\nconsole.log("<script>");\n```'
         await dialog.getByRole('textbox', { name: 'Code', exact: true }).fill(source)
         await dialog.getByRole('textbox', { name: 'Language (optional)', exact: true }).fill('javascript')
@@ -167,7 +171,7 @@ async function run() {
         assert.equal(await history.locator('pre code').filter({ hasText: 'const price' }).innerText(), source)
         if (kind === 'community') {
           await page.setViewportSize({ width: 390, height: 844 })
-          await page.getByRole('button', { name: 'Math', exact: true }).click()
+          await useTool('Math')
           await dialog.getByRole('textbox', { name: 'LaTeX formula', exact: true }).fill('x^2+y^2=z^2')
           await preview.locator('.katex').waitFor()
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)

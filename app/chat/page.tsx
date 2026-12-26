@@ -6,7 +6,7 @@ import { InboxContext } from "@/components/chat/inbox-context"
 import { useMessaging } from "@/components/messaging-provider"
 import { AppLogo } from "@/components/ui/app-logo"
 import { Button } from "@/components/ui/button"
-import { Bookmark, QrCode, UserRoundPlus } from "@/components/ui/icons"
+import { Bookmark, QrCode, Search, UserRoundPlus } from "@/components/ui/icons"
 import { conversationHref } from "@/lib/conversation-route"
 
 /** The space beside the inbox while no conversation is open. */
@@ -14,20 +14,29 @@ export default function ChatIndexPage() {
   const { identity, ready } = useMessaging()
   const inbox = useContext(InboxContext)
   if (!inbox || !identity || !ready) return <p role="status" className="m-auto text-sm text-muted-foreground">Opening your inbox…</p>
-  const { count, unread, addContact, invite } = inbox
+  const { count, unread, addContact, invite, search, shortcut } = inbox
 
-  const quiet = "bg-[var(--well)] text-foreground shadow-[var(--lift)] hover:bg-[var(--well)] hover:text-primary"
+  if (count) return (
+    <div className="welcome">
+      <AppLogo compact />
+      <h1 className="sr-only">Select a conversation</h1>
+      <p role="status" className="sr-only">{unread ? `You have ${unread} unread message${unread === 1 ? "" : "s"}.` : "You’re all caught up."}</p>
+      <ul>
+        <li><button type="button" onClick={addContact}><UserRoundPlus />Add contact</button></li>
+        <li><button type="button" onClick={search}><Search />Search{shortcut && <kbd>{shortcut}</kbd>}</button></li>
+        <li><button type="button" onClick={invite}><QrCode />Share my QR code</button></li>
+        <li><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></li>
+      </ul>
+    </div>
+  )
+  const quiet = "bg-card text-foreground shadow-[var(--lift)] hover:bg-card hover:text-primary"
   return (
     <div className="welcome">
       <AppLogo compact />
-      <h1>{count ? "Select a conversation" : "Start a conversation"}</h1>
-      <p>
-        {unread ? `You have ${unread} unread message${unread === 1 ? "" : "s"}.`
-          : count ? "You’re all caught up."
-            : "Add a friend with their address or QR code, or share yours so they can find you."}
-      </p>
+      <h1>Start a conversation</h1>
+      <p>Add a friend with their address or QR code, or share yours so they can find you.</p>
       <div className="welcome-actions">
-        <Button className={count ? quiet : ""} onClick={addContact}><UserRoundPlus />Add a friend</Button>
+        <Button onClick={addContact}><UserRoundPlus />Add a friend</Button>
         <Button className={quiet} onClick={invite}><QrCode />Share my QR code</Button>
         <Button asChild className={quiet}><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></Button>
       </div>

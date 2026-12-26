@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
 const QRCode = require('qrcode')
+const { chooseFromStart } = require('./inbox-smoke-support.cjs')
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3136'
 assert.match(port, /^\d+$/)
@@ -75,7 +76,7 @@ async function main() {
     page.on('request', request => requests.push(request.url()))
     const initial = await page.goto(`${origin}/chat`)
     assert.match(initial.headers()['permissions-policy'], /(?:^|,\s*)camera=\(self\)(?:,|$)/, 'the site permits its own camera scanner')
-    await page.getByRole('button', { name: 'Invite a friend', exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Start a chat', exact: true }).waitFor()
     async function decodeImage(url) {
       await page.addScriptTag({ content: decoder })
       return page.evaluate(async url => {
@@ -96,7 +97,7 @@ async function main() {
       assert.equal(dimensions.overflow, false, `${name}: no horizontal content overflow`)
       await page.screenshot({ path: path.join(artifacts, `${name}.png`), fullPage: true, style: 'nextjs-portal { display: none; }' })
     }
-    await page.getByRole('button', { name: 'Invite a friend', exact: true }).click()
+    await chooseFromStart(page, 'Invite a friend')
     let dialog = page.getByRole('dialog', { name: 'Invite a friend', exact: true })
     const qr = dialog.getByRole('img', { name: 'Your address QR code', exact: true })
     await qr.waitFor()
@@ -116,7 +117,7 @@ async function main() {
     console.log('PASS locally rendered QR and PNG download decode to the full address; desktop/390px/320px layouts')
 
     async function openContact() {
-      await page.getByRole('button', { name: 'Add contact', exact: true }).first().click()
+      await chooseFromStart(page, 'Add contact')
       return page.getByRole('dialog', { name: 'Add a contact', exact: true })
     }
     async function upload(dialog, buffer, name = 'contact.png', mimeType = 'image/png') {
@@ -208,7 +209,7 @@ async function main() {
     await dialog.getByRole('button', { name: 'Close', exact: true }).click()
     console.log('PASS live camera frame decoding')
 
-    await page.getByRole('button', { name: 'Create group chat', exact: true }).click()
+    await chooseFromStart(page, 'Create group chat')
     dialog = page.getByRole('dialog', { name: 'Create a group chat', exact: true })
     await dialog.getByLabel('Group name', { exact: true }).fill('QR test group')
     await dialog.getByRole('checkbox', { name: /QR test friend/ }).check()

@@ -1,8 +1,7 @@
 "use client"
 
-import Link from "next/link"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowDown, ArrowLeft, ArrowUp, AtSign, BarChart3, Ban, Bell, BellOff, Check, ChevronDown, ChevronUp, Copy, ExternalLink, KeyRound, ListChecks, Loader2, Mic, MoreHorizontal, Pencil, Pin, PinOff, PinSmall, Plus, Puzzle, Reply, RotateCw, Search, Send, Sparkles, Timer, Trash2, X } from "@/components/ui/icons"
+import { ArrowDown, ArrowUp, AtSign, BarChart3, Ban, Bell, BellOff, Check, ChevronDown, ChevronUp, Copy, ExternalLink, KeyRound, ListChecks, Loader2, Mic, MoreHorizontal, Pencil, Pin, PinOff, PinSmall, Plus, Puzzle, Reply, RotateCw, Search, Send, Sparkles, Timer, Trash2, X } from "@/components/ui/icons"
 import { useMessaging } from "@/components/messaging-provider"
 import { ConversationActions } from "@/components/conversation-actions"
 import { GroupAvatar, NoteAvatar } from "@/components/ui/avatars"
@@ -20,13 +19,14 @@ import { useChatDraft } from "@/hooks/use-chat-draft"
 import { useLocalNickname } from "@/hooks/use-local-nickname"
 import { formatMentionText } from "@/lib/mention-display"
 import { useMentionDraft } from "@/hooks/use-mention-draft"
+import { BackLink } from "@/components/chat/back-link"
 import { clockTime, dayLabel } from "@/lib/message-dates"
 import { literalSearch } from "@/components/message-text"
 import { type MessageRecord, type NotificationMode } from "@/lib/messaging-types"
 import { AttachmentComposer, type AttachmentComposerHandle, type AttachmentComposerState } from "@/components/chat/attachment-composer"
 import { AttachmentView } from "@/components/chat/attachment-view"
 import { MessageActions } from "@/components/chat/message-actions"
-import { bubbleKind, MessageMeta, ReplyQuote, SenderName } from "@/components/chat/message-parts"
+import { bubbleKind, BubbleText, MessageMeta, refitText, ReplyQuote, SenderName } from "@/components/chat/message-parts"
 import { ToolMenu } from "@/components/chat/tool-menu"
 import { RichMessage } from "@/components/chat/rich-message"
 import { MessageFormattingPreview, MessageFormattingTools } from "@/components/chat/message-formatting"
@@ -178,6 +178,8 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const nearBottom = useRef(true)
   // Exactly at the end (not merely near it): rows that reflow or images that load keep it there.
   const pinnedToEnd = useRef(true)
+  // While a jump to an older message starts from the end, the end must not claim it back.
+  const jumpingUntil = useRef(0)
   const input = useRef<HTMLTextAreaElement>(null)
   const sendLock = useRef(false)
   const attachmentComposer = useRef<AttachmentComposerHandle | null>(null)
@@ -327,13 +329,15 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   // newest message in view instead of letting it slide under the composer.
   useEffect(() => {
     if (!scroller || typeof ResizeObserver === "undefined") return
-    let height = scroller.clientHeight
+    let height = scroller.clientHeight, width = scroller.clientWidth
     const observer = new ResizeObserver(() => {
       const next = scroller.clientHeight
+      if (scroller.clientWidth !== width) { width = scroller.clientWidth; refitText() }
+      const settled = () => (nearBottom.current || pinnedToEnd.current) && performance.now() > jumpingUntil.current
       // Let Virtuoso re-measure rows that reflowed at the new size before settling on the end.
-      if (next !== height && (nearBottom.current || pinnedToEnd.current)) {
+      if (next !== height && settled()) {
         scroller.scrollTop = scroller.scrollHeight
-        requestAnimationFrame(() => requestAnimationFrame(() => { if (nearBottom.current || pinnedToEnd.current) scroller.scrollTop = scroller.scrollHeight }))
+        requestAnimationFrame(() => requestAnimationFrame(() => { if (settled()) scroller.scrollTop = scroller.scrollHeight }))
       }
       height = next
     })
@@ -347,6 +351,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     const press = (event: PointerEvent) => { if (event.target === scroller) dragging = true }
     const release = () => { dragging = false }
     const trackPin = () => {
+      if (performance.now() < jumpingUntil.current) return
       const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 4
       if (atEnd) pinnedToEnd.current = true
       else if (dragging || performance.now() < gestureUntil) pinnedToEnd.current = false
@@ -374,6 +379,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     const index = messages.findIndex(item => item.id === id)
     if (index < 0) return
     nearBottom.current = false; pinnedToEnd.current = false; setAwayFromBottom(true)
+    jumpingUntil.current = performance.now() + 900
     // Long smooth scrolls through a virtual list re-measure rows mid-flight and jitter.
     messagesList.current?.scrollToIndex({ index, align: "center", behavior: nearbyIndex(index) ? "smooth" : "auto" })
     clearTimeout(highlightTimer.current); setHighlightedId(id)
@@ -390,7 +396,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   }, [conversationId, ready, messages.length, jumpToMessage])
   useEffect(() => { if (searchOpen) searchInput.current?.focus() }, [searchOpen])
   const jumpToLatest = () => {
-    setQuery(""); nearBottom.current = true; setAwayFromBottom(false); setUnseen(0)
+    setQuery(""); nearBottom.current = true; jumpingUntil.current = 0; setAwayFromBottom(false); setUnseen(0)
     if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search)
     // A distant jump lands instantly and stays pinned while rows settle; a short one glides and pins on arrival.
     const smooth = nearbyIndex(messages.length - 1)
@@ -476,7 +482,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const canRecord = !privateMode && !directOnly && !content.trim() && !hasAttachments
   const messageInput = <div className="composer-row">
     {!directOnly && <button type="button" className="composer-plus" aria-label="More message tools" title="Files, GIFs and more" aria-expanded={toolsOpen} aria-controls="message-tools" onClick={() => setToolsOpen(value => !value)}><Plus /></button>}
-    <Textarea ref={input} aria-label="Message" aria-busy={busy} autoComplete={privateMode ? "off" : undefined} autoCorrect={privateMode ? "off" : undefined} spellCheck={!privateMode} placeholder={blocked ? "Unblock this person to send messages" : request ? "Accept this conversation to reply" : unavailableGroup ? "This group is unavailable on this device" : closedGroup ? "This group is closed" : leftGroup ? "You left this group" : membershipUpdating ? "Updating group membership…" : ready ? privateMode ? "Write a private message…" : isSelf ? "Message yourself…" : "Write a message…" : "Opening conversation…"} value={content} onChange={event => changeMessage(event.target.value, event.target.selectionStart, event.target.selectionEnd)} onSelect={event => { const node = event.currentTarget; if (document.activeElement === node) updateMentionQuery(node.value, node.selectionStart, node.selectionEnd) }} onBlur={() => setMentionOpen(false)} aria-autocomplete="list" aria-controls={mentionOpen ? "message-mention-options" : undefined} aria-activedescendant={mentionOpen && mentionCandidates.length ? `message-mention-${selectedMentionIndex}` : undefined} maxLength={MAX_MESSAGE_LENGTH} disabled={!usable || !draftReady} readOnly={busy} rows={1} className="composer-input max-h-[min(11rem,calc(var(--app-height,100dvh)*.36))] min-h-11 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1 py-[11px] text-[15.5px] leading-[22px] shadow-none focus-visible:border-0 focus-visible:ring-0 pointer-coarse:text-base md:text-[15.5px]" onKeyDown={event => {
+    <Textarea ref={input} aria-label="Message" aria-busy={busy} autoComplete={privateMode ? "off" : undefined} autoCorrect={privateMode ? "off" : undefined} spellCheck={!privateMode} placeholder={blocked ? "Unblock this person to send messages" : request ? "Accept this conversation to reply" : unavailableGroup ? "This group is unavailable on this device" : closedGroup ? "This group is closed" : leftGroup ? "You left this group" : membershipUpdating ? "Updating group membership…" : ready ? privateMode ? "Write a private message…" : isSelf ? "Message yourself…" : "Write a message…" : "Opening conversation…"} value={content} onChange={event => changeMessage(event.target.value, event.target.selectionStart, event.target.selectionEnd)} onSelect={event => { const node = event.currentTarget; if (document.activeElement === node) updateMentionQuery(node.value, node.selectionStart, node.selectionEnd) }} onBlur={() => setMentionOpen(false)} aria-autocomplete="list" aria-controls={mentionOpen ? "message-mention-options" : undefined} aria-activedescendant={mentionOpen && mentionCandidates.length ? `message-mention-${selectedMentionIndex}` : undefined} maxLength={MAX_MESSAGE_LENGTH} disabled={!usable || !draftReady} readOnly={busy} rows={1} className="composer-input max-h-[min(11rem,calc(var(--app-height,100dvh)*.36))] min-h-9 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-2 text-[.9375rem] leading-5 shadow-none focus-visible:border-0 focus-visible:ring-0 pointer-coarse:min-h-11 pointer-coarse:py-3 pointer-coarse:text-base md:text-[.9375rem]" onKeyDown={event => {
           if (event.nativeEvent.isComposing) return
           if (mentionOpen) {
             if (event.key === "Escape") { event.preventDefault(); setMentionOpen(false); return }
@@ -513,9 +519,9 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
 
   return <div ref={chatRoot} className="thread" data-selecting={selectedMessages !== null || undefined}>
     <header className="thread-header">
-      <Link href="/chat" aria-label="Back to conversations" className="thread-back"><ArrowLeft /></Link>
+      <BackLink />
       <div className="thread-about">
-        {isSelf ? <NoteAvatar size={38} /> : isGroup ? <GroupAvatar members={activeMembers.filter(pub => pub !== myPub)} displayName={displayName} size={38} /> : <IdentityIcon pubKey={conversationId} name={title} size={38} />}
+        {isSelf ? <NoteAvatar size={36} /> : isGroup ? <GroupAvatar members={activeMembers.filter(pub => pub !== myPub)} displayName={displayName} size={36} /> : <IdentityIcon pubKey={conversationId} name={title} size={36} />}
         <div>
           <h1>{title}{isSelf && nickname && <span>(you)</span>}</h1>
           <p>{conversationStatus}</p>
@@ -541,7 +547,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       <button type="button" className="thread-action" aria-label="Next match" title="Next match" disabled={!matches.length} onClick={() => moveMatch(1)}><ChevronDown /></button>
       <button type="button" className="thread-action" aria-label="Close search" title="Close search" onClick={closeSearch}><X /></button>
     </div>}
-    {error && <div className="thread-alert"><p role="alert">{error}</p><Button type="button" size="sm" variant="outline" disabled={sending || actionBusy} onClick={() => void act(() => messaging.sync())}><RotateCw />Reconnect inbox</Button></div>}
+    {error && <div className="thread-alert" data-sync=""><p role="alert">{error}</p><Button type="button" size="sm" variant="outline" disabled={sending || actionBusy} onClick={() => void act(() => messaging.sync())}><RotateCw /><span>Reconnect<span className="max-md:sr-only"> inbox</span></span></Button></div>}
     {deliveryError && <div role="alert" className="thread-alert"><p><strong>Delivery issue in this conversation</strong><span>{deliveryError}</span></p></div>}
     {sendError && sendError !== deliveryError && sendError !== error && <div className="thread-alert"><p role="alert">{sendError}</p><button type="button" className="thread-action" aria-label="Dismiss conversation error" onClick={() => setSendError("")}><X /></button></div>}
     <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
@@ -572,7 +578,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
             {previousDay !== time.dayKey && <p className="message-day">{time.day}</p>}
             <div onAnimationEnd={event => { if (event.target === event.currentTarget) animatedMessages.add(message.id) }} className={`message-line ${arriving ? `message-enter ${mine ? "origin-bottom-right" : "origin-bottom-left"}` : ""}`}>
               {selectedMessages !== null && canShareMessage(message) && <label className="message-check"><input type="checkbox" aria-label={`Select message ${message.id}`} checked={selectedMessages.includes(message.id)} disabled={!selectedMessages.includes(message.id) && selectedMessages.length >= MAX_SHARED_MESSAGES} onChange={() => setSelectedMessages(current => toggleSharedSelection(current || [], message.id))} /></label>}
-              {isGroup && !mine && <span aria-hidden="true" className="message-avatar">{!continuesNext && <IdentityIcon pubKey={message.senderPubKey} name={displayName(message.senderPubKey)} size={30} />}</span>}
+              {isGroup && !mine && <span aria-hidden="true" className="message-avatar">{!continuesNext && <IdentityIcon pubKey={message.senderPubKey} name={displayName(message.senderPubKey)} size={32} />}</span>}
               <div className="bubble" data-kind={kind} data-joined-top={continuesRun || undefined} data-joined-bottom={continuesNext || undefined} data-tail={(!continuesNext && !(kind === "media" && !message.content)) || undefined} data-found={activeMatch === message.id || highlightedId === message.id || undefined}>
                 {isGroup && !mine && !continuesRun ? <SenderName pub={message.senderPubKey} name={displayName(message.senderPubKey)} /> : <span className="sr-only">{displayName(message.senderPubKey)}:</span>}
                 {!message.private && message.replyTo && <ReplyQuote name={quoted ? displayName(quoted.senderPubKey) : ""} text={quoted ? displaySummary(quoted) : ""} available={!!quoted} onJump={() => { if (quoted) jumpToMessage(quoted.id) }} />}
@@ -581,7 +587,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
                 {!message.private && message.poll && <PollCard question={message.poll.question} options={message.poll.options.map((text, i) => ({ id: String(i), text }))} votes={Object.fromEntries(Object.entries(message.poll.votes).map(([pub, option]) => [pub, String(option)]))} myPub={myPub} disabled={!usable} onVote={option => messaging.vote(conversationId, message.id, Number(option))} />}
                 {!!message.mentions?.length && !message.private && <p className={loose.length ? "bubble-note" : "sr-only"}>Mentioned: {message.mentions.map(displayName).join(", ")}</p>}
                 {!message.private && !message.shared && !message.poll && message.content
-                  ? <div className="bubble-text" dir="auto"><RichMessage text={message.content} highlight={searchTerm} mentions={message.mentions} displayName={displayName} />{meta}</div> : meta}
+                  ? <BubbleText content={[message.content, searchTerm, !!showMetadata, message.delivery, message.pinned, message.editedAt].join("\n")}><RichMessage text={message.content} highlight={searchTerm} mentions={message.mentions} displayName={displayName} />{meta}</BubbleText> : meta}
               </div>
               <MessageActions align={mine ? "end" : "start"} onReply={canReply && usable ? () => { setReplyTo(message.id); input.current?.focus() } : undefined} onCloseAutoFocus={event => {
                 const action = afterMessageMenuClose.current

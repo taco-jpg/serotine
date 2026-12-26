@@ -84,100 +84,104 @@
   --motion-modal: 180ms;
   --motion-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
   /* Canvas, raised surfaces, and sidebar remain distinct in both themes. */
-  --background: #d5e3ee;
-  --foreground: #19273a;
+  --background: #c5dcd9;
+  --foreground: #0b2734;
   --card: #ffffff;
-  --card-foreground: #19273a;
+  --card-foreground: #0b2734;
   --popover: #ffffff;
-  --popover-foreground: #19273a;
-  --primary: #304969;
-  --primary-foreground: #ffffff;
-  --secondary: #eff0f1;
-  --secondary-foreground: #19273a;
-  --muted: #eff0f1;
-  --muted-foreground: #56606f;
-  --signal: #8f511c;
-  --accent: #e6e9ed;
-  --accent-foreground: #304969;
+  --popover-foreground: #0b2734;
+  --primary: #02546d;
+  --primary-foreground: #f3fafc;
+  --secondary: #eef0f1;
+  --secondary-foreground: #0b2734;
+  --muted: #eef0f1;
+  --muted-foreground: #465f69;
+  --signal: #01627c;
+  --accent: #e1eaed;
+  --accent-foreground: #02546d;
   --destructive: #b3261e;
   --destructive-foreground: #ffffff;
-  --border: #d1d9e0;
-  --input: #c0c9d1;
-  --ring: #304969;
-  --chart-1: #304969;
-  --chart-2: #2a415d;
-  --chart-3: #253852;
-  --chart-4: #59708a;
-  --chart-5: #8396ac;
+  --border: #c8d6d6;
+  --input: #b7c6c7;
+  --ring: #02546d;
+  --chart-1: #02546d;
+  --chart-2: #04495f;
+  --chart-3: #073e51;
+  --chart-4: #337688;
+  --chart-5: #6498a3;
   --radius: 0.625rem;
-  --sidebar: #f7f9fb;
-  --sidebar-foreground: #19273a;
-  --sidebar-primary: #304969;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #d7e4ef;
-  --sidebar-accent-foreground: #19273a;
-  --sidebar-border: #e1e4e8;
-  --sidebar-ring: #304969;
+  --sidebar: #f9fbfb;
+  --sidebar-foreground: #0b2734;
+  --sidebar-primary: #02546d;
+  --sidebar-primary-foreground: #f3fafc;
+  --sidebar-accent: #d8e7e5;
+  --sidebar-accent-foreground: #0b2734;
+  --sidebar-border: #e1e6e7;
+  --sidebar-ring: #02546d;
   --message-incoming: #ffffff;
-  --message-incoming-foreground: #19273a;
-  --message-outgoing: #304969;
-  --message-outgoing-foreground: #ffffff;
-  --message-outgoing-quote: #4d627e;
-  --mark: #ffd0a9;
-  --mark-foreground: #19273a;
-  --canvas-high: #d5e3ee;
-  --canvas-mid: #e7eff5;
-  --canvas-low: #ffecdc;
-  --theme-chrome: #d5e3ee;
+  --message-incoming-foreground: #0b2734;
+  --message-outgoing: #02546d;
+  --message-outgoing-foreground: #f3fafc;
+  --message-outgoing-quote: #04485e;
+  --message-incoming-muted: #465f69;
+  --message-outgoing-muted: #c3d9df;
+  --mark: #9ce2f5;
+  --mark-foreground: #0b2734;
+  --field-lit: #e8f1f0;
+  --field-deep: #9ac1c5;
+  --field-foreground: #25404b;
+  --theme-chrome: #c5dcd9;
 }
 
 .dark {
   --surface-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--foreground) 16%, transparent), 0 4px 12px rgb(0 0 0 / .3), 0 32px 72px rgb(0 0 0 / .5);
   --float-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--foreground) 16%, transparent), 0 2px 6px rgb(0 0 0 / .24), 0 18px 44px rgb(0 0 0 / .44);
-  --background: #121f2f;
-  --foreground: #f0eae6;
-  --card: #263549;
-  --card-foreground: #f0eae6;
-  --popover: #263549;
-  --popover-foreground: #f0eae6;
-  --primary: #e9c5b7;
-  --primary-foreground: #142030;
-  --secondary: #344254;
-  --secondary-foreground: #f0eae6;
-  --muted: #344254;
-  --muted-foreground: #99a6b8;
-  --signal: #f3b793;
-  --accent: #3d4656;
-  --accent-foreground: #e9c5b7;
+  --background: #08151b;
+  --foreground: #e6eff1;
+  --card: #1b2e36;
+  --card-foreground: #e6eff1;
+  --popover: #1b2e36;
+  --popover-foreground: #e6eff1;
+  --primary: #84cbdb;
+  --primary-foreground: #000000;
+  --secondary: #293c43;
+  --secondary-foreground: #e6eff1;
+  --muted: #293c43;
+  --muted-foreground: #99aeb5;
+  --signal: #84cbdb;
+  --accent: #28414a;
+  --accent-foreground: #84cbdb;
   --destructive: #ff8c8f;
   --destructive-foreground: #000000;
-  --border: #354150;
-  --input: #46505e;
-  --ring: #e9c5b7;
-  --chart-1: #e9c5b7;
-  --chart-2: #ebcec3;
-  --chart-3: #edd8cf;
-  --chart-4: #b39c95;
-  --chart-5: #7e7273;
-  --sidebar: #0b1523;
-  --sidebar-foreground: #f0eae6;
-  --sidebar-primary: #e9c5b7;
-  --sidebar-primary-foreground: #142030;
-  --sidebar-accent: #1e2b3e;
-  --sidebar-accent-foreground: #f0eae6;
-  --sidebar-border: #222a37;
-  --sidebar-ring: #e9c5b7;
-  --message-incoming: #263549;
-  --message-incoming-foreground: #eef1f5;
-  --message-outgoing: #e9c5b7;
-  --message-outgoing-foreground: #142030;
-  --message-outgoing-quote: #f1dad1;
-  --mark: #f3b793;
-  --mark-foreground: #121f2f;
-  --canvas-high: #0f1b2a;
-  --canvas-mid: #121f2f;
-  --canvas-low: #1a2839;
-  --theme-chrome: #121f2f;
+  --border: #2b3b41;
+  --input: #3c4b51;
+  --ring: #84cbdb;
+  --chart-1: #84cbdb;
+  --chart-2: #9dd4e1;
+  --chart-3: #b5dde6;
+  --chart-4: #659eab;
+  --chart-5: #46707b;
+  --sidebar: #16272e;
+  --sidebar-foreground: #e6eff1;
+  --sidebar-primary: #84cbdb;
+  --sidebar-primary-foreground: #000000;
+  --sidebar-accent: #293940;
+  --sidebar-accent-foreground: #e6eff1;
+  --sidebar-border: #2b3b42;
+  --sidebar-ring: #84cbdb;
+  --message-incoming: #223841;
+  --message-incoming-foreground: #e6eff1;
+  --message-outgoing: #0a5a70;
+  --message-outgoing-foreground: #f1fafc;
+  --message-outgoing-quote: #094759;
+  --message-incoming-muted: #99aeb5;
+  --message-outgoing-muted: #c3dae0;
+  --mark: #84cbdb;
+  --mark-foreground: #08151b;
+  --field-lit: #092731;
+  --field-deep: #0e1e25;
+  --field-foreground: #c7d0d3;
+  --theme-chrome: #08151b;
 }
 
 @theme inline {
@@ -281,9 +285,9 @@
   }
 }
 
-.chat-composer { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+.chat-composer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 @media (max-width: 767px) {
-  .chat-composer { padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
+  .chat-composer { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
 }
 
 .serotine-dialog {
@@ -323,6 +327,11 @@
 }
 
 /* Shared vocabulary for the public page and authenticated surfaces. */
+@layer components {
+  .app-logo { display: inline-flex; flex: none; align-items: center; gap: 10px; }
+  .app-logo-mark { flex: none; width: 30px; height: 30px; color: var(--primary); }
+  .app-logo-word { color: var(--foreground); font-size: 24px; font-weight: 650; line-height: 1; letter-spacing: -.022em; }
+}
 .app-eyebrow {
   color: var(--muted-foreground);
   font-family: inherit;

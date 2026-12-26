@@ -84,7 +84,7 @@ async function main() {
     assert.deepEqual(await order(), baseline, 'reload restores the route without promotion')
     console.log('PASS activity-only ordering across click, read, navigation and reload')
 
-    const filter = page.getByRole('textbox', { name: 'Filter conversations', exact: true })
+    const filter = page.getByRole('searchbox', { name: 'Search chats and messages', exact: true })
     await filter.fill('Bob')
     assert.deepEqual(await order(), [bob.publicKey])
     await filter.fill('')

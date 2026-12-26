@@ -15,7 +15,7 @@ const STATUS = {
   offline: { short: "Offline", full: "Inbox sync unavailable" },
 }
 
-/** You, your connection and every setting, behind one row at the foot of the inbox. */
+/** You, your connection and every setting, behind your own picture. */
 export function AccountMenu({ identity, name, status, copied, onCopy, onInvite, onProfile, onSettings, onPlugins }: {
   identity: Identity
   name: string
@@ -36,14 +36,14 @@ export function AccountMenu({ identity, name, status, copied, onCopy, onInvite, 
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button ref={trigger} type="button" className="account-button" data-status={status} aria-label="Account and settings" title={STATUS[status].full}>
-          <span className="account-avatar"><IdentityIcon pubKey={identity.publicKey} name={name || undefined} size={36} /></span>
-          <span className="account-text">
-            <span className="account-name">{name || "Your identity"}</span>
-            <span className="account-status">{STATUS[status].short}</span>
-          </span>
+          <IdentityIcon pubKey={identity.publicKey} name={name || undefined} size={32} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" sideOffset={8} style={recoveryStyle} className="w-76">
+      <DropdownMenuContent align="end" sideOffset={8} style={recoveryStyle} className="w-76">
+        <div className="account-card">
+          <IdentityIcon pubKey={identity.publicKey} name={name || undefined} size={40} />
+          <p><span>{name || "Your identity"}</span><span>{STATUS[status].short}</span></p>
+        </div>
         <DropdownMenuItem onSelect={later(onProfile)}><UserRound />Edit profile</DropdownMenuItem>
         <DropdownMenuItem onSelect={later(onInvite)}><QrCode />Show my QR code</DropdownMenuItem>
         <DropdownMenuItem onSelect={event => { event.preventDefault(); onCopy() }}>{copied ? <Check /> : <Copy />}<span className="min-w-0 flex-1 whitespace-nowrap">{copied ? "Address copied" : "Copy my address"}</span><span className="menu-hint">{shortAddress(identity.publicKey)}</span></DropdownMenuItem>

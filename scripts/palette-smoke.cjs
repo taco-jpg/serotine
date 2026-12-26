@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process')
 const http = require('node:http')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
+const { chooseAppearance, chooseFromAccount } = require('./inbox-smoke-support.cjs')
 
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3122'
@@ -96,13 +97,11 @@ async function main() {
       assert.ok(chrome.actual.length && chrome.actual.every(color => color === chrome.expected), 'browser chrome follows the applied palette')
     }
     async function chooseMode(target, mode) {
-      await target.getByRole('button', { name: /^Theme: / }).click()
-      await target.getByRole('menuitemradio', { name: mode, exact: true }).click()
+      await chooseAppearance(target, mode)
       assert.equal(await target.evaluate(() => localStorage.getItem('theme')), mode.toLowerCase())
     }
     async function openPalettes(target = page) {
-      await target.getByRole('button', { name: /^Theme: / }).click()
-      await target.getByRole('menuitem', { name: 'Palettes & custom themes', exact: true }).click()
+      await chooseFromAccount(target, 'Palettes & custom themes')
       await target.getByRole('dialog').waitFor()
       return target.getByRole('dialog')
     }
@@ -131,21 +130,21 @@ async function main() {
     let dialog = await openPalettes()
     await dialog.getByRole('button', { name: 'Forest', exact: true }).click()
     await dialog.getByRole('button', { name: 'Done', exact: true }).click()
-    await applied(page, 'forest', 'light', ['--primary', '#15803d'])
+    await applied(page, 'forest', 'light', ['--primary', '#24583a'])
     await chooseMode(page, 'Dark')
-    await applied(page, 'forest', 'dark', ['--primary', '#4ade80'])
+    await applied(page, 'forest', 'dark', ['--primary', '#99ccab'])
     await page.reload(); await message.waitFor()
-    await applied(page, 'forest', 'dark', ['--primary', '#4ade80'])
+    await applied(page, 'forest', 'dark', ['--primary', '#99ccab'])
     await chooseMode(page, 'System')
-    await applied(page, 'forest', 'light', ['--primary', '#15803d'])
+    await applied(page, 'forest', 'light', ['--primary', '#24583a'])
     await page.emulateMedia({ colorScheme: 'dark' })
-    await applied(page, 'forest', 'dark', ['--primary', '#4ade80'])
+    await applied(page, 'forest', 'dark', ['--primary', '#99ccab'])
     await chooseMode(page, 'Dark')
     const second = await context.newPage()
     await second.goto(chatUrl)
     await second.getByRole('textbox', { name: 'Message', exact: true }).waitFor()
     dialog = await openPalettes()
-    for (const [name, id, background] of [['Lavender', 'lavender', ['--primary', '#b69cff']], ['Rose', 'rose', ['--primary', '#ff8fab']], ['Monochrome', 'monochrome', ['--primary', '#f4f4f5']], ['Ocean', 'ocean', ['--primary', '#2dd4bf']]]) {
+    for (const [name, id, background] of [['Lavender', 'lavender', ['--primary', '#bfb2fa']], ['Rose', 'rose', ['--primary', '#f6a3b2']], ['Monochrome', 'monochrome', ['--primary', '#babec3']], ['Ocean', 'ocean', ['--primary', '#92c2f9']]]) {
       await dialog.getByRole('button', { name, exact: true }).click()
       await applied(page, id, 'dark', background)
       await applied(second, id, 'dark', background)
@@ -175,7 +174,7 @@ async function main() {
     await dialog.getByRole('button', { name: 'New theme', exact: true }).click()
     await customize()
     await noOverflow('editor-desktop')
-    await applied(page, 'ocean', 'dark', ['--primary', '#2dd4bf'])
+    await applied(page, 'ocean', 'dark', ['--primary', '#92c2f9'])
     assert.deepEqual(await preferences(page), beforeDraft, 'draft changes do not persist before saving')
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
     assert.deepEqual(await preferences(page), beforeDraft, 'cancel discards the draft')
@@ -265,7 +264,7 @@ async function main() {
     console.log('PASS readable recovery, 390px/320px picker/editor, reset, invalid/valid imports and deletion')
 
     await dialog.getByRole('button', { name: 'Forest', exact: true }).click()
-    await applied(page, 'forest', 'dark', ['--primary', '#4ade80'])
+    await applied(page, 'forest', 'dark', ['--primary', '#99ccab'])
     await page.evaluate(key => {
       const original = Storage.prototype.setItem
       window.restorePaletteStorage = () => { Storage.prototype.setItem = original }
@@ -276,13 +275,12 @@ async function main() {
     }, paletteKey)
     await dialog.getByRole('button', { name: 'Ocean', exact: true }).click()
     await dialog.getByRole('alert').waitFor()
-    await applied(page, 'forest', 'dark', ['--primary', '#4ade80'])
+    await applied(page, 'forest', 'dark', ['--primary', '#99ccab'])
     await dialog.getByRole('button', { name: 'Restore default palette', exact: true }).click()
     await applied(page, 'default', 'dark')
     assert.equal((await preferences(page)).selectedId, 'forest', 'failed storage writes preserve the saved preference')
     await dialog.getByRole('button', { name: 'Done', exact: true }).click()
-    await page.getByRole('button', { name: /^Theme: / }).click()
-    await page.getByRole('menuitem', { name: 'Restore default palette', exact: true }).click()
+    await chooseFromAccount(page, 'Restore default palette')
     dialog = page.getByRole('dialog', { name: 'Palettes & custom themes', exact: true })
     await dialog.getByRole('alert').waitFor()
     assert.match(await dialog.getByRole('alert').textContent(), /restored for this session/)

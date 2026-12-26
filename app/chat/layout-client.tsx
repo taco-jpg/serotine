@@ -4,7 +4,7 @@ import Link from "next/link"
 import { appLinkOrigin } from "@/native/shared/bridge"
 import { usePathname, useRouter } from "next/navigation"
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
-import { Archive, ArrowLeft, Ban, Bell, Bookmark, Check, CircleAlert, Compose, Copy, Hash, Inbox, Loader2, PanelLeft, Pencil, Plus, Puzzle, QrCode, RefreshCw, Search, UserMinus, UserRound, UserRoundPlus, Users, X } from "@/components/ui/icons"
+import { Archive, ArrowLeft, Ban, Bell, Bookmark, Check, ChevronRight, CircleAlert, Compose, Copy, Hash, Loader2, MessageText, PanelLeft, Pencil, Plus, Puzzle, QrCode, RefreshCw, Search, UserMinus, UserRound, UserRoundPlus, Users, X } from "@/components/ui/icons"
 import { AccountMenu } from "@/components/chat/account-menu"
 import { InboxContext } from "@/components/chat/inbox-context"
 import { MessageResults, useMessageSearch } from "@/components/chat/inbox-search"
@@ -300,8 +300,11 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
   }
   return <div className="chat-shell">
     <aside id="serotine-sidebar" aria-label="Inbox" data-view={conversationView} data-collapsed={sidebarCollapsed} className={`inbox ${inConversation ? "max-md:hidden" : ""}`} onKeyDown={walk}>
+      <div className="inbox-brand">
+        <Link href="/chat" aria-label="Serotine inbox"><AppLogo /></Link>
+        {status !== "online" && <span aria-hidden="true" className="inbox-state">{status === "offline" ? "Offline" : "Connecting…"}</span>}
+      </div>
       <div className="inbox-header">
-        <Link href="/chat" aria-label="Serotine inbox" title="serotine" className="inbox-mark"><AppLogo compact /></Link>
         <div className="search-field">
           <Search />
           <input ref={searchField} type="search" aria-label="Search chats and messages" aria-keyshortcuts="Control+K Meta+K" placeholder="Search" value={query} autoComplete="off" spellCheck={false} enterKeyHint="search"
@@ -323,7 +326,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
       </div>
       <h2 className="inbox-title">{conversationView === "archived" ? "Archived" : "Chats"}{totalUnread > 0 && <span className="sr-only"> · {totalUnread} unread</span>}</h2>
       <div className="inbox-body">
-        {(error || messaging.error) && <p role="alert" className="inbox-note text-destructive">{error || messaging.error}</p>}
+        {(error || messaging.error) && <p role="alert" data-sync={!error || undefined} className="inbox-note text-destructive">{error || messaging.error}</p>}
         {notice && <p role="status" className="inbox-note">{notice}</p>}
         {searchFor ? <nav aria-label="Search results">
           {foundConversations.length > 0 && <><h3 className="inbox-heading">Chats</h3>{list(foundConversations)}</>}
@@ -334,7 +337,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
           <p className="inbox-note">{archivedConversations.length ? "Hidden from your inbox. Messages stay saved until you delete the chat." : "No archived chats. Open a chat’s options and choose Archive chat to hide it here."}</p>
           <nav aria-label="Archived conversations">{list(archivedConversations)}</nav>
         </> : <>
-          {requests.length > 0 && <button type="button" className="inbox-line text-foreground" onClick={showRequests}><Inbox /><span>{requests.length === 1 ? "1 message request" : `${requests.length} message requests`}</span></button>}
+          {requests.length > 0 && <button type="button" className="inbox-line text-foreground" onClick={showRequests}><MessageText /><span>{requests.length === 1 ? "1 message request" : `${requests.length} message requests`}</span><ChevronRight /></button>}
           <nav aria-label="Conversations">
             {!ready && <p role="status" className="inbox-note">Loading conversations…</p>}
             {ready && inboxConversations.length === 0 && <div className="inbox-empty">
@@ -348,11 +351,11 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
             </div>}
             {list(inboxConversations)}
           </nav>
-          {archivedConversations.length > 0 && <button type="button" className="inbox-line" onClick={() => show("archived")}><Archive /><span>Archived</span><span aria-hidden="true" className="inbox-line-count">{archivedConversations.length}</span></button>}
+          {archivedConversations.length > 0 && <button type="button" className="inbox-line" onClick={() => show("archived")}><Archive /><span>Archived</span><ChevronRight /></button>}
         </>}
       </div>
       <div className="inbox-rail">
-        {requests.length > 0 && <button type="button" className="thread-action inbox-action" aria-label={`${requests.length} message requests`} title="Message requests" onClick={showRequests}><Inbox /><span aria-hidden="true" className="count-badge">{requests.length > 99 ? "99+" : requests.length}</span></button>}
+        {requests.length > 0 && <button type="button" className="thread-action inbox-action" aria-label={`${requests.length} message requests`} title="Message requests" onClick={showRequests}><MessageText /><span aria-hidden="true" className="count-badge">{requests.length > 99 ? "99+" : requests.length}</span></button>}
         {conversationView === "archived" && <button type="button" className="thread-action inbox-action" aria-label="Inbox" title="Back to inbox" onClick={() => show("inbox")}><ArrowLeft /></button>}
         <nav aria-label={conversationView === "archived" ? "Archived conversations" : "Conversations"}>{list(visibleConversations, true)}</nav>
         {conversationView === "inbox" && archivedConversations.length > 0 && <button type="button" className="thread-action inbox-action" aria-label="Archived" title="Archived" onClick={() => show("archived")}><Archive /></button>}
@@ -365,7 +368,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
       </div>
     </aside>
     <main className={`chat-main ${inConversation ? "" : "max-md:hidden"}`}>
-      <InboxContext.Provider value={{ count: inboxConversations.length, unread: totalUnread, addContact: openAddContact, invite }}>
+      <InboxContext.Provider value={{ count: inboxConversations.length, unread: totalUnread, addContact: openAddContact, invite, search: openSearch, shortcut }}>
         {children}
       </InboxContext.Provider>
     </main>

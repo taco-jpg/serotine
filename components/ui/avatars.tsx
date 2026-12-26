@@ -1,6 +1,6 @@
 "use client"
 
-import { Bookmark, Users } from "@/components/ui/icons"
+import { BookmarkFilled, Users } from "@/components/ui/icons"
 import { initialsOf, ProfileImage, tileColor } from "@/components/profile/profile-card"
 import { useOptionalMessaging } from "@/components/messaging-provider"
 
@@ -26,5 +26,5 @@ export function CommunityAvatar({ id, name, size = 44 }: { id: string; name: str
 }
 
 export function NoteAvatar({ size = 44 }: { size?: number }) {
-  return <span aria-hidden="true" className="avatar-tile avatar-neutral rounded-full" style={{ width: size, height: size }}><Bookmark width={size * .46} height={size * .46} /></span>
+  return <span aria-hidden="true" className="avatar-tile avatar-neutral rounded-full" style={{ width: size, height: size }}><BookmarkFilled width={size * .46} height={size * .46} /></span>
 }

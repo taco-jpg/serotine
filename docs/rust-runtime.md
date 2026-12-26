@@ -75,6 +75,7 @@ Cloudflare AI summaries remain disabled by default. Enable `SUMMARY_AI_ENABLED=t
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy -p serotine-worker --target wasm32-unknown-unknown --locked -- -D warnings
 cargo test --workspace --locked
 npm test
 npm run typecheck

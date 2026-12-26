@@ -10,7 +10,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const net = require('node:net')
-const { spawn } = require('node:child_process')
+const { spawn, spawnSync } = require('node:child_process')
 const { once } = require('node:events')
 const { webcrypto, randomBytes, randomUUID } = require('node:crypto')
 
@@ -20,7 +20,8 @@ const wrangler = path.join(wranglerRoot, 'bin/wrangler.js')
 const WebSocket = require(require.resolve('ws', { paths: [wranglerRoot] }))
 const artifacts = process.env.SEROTINE_RUST_WORKER_ARTIFACTS || fs.mkdtempSync(path.join(os.tmpdir(), 'serotine-rust-worker-'))
 fs.mkdirSync(artifacts, { recursive: true })
-const persist = fs.mkdtempSync(path.join(artifacts, 'isolated-storage-'))
+let persist = fs.mkdtempSync(path.join(artifacts, 'isolated-storage-'))
+const stores = [persist]
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const digest = async bytes => Buffer.from(await webcrypto.subtle.digest('SHA-256', bytes)).toString('hex')
 const stages = []
@@ -153,8 +154,97 @@ async function until(predicate, message, timeout = 5000) {
   for (const end = Date.now() + timeout; Date.now() < end;) { if (predicate()) return; await pause(20) }
   throw new Error(message)
 }
+function localD1(sql, expectedFailure = false) {
+  assert.ok(!external, 'Legacy schema fixtures require the harness-owned isolated store.')
+  const result = spawnSync(process.execPath, [wrangler, 'd1', 'execute', 'serotine-db', '--config', 'wrangler.rust.toml',
+    '--local', '--persist-to', persist, '--command', sql, '--json'],
+  { cwd: root, env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' }, encoding: 'utf8', timeout: 30_000, maxBuffer: 2 * 1024 * 1024 })
+  const output = `${result.stdout || ''}\n${result.stderr || ''}`
+  fs.appendFileSync(path.join(artifacts, 'd1.log'), output)
+  if (expectedFailure) {
+    assert.notEqual(result.status, 0, 'An old D1 writer bypassed the migration fence.')
+    assert.match(output, /Realtime storage moved; retry on the current Worker/)
+    return
+  }
+  assert.equal(result.status, 0, `Local D1 fixture failed: ${output}`)
+  return JSON.parse(result.stdout)
+}
+const literal = value => `'${String(value).replaceAll("'", "''")}'`
+async function seedLegacy(a, b) {
+  const proof = await envelope(a, 'call:heartbeat', { peers: [b.publicKey], incomingPeers: [b.publicKey] })
+  const now = Date.now(), callId = randomUUID(), signalId = randomUUID(), encryptedData = randomBytes(64).toString('hex')
+  // These are the original regular messenger D1 columns, independently seeded
+  // before any Rust schema initialization or Durable Object exists.
+  localD1(`
+CREATE TABLE RequestNonce(publicKey TEXT NOT NULL, nonce TEXT NOT NULL, action TEXT NOT NULL, expiresAt INTEGER NOT NULL, PRIMARY KEY(publicKey,nonce));
+CREATE TABLE CallPresence(publicKey TEXT NOT NULL, sessionId TEXT NOT NULL, peers TEXT NOT NULL, incomingPeers TEXT NOT NULL, expiresAt INTEGER NOT NULL, PRIMARY KEY(publicKey,sessionId));
+CREATE TABLE CallSession(callId TEXT PRIMARY KEY, caller TEXT NOT NULL, recipient TEXT NOT NULL, callerSession TEXT NOT NULL, recipientSession TEXT, status TEXT NOT NULL, createdAt INTEGER NOT NULL, inviteExpiresAt INTEGER NOT NULL, expiresAt INTEGER NOT NULL, callerAliveUntil INTEGER NOT NULL, recipientAliveUntil INTEGER NOT NULL, reason TEXT, noHistory INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE CallSignal(sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, callId TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, senderSession TEXT NOT NULL, targetSession TEXT, expiresAt INTEGER NOT NULL, encryptedData TEXT NOT NULL);
+CREATE INDEX legacy_call_signal_recipient ON CallSignal(recipient,sequence);
+INSERT INTO RequestNonce VALUES(${literal(a.publicKey)},${literal(proof.proof.nonce)},'call:heartbeat',${now + 60_000});
+INSERT INTO CallPresence VALUES(${literal(a.publicKey)},${literal(a.sessionId)},${literal(JSON.stringify([b.publicKey]))},${literal(JSON.stringify([b.publicKey]))},${now + 120_000});
+INSERT INTO CallPresence VALUES(${literal(b.publicKey)},${literal(b.sessionId)},${literal(JSON.stringify([a.publicKey]))},${literal(JSON.stringify([a.publicKey]))},${now + 120_000});
+INSERT INTO CallSession VALUES(${literal(callId)},${literal(a.publicKey)},${literal(b.publicKey)},${literal(a.sessionId)},NULL,'ringing',${now},${now + 40_000},${now + 40_000},${now + 120_000},${now + 120_000},NULL,0);
+INSERT INTO CallSignal VALUES(700,${literal(signalId)},${literal(callId)},${literal(a.publicKey)},${literal(b.publicKey)},${literal(a.sessionId)},NULL,${now + 40_000},${literal(encryptedData)});
+INSERT INTO CallSignal VALUES(900,${literal(randomUUID())},${literal(callId)},${literal(a.publicKey)},${literal(b.publicKey)},${literal(a.sessionId)},NULL,${now + 40_000},${literal(encryptedData)});
+DELETE FROM CallSignal WHERE sequence=900;
+`)
+  return { proof, callId, signalId, encryptedData }
+}
+async function verifyLegacy(a, b, legacy) {
+  assert.equal((await rawRequest(legacy.proof)).status, 409, 'An imported authentication nonce must remain consumed.')
+  const capability = await request(a, 'call:capability', { peer: b.publicKey })
+  assert.equal(capability.available, true, 'Original incoming peer presence must survive cutover.')
+  assert.equal(capability.busy, true)
+  const snapshot = await request(b, 'call:poll', { after: 699 })
+  assert.equal(snapshot.signals[0].sequence, 700, 'Client cursors must retain original signal sequences.')
+  assert.equal(snapshot.signals[0].id, legacy.signalId)
+  assert.equal(snapshot.signals[0].encryptedData, legacy.encryptedData)
+  assert.equal(snapshot.nextCursor, 700)
+  await request(b, 'call:claim', { callId: legacy.callId, noHistory: false })
+  const nextSignal = { id: randomUUID(), callId: legacy.callId, sender: a.publicKey, recipient: b.publicKey,
+    senderSession: a.sessionId, targetSession: b.sessionId, expiresAt: Date.now() + 30_000, encryptedData: legacy.encryptedData }
+  await request(a, 'call:send', { signal: nextSignal, noHistory: false })
+  const highCursor = await request(b, 'call:poll', { after: 900 })
+  assert.equal(highCursor.signals[0]?.id, nextSignal.id, 'Deleted source signal sequences must not be reused after migration.')
+  assert.equal(highCursor.signals[0].sequence, 901)
+  await request(a, 'call:finish', { callId: legacy.callId, reason: 'ended', noHistory: false })
+  const fences = localD1("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'serotine_v2_fence_%'")
+  assert.equal(fences[0].results[0].n, 12)
+  localD1('UPDATE CallPresence SET expiresAt=expiresAt+1', true)
+  passed('Original D1 cutover preserves nonce replay, surviving/deleted signal cursors, presence, device claims and old-writer fences')
+}
+async function verifyFresh() {
+  await stop()
+  persist = fs.mkdtempSync(path.join(artifacts, 'fresh-storage-'))
+  stores.push(persist)
+  await start()
+  const [a, b] = await Promise.all([identity(), identity()])
+  // No D1 fixture exists: bootstrap must tolerate absent source and target
+  // sqlite_sequence tables before it creates its first signaling tables.
+  assert.deepEqual((await request(a, 'event:sync')).messages, [])
+  await request(a, 'call:heartbeat', { peers: [b.publicKey], incomingPeers: [b.publicKey] })
+  await request(b, 'call:heartbeat', { peers: [a.publicKey], incomingPeers: [a.publicKey] })
+  const callId = randomUUID()
+  const invite = { id: randomUUID(), callId, sender: a.publicKey, recipient: b.publicKey,
+    senderSession: a.sessionId, targetSession: null, expiresAt: Date.now() + 30_000, encryptedData: randomBytes(64).toString('hex') }
+  await request(a, 'call:invite', { signal: invite, noHistory: false })
+  await request(b, 'call:claim', { callId, noHistory: false })
+  const signal = { ...invite, id: randomUUID(), targetSession: b.sessionId, expiresAt: Date.now() + 30_000 }
+  await request(a, 'call:send', { signal, noHistory: false })
+  const snapshot = await request(b, 'call:poll', { after: 0 })
+  assert.equal(snapshot.signals[0].id, signal.id)
+  assert.equal(snapshot.signals[0].sequence, 2)
+  const packet = { id: randomUUID(), recipientPubKey: b.publicKey, encryptedData: randomBytes(128).toString('hex') }
+  await request(a, 'event:send', packet)
+  assert.equal((await request(b, 'event:sync')).messages[0].encryptedData, packet.encryptedData)
+  await request(a, 'call:finish', { callId, reason: 'ended', noHistory: false })
+  passed('Empty installation bootstraps absent sequence tables, new call cursors and R2 event hydration')
+}
 
 async function main() {
+  const [a, b, outsider] = await Promise.all([identity(), identity(), identity()])
+  const imported = external ? undefined : await seedLegacy(a, b)
   await start()
   const home = await fetch(origin)
   assert.equal(home.status, 200)
@@ -164,7 +254,7 @@ async function main() {
   assert.equal(wrongOrigin.status, 403)
   passed('Rust Wasm entrypoint, static assets and same-origin HTTP policy')
 
-  const [a, b, outsider] = await Promise.all([identity(), identity(), identity()])
+  if (imported) await verifyLegacy(a, b, imported)
   assert.deepEqual((await request(a, 'event:sync')).messages, [])
   const conversation = scope(a, b)
   const packet = { id: randomUUID(), recipientPubKey: b.publicKey, encryptedData: `opaque-worker-packet:${randomBytes(512).toString('hex')}`, retention: conversation }
@@ -186,7 +276,7 @@ async function main() {
   assert.equal((await request(b, 'message:inbox')).messages[0].encryptedData, legacy.encryptedData)
   await request(b, 'message:ack', { id: legacy.id, senderPubKey: a.publicKey })
   assert.deepEqual((await request(b, 'message:inbox')).messages, [])
-  passed('Fresh D1/DO schema, WebCrypto signatures, nonce replay, R2 event hydration and legacy inbox')
+  passed('Additive D1/DO schema, WebCrypto signatures, nonce replay, R2 event hydration and legacy inbox')
 
   const uploadId = randomUUID(), messageId = randomUUID(), capability = randomBytes(32).toString('hex')
   const size = 32 * 1024, bytes = randomBytes(size + 16), chunkHash = await digest(bytes)
@@ -270,13 +360,19 @@ async function main() {
     assert.equal((await rawRequest(closeEnvelope)).status, 409)
     assert.deepEqual((await request(b, 'event:sync')).messages, [])
     assert.equal((await request(outsider, 'call:heartbeat', { peers: [], incomingPeers: [] }, { raw: true })).status, 403)
+    if (imported) {
+      const restored = await request(b, 'call:poll', { after: 0 })
+      assert.equal(restored.sessions.find(session => session.callId === imported.callId)?.status, 'ended', 'An imported source snapshot must not overwrite subsequent live DO state on restart.')
+      assert.equal(restored.signals.some(signal => signal.id === imported.signalId), false)
+    }
     passed('Worker restart preserves nonce replay, conversation tombstones and retirement mirrors')
+    await verifyFresh()
   }
-  fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify({ success: true, runtime: 'real local workerd', stages, origin, persist }, null, 2) + '\n')
+  fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify({ success: true, runtime: 'real local workerd', stages, origin, persist, stores }, null, 2) + '\n')
   console.log(`Worker integration artifacts: ${artifacts}`)
 }
 main().catch(error => {
-  fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify({ success: false, stages, error: error.stack, origin, persist }, null, 2) + '\n')
+  fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify({ success: false, stages, error: error.stack, origin, persist, stores }, null, 2) + '\n')
   console.error(error.stack)
   console.error(`Worker integration artifacts: ${artifacts}`)
   process.exitCode = 1

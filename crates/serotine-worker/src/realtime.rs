@@ -202,7 +202,66 @@ async fn initialize(storage: &Storage, db: &D1Database, initialized: &Cell<bool>
             )?;
         }
     }
+    preserve_sequences(storage, db, &sources).await?;
     initialized.set(true);
+    Ok(())
+}
+/// Deleted signal rows can leave a browser cursor beyond the largest surviving
+/// row. Preserve SQLite's allocation counter as well as the rows themselves.
+/// Separate checkpoints also repair objects imported by the previous runtime.
+async fn preserve_sequences(storage: &Storage, db: &D1Database, sources: &[Value]) -> Result<()> {
+    let has_sequence = sources.iter().any(|row| row["name"] == "sqlite_sequence");
+    for name in ["CallSignal", "CallRoomSignal"] {
+        let checkpoint = format!("sequence:{name}");
+        if !sql(
+            storage,
+            "SELECT 1 FROM _RelayImport WHERE name=? AND complete=1",
+            vec![json!(checkpoint)],
+        )?
+        .results
+        .is_empty()
+        {
+            continue;
+        }
+        let high = if has_sequence && sources.iter().any(|row| row["name"] == name) {
+            primary(
+                db,
+                "SELECT seq FROM sqlite_sequence WHERE name=?",
+                vec![json!(name)],
+            )
+            .await?
+            .first()
+            .and_then(|row| row["seq"].as_i64())
+            .unwrap_or(0)
+        } else {
+            0
+        };
+        // Fresh stores have no source counters or destination signal tables.
+        // Only touch sqlite_sequence when a positive counter needs restoring.
+        if high > 0 {
+            let destination = sql(
+                storage,
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sqlite_sequence',?)",
+                vec![json!(name)],
+            )?
+            .results;
+            if !destination.iter().any(|row| row["name"] == name)
+                || !destination.iter().any(|row| row["name"] == "sqlite_sequence")
+            {
+                return Err(Error::RustError(
+                    "Signal sequence storage is unavailable".into(),
+                ));
+            }
+        }
+        storage.transaction_sync(|| {
+            if high > 0 {
+                sql(storage, "UPDATE sqlite_sequence SET seq=MAX(COALESCE(seq,0),?) WHERE name=?", vec![json!(high),json!(name)])?;
+                sql(storage, "INSERT INTO sqlite_sequence(name,seq) SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name=?)", vec![json!(name),json!(high),json!(name)])?;
+            }
+            sql(storage, "INSERT INTO _RelayImport(name,cursor,complete) VALUES(?,?,1) ON CONFLICT(name) DO UPDATE SET cursor=excluded.cursor,complete=1", vec![json!(checkpoint),json!(high)])?;
+            Ok(())
+        })?;
+    }
     Ok(())
 }
 async fn run(

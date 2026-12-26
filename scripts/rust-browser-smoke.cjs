@@ -134,13 +134,24 @@ async function downloadBytes(page, name) {
   for await (const chunk of stream) chunks.push(chunk)
   return Buffer.concat(chunks)
 }
+async function launchBrowser() {
+  const options = { headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote'] }
+  if (process.env.SEROTINE_CHROMIUM_PATH) return chromium.launch({ ...options, executablePath: process.env.SEROTINE_CHROMIUM_PATH })
+  // Let Playwright select its matching full browser or headless-shell install.
+  // An executablePath() existence check alone misses shell-only installations.
+  try { return await chromium.launch(options) } catch (error) {
+    if (!String(error.message).includes("Executable doesn't exist")) throw error
+    const installed = chromium.executablePath()
+    const fallback = fs.existsSync(installed) ? installed : fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined
+    if (!fallback) throw error
+    return chromium.launch({ ...options, executablePath: fallback })
+  }
+}
 
 async function main() {
   origin = await startServer()
   await waitForServer()
-  const installed = chromium.executablePath()
-  const executablePath = process.env.SEROTINE_CHROMIUM_PATH || (fs.existsSync(installed) ? installed : fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined)
-  browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote'] })
+  browser = await launchBrowser()
   const a = await newPage()
   await a.goto(origin)
   await a.getByRole('heading', { name: /Only.*can read it\./, level: 1 }).waitFor()

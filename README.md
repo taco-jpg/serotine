@@ -6,6 +6,20 @@ Browser-based, end-to-end encrypted messaging with device-local identities and a
 
 Direct voice/video calls, group calls, and community voice channels are described in [SIP 3 calling](docs/SIP-3-calling.md), including call privacy, WSS signaling, direct WebRTC/STUN routing, and browser support checks.
 
+## Rust runtime
+
+The regular messenger now has a Rust server, with a native executable and a Cloudflare Worker compiled to WebAssembly. The relay, request authentication, key directory, group admission, retention, files, call and room coordination, direct signaling, WebSocket state, and storage maintenance live in `crates/serotine-core`.
+
+The existing React/TypeScript browser application is built into static assets. Its device-local identities, end-to-end encryption, IndexedDB history, backups, WebRTC media, and user interface are preserved. This is a Rust **server/runtime rewrite**, not a claim that the browser application has been rewritten in Rust. No Next.js server or OpenNext adapter is involved in the Rust serving path.
+
+| Component | Source |
+| --- | --- |
+| Protocol and application services | `crates/serotine-core` |
+| Native HTTP/WebSocket server, SQLite and private object files | `crates/serotine-server` |
+| Cloudflare Worker, D1/R2 and existing Durable Objects | `crates/serotine-worker` |
+| Static browser entry and navigation adapter | `browser` |
+| Build, deployment and migration notes | [Rust runtime guide](docs/rust-runtime.md) |
+
 ## Installed apps (SIP-10)
 
 Development client source and build instructions for Android, iPhone/iPad, Windows and macOS are in [native/README.md](native/README.md). These bundled clients are pending platform build results, signing and physical-device qualification. See [SIP-10 implementation and release gates](docs/SIP-10-apps.md) for limits and outstanding acceptance checks.
@@ -63,15 +77,25 @@ This first stage does not include a public directory, community file uploads, vo
 
 ## Run locally
 
-Use Node.js 22.13 or newer and npm:
+Install the Rust toolchain pinned in `rust-toolchain.toml`, Node.js 22.13 or newer, and npm. Node builds the browser assets; the running server is Rust.
 
 ```sh
 npm ci
-npm run db:migrate:local
-npm run dev
+npm run build:client
+cargo run --locked -p serotine-server
 ```
 
-Open `http://localhost:3000`. Development uses OpenNext's local Cloudflare context and the `serotine_db` binding in `wrangler.toml`; production credentials are not required. Use separate browser profiles to test different identities. To test linked devices, restore the same full backup into another profile.
+Open `http://127.0.0.1:3000`. The server creates an isolated SQLite database and encrypted object directory under `.serotine/`; it does not connect to production. Use separate browser profiles for different identities. Restore a full backup into another profile to test linked devices.
+
+Use `--listen`, `--database`, `--objects`, `--assets`, and `--public-origin` to change the defaults. Behind an HTTPS proxy, set `--public-origin` to the exact public origin. The default assets directory is `dist/client`.
+
+```sh
+cargo test --workspace --locked
+npm test
+npm run build:client
+```
+
+Cloudflare uses `wrangler.rust.toml` and the existing D1/R2/DO bindings. Follow [the Rust deployment guide](docs/rust-runtime.md) before switching an existing deployment. The legacy Next.js implementation remains available for comparison through `npm run dev:legacy` and `npm run build:legacy`.
 
 ## Contact QR codes
 
@@ -98,13 +122,13 @@ Retirement cannot erase downloaded files, prevent offline decryption of an old b
 If messaging reports that a signed request timestamp is ahead of or behind the server, reconnect once to replace a delayed request. If the error persists, enable automatic date and time in the device settings, reload Serotine, and explicitly retry failed messages. On iPhone this is under **Settings → General → Date & Time** ([Apple's instructions](https://support.apple.com/en-us/101619)). The relay accepts signed requests only within 60 seconds of its clock. Time errors show the approximate difference; a request with an invalid signature is reported separately and is never treated as a clock error. A signature failure alone is not a reason to delete browser data or change your address.
 
 ```sh
+cargo test --workspace --locked
 npm test
 npm run typecheck
-npm run lint
 npm run build
 ```
 
-For browser integration, run `npx playwright install chromium` once, then `npm run test:browser`. The smoke test starts a local server and uses synthetic identities to exercise actual D1 traffic, groups, attachments, voice recording, backups, linked browsers, and the mobile layout. `SEROTINE_CHROMIUM_PATH` can point to an existing Chromium executable.
+For the Rust runtime, start the native server and run `SEROTINE_TEST_URL=http://127.0.0.1:3000 npm run test:rust-browser`. Install Chromium with `npx playwright install chromium` if necessary. The older browser suites below retain their explicit Next.js development server for regression comparison. Run `npm run test:browser` for that legacy suite. The smoke test starts a local server and uses synthetic identities to exercise actual D1 traffic, groups, attachments, voice recording, backups, linked browsers, and the mobile layout. `SEROTINE_CHROMIUM_PATH` can point to an existing Chromium executable.
 
 Run `npm run test:relay-origin` for the focused browser transport regression. It uses a local HTTP server, the real relay route, and in-memory SQLite to check that messaging overrides the page's `no-referrer` policy with `strict-origin`. Only the site origin is sent as `Referer`; conversation paths and query strings stay private.
 
@@ -128,25 +152,25 @@ Tests cover the actual Web Crypto and SQLite implementations alongside controlle
 
 ## GIF provider setup
 
-Create a GIPHY API app in the [GIPHY developer dashboard](https://developers.giphy.com/dashboard/) and set `NEXT_PUBLIC_GIPHY_API_KEY` in `.env.local` for development or in your Cloudflare Worker’s **Settings → Variables and Secrets**. The browser can fetch this intentionally public key from the uncached `/api/giphy/config` endpoint at runtime, so a Worker binding also works when the key was absent during the build. The endpoint exposes only this public key; it never exposes other environment variables. Setting the key in the build environment remains supported, but changing an embedded build value requires rebuilding. Do not put a private server credential in this variable. Follow GIPHY's production approval and quota requirements for your app.
+Create a GIPHY API app in the [GIPHY developer dashboard](https://developers.giphy.com/dashboard/) and set `NEXT_PUBLIC_GIPHY_API_KEY` in the native server environment for development or in your Cloudflare Worker’s **Settings → Variables and Secrets**. The browser can fetch this intentionally public key from the uncached `/api/giphy/config` endpoint at runtime, so a Worker binding also works when the key was absent during the build. The endpoint exposes only this public key; it never exposes other environment variables. Setting the key in the build environment remains supported, but changing an embedded build value requires rebuilding. Do not put a private server credential in this variable. Follow GIPHY's production approval and quota requirements for your app.
 
 Without the key, the GIF picker explains that search is not configured; uploaded GIFs, image/video attachments, and Backpack still work. GIPHY failures show a retry action or an ordinary link. GIF metadata and media are fetched directly from GIPHY when a conversation GIF approaches the viewport, or when searching in the picker. GIPHY can see your IP address and the GIFs you view. The picker does not upload chat history, contact addresses, or Backpack files to GIPHY. Provider GIFs remain references rather than copied assets in Backpack, in line with [GIPHY's integration requirements](https://developers.giphy.com/docs/api/).
 
 
 ## Deployment
 
-Deploy to **Cloudflare Workers with OpenNext**. Keep the `serotine_db` D1 binding in `wrangler.toml` pointed at the intended database. Create the private `serotine-files` R2 bucket for the `serotine_files` binding, apply migrations through `0009`, and configure retention before deploying this release; see [encrypted file storage setup](docs/large-file-uploads.md). Storage v2 also requires the Durable Object migration and payload lifecycle setup in [D1 write reduction and rollout](docs/d1-write-reduction.md).
+Deploy the **Rust WebAssembly Worker** using `wrangler.rust.toml`. Keep the `serotine_db` D1 binding pointed at the existing intended database. The build environment needs the pinned Rust toolchain and wasm-bindgen CLI; see [the Rust runtime guide](docs/rust-runtime.md). Create the private `serotine-files` R2 bucket for the `serotine_files` binding, apply migrations through `0009`, and configure retention before deploying this release; see [encrypted file storage setup](docs/large-file-uploads.md). Storage v2 also requires the Durable Object migration and payload lifecycle setup in [D1 write reduction and rollout](docs/d1-write-reduction.md).
 
 In Cloudflare Workers Builds, open **serotine → Settings → Build** and configure:
 
 | Setting | Value |
 | --- | --- |
 | Production branch | `main` |
-| Build command | `npm run build` (`pnpm run build` also works) |
+| Build command | `cargo install wasm-bindgen-cli --version 0.2.131 --locked && npm run build` |
 | Deploy command | `npm run deploy:built` |
 | Non-production branch deploy command | `npm run deploy:check` |
 
-The default non-production command, `npx wrangler versions upload`, fails with error **10211** when a release adds a Durable Object migration. Cloudflare requires a full deployment to apply that migration. PR branches run the dry-run check to validate the Worker bundle and bindings; production uses OpenNext's full deployment after merge. The check does not publish a preview or apply remote migrations. See Cloudflare's [deployment constraint](https://developers.cloudflare.com/workers/versions-and-deployments/deployment-management/#durable-object-migrations) and [separate branch commands](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#non-production-branch-deploy-command).
+The default non-production command, `npx wrangler versions upload`, fails with error **10211** when a release adds a Durable Object migration. Cloudflare requires a full deployment to apply that migration. PR branches run the dry-run check to validate the Worker bundle and bindings; production uses the Rust Worker deployment after merge. The check does not publish a preview or apply remote migrations. See Cloudflare's [deployment constraint](https://developers.cloudflare.com/workers/versions-and-deployments/deployment-management/#durable-object-migrations) and [separate branch commands](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#non-production-branch-deploy-command).
 
 These commands are dashboard settings: committing `package.json` does not replace a previously configured `versions upload` command. Save the settings and retry the build on the updated PR commit. After authenticating Wrangler for a reviewed production release, the local equivalent is:
 

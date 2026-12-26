@@ -54,3 +54,10 @@ next-env.d.ts
 
 # Generated OpenNext output
 /.open-next/
+
+# Rust builds and local messenger state
+/target/
+/.serotine/
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm

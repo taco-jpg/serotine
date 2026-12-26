@@ -1,0 +1,14 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "plugins": [],
+    "paths": {
+      "@/*": ["../*"],
+      "next/link": ["./link.tsx"],
+      "next/navigation": ["./navigation.ts"]
+    }
+  },
+  "include": ["./main.tsx", "./styles.d.ts"],
+  "exclude": ["../node_modules"]
+}

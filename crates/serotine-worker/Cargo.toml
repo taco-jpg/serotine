@@ -1,0 +1,25 @@
+[package]
+name = "serotine-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serotine-core.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+worker = { version = "0.10.0", features = ["d1"] }
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["AbortController", "AbortSignal", "RequestInit", "WebSocket"] }
+serde-wasm-bindgen = "0.6"
+futures = "0.3"
+
+# RustCrypto uses the host CSPRNG when built for WebAssembly.
+getrandom = { version = "0.2", features = ["js"] }

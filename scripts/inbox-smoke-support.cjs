@@ -25,4 +25,17 @@ const chooseFromStart = (page, name, options) => choose(page, page.getByRole('bu
 /** The "more" menu in the header of the open conversation. */
 const chooseFromConversation = (page, name, options) => choose(page, page.locator('main header').getByRole('button', { name: /^(Options for |Conversation options$)/ }), name, options)
 
-module.exports = { chooseAppearance, chooseFromAccount, chooseFromConversation, chooseFromStart }
+/** A chat's own menu in the list: the button under the pointer, or a long press on a phone. */
+const chooseFromRow = async (page, row, name, { touch = false } = {}) => {
+  if (touch) {
+    const box = await row.boundingBox()
+    const finger = await page.context().newCDPSession(page)
+    await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] })
+    await page.getByRole('menu').waitFor()
+    await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await finger.detach()
+  } else await row.getByRole('button', { name: /^Options for / }).click()
+  await page.getByRole('menuitem', { name, exact: true })[touch ? 'tap' : 'click']()
+}
+
+module.exports = { chooseAppearance, chooseFromAccount, chooseFromConversation, chooseFromRow, chooseFromStart }

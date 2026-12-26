@@ -29,7 +29,7 @@ const themeOptions = [
  * custom palette is not, and `dialog` has to be rendered outside it. */
 export function useAppearance(trigger: React.RefObject<HTMLButtonElement | null>) {
   const { theme, setTheme, resolvedTheme } = useTheme()
-  const { palette, resetPalette } = usePalette()
+  const { palette, resetPalette, resetUnsaved } = usePalette()
   const [mounted, setMounted] = React.useState(false)
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [settingsError, setSettingsError] = React.useState("")
@@ -50,7 +50,7 @@ export function useAppearance(trigger: React.RefObject<HTMLButtonElement | null>
         {themeOptions.map(({ value, label, icon: Icon }) => <DropdownMenuRadioItem key={value} value={value} onSelect={event => event.preventDefault()}><Icon />{label}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
       <DropdownMenuItem onSelect={() => { setSettingsError(""); setSettingsOpen(true) }}><Palette />Palettes & custom themes</DropdownMenuItem>
-      {palette.id !== DEFAULT_THEME_ID && <DropdownMenuItem onSelect={() => {
+      {(palette.id !== DEFAULT_THEME_ID || resetUnsaved) && <DropdownMenuItem onSelect={() => {
         try {
           resetPalette()
         } catch (error) {

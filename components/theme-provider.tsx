@@ -28,6 +28,8 @@ type PaletteContextValue = {
   saveCustomTheme: (theme: ColorTheme) => void
   deleteCustomTheme: (id: string) => void
   resetPalette: () => void
+  /** The default palette is showing, but this browser has not kept the change yet. */
+  resetUnsaved: boolean
 }
 
 const PaletteContext = React.createContext<PaletteContextValue | null>(null)
@@ -41,6 +43,7 @@ export function usePalette() {
 function PaletteProvider({ children }: { children: React.ReactNode }) {
   const [preferences, setPreferences] = React.useState<ThemePreferences>(defaultThemePreferences)
   const [ready, setReady] = React.useState(false)
+  const [resetUnsaved, setResetUnsaved] = React.useState(false)
   const current = React.useRef(preferences)
   const { resolvedTheme } = useTheme()
 
@@ -89,6 +92,7 @@ function PaletteProvider({ children }: { children: React.ReactNode }) {
     try { window.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(next)) } catch {
       throw new Error('Could not save your theme. Browser storage may be full or disabled.')
     }
+    setResetUnsaved(false)
     current.current = next
     setPreferences(next)
   }
@@ -128,11 +132,13 @@ function PaletteProvider({ children }: { children: React.ReactNode }) {
     current.current = next
     setPreferences(next)
     try { window.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(next)) } catch {
+      setResetUnsaved(true)
       throw new Error('Default palette restored for this session. Browser storage is unavailable, so the change could not be saved.')
     }
+    setResetUnsaved(false)
   }
 
-  return <PaletteContext.Provider value={{ preferences, palette, ready, selectPalette, saveCustomTheme, deleteCustomTheme, resetPalette }}>{children}</PaletteContext.Provider>
+  return <PaletteContext.Provider value={{ preferences, palette, ready, selectPalette, saveCustomTheme, deleteCustomTheme, resetPalette, resetUnsaved }}>{children}</PaletteContext.Provider>
 }
 
 function BrowserThemeColor() {

@@ -276,9 +276,11 @@ async function makeIdentity(){const pair=await crypto.subtle.generateKey({name:'
   await a.getByRole('button',{name:'Record voice message',exact:true}).click();
   await a.getByRole('button',{name:'Stop & preview',exact:true}).waitFor();await sleep(1200);
   await a.getByRole('button',{name:'Stop & preview',exact:true}).click();
-  await a.getByRole('list',{name:'Pending attachments',exact:true}).locator('audio').waitFor({state:'visible'});
+  await a.getByRole('list',{name:'Pending attachments',exact:true}).getByRole('button',{name:'Play voice message',exact:true}).waitFor({state:'visible'});
   await a.getByRole('button',{name:'Send message',exact:true}).click();
-  await a.getByRole('region',{name:'Conversation messages',exact:true}).locator('audio').first().waitFor({state:'visible'});
+  const sentVoice=a.getByRole('region',{name:'Conversation messages',exact:true});
+  await sentVoice.getByRole('button',{name:'Play voice message',exact:true}).click();
+  await a.waitForFunction(()=>{const audio=document.querySelector('.thread-list audio');return audio&&audio.currentTime>0},null,{timeout:20000});
   console.log('PASS microphone permission, recording preview and voice send through the main message button');
   await a.screenshot({path:'/tmp/serotine-desktop.png'});await a.setViewportSize({width:390,height:844});await a.screenshot({path:'/tmp/serotine-mobile.png'});
   assert.equal(await a.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false,'mobile must not overflow');

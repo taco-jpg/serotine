@@ -160,9 +160,9 @@
 .chat-row-link:active { background: var(--press); }
 .chat-row[data-selected] { background: var(--sidebar-accent); }
 .chat-row[data-selected] .chat-row-preview, .chat-row[data-selected] .chat-row-time { color: color-mix(in oklab, var(--sidebar-accent-foreground) 76%, var(--sidebar-accent)); }
-.chat-row-menu { position: absolute; right: 8px; bottom: 9px; width: 28px; height: 22px; border-radius: 8px; opacity: 0; pointer-events: none; }
+.chat-row-menu { position: absolute; right: 8px; bottom: 9px; width: 28px; height: 22px; border-radius: 8px; opacity: 0; }
 @media (hover: hover) {
-  .chat-row:hover .chat-row-menu, .chat-row:focus-within .chat-row-menu, .chat-row-menu[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
+  .chat-row:hover .chat-row-menu, .chat-row:focus-within .chat-row-menu, .chat-row-menu[aria-expanded="true"] { opacity: 1; }
   .chat-row:hover .chat-row-line + .chat-row-line, .chat-row:focus-within .chat-row-line + .chat-row-line, .chat-row:has(.chat-row-menu[aria-expanded="true"]) .chat-row-line + .chat-row-line { padding-right: 28px; }
 }
 .message-result { min-height: 60px; }
@@ -283,7 +283,7 @@
 .thread-list div:has(> .thread-start[data-empty]) { margin-bottom: auto; }
 .thread-list div:has(> .thread-start) + div[style*="margin-top: auto"] { margin-top: 0 !important; }
 .thread-intro { display: flex; flex-direction: column; align-items: center; text-align: center; }
-.thread-intro h2 { max-width: 100%; margin-top: 14px; overflow-wrap: anywhere; color: var(--foreground); font-size: 1.25rem; font-weight: 650; line-height: 1.625rem; letter-spacing: -.016em; }
+.thread-intro h2, .thread-name { max-width: 100%; margin-top: 14px; overflow-wrap: anywhere; color: var(--foreground); font-size: 1.25rem; font-weight: 650; line-height: 1.625rem; letter-spacing: -.016em; }
 .thread-intro > p { max-width: 38ch; margin-top: 3px; font-size: .875rem; line-height: 1.1875rem; text-wrap: balance; }
 .thread-intro details { max-width: 100%; margin-top: 10px; font-size: var(--t2); }
 .thread-intro details > p { max-width: 36ch; margin: 8px auto 0; font: .75rem/1.125rem var(--font-mono); overflow-wrap: anywhere; user-select: all; }
@@ -579,7 +579,7 @@
   .media a.file-action { display: none; }
   .media[data-kind="video"] a.file-action { display: grid; opacity: 1; }
 }
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 767px) {
   .thread-action, .thread-back, .composer-plus, .composer-mic, .composer-send { width: 44px; height: 44px; }
   .composer-row { padding: 4px; }
   .search-field { height: 44px; }

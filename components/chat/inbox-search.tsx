@@ -43,6 +43,7 @@ export function MessageResults({ query, results, owner, conversations, communiti
   query: string; results: (MessageRecord | CommunityMessage)[]; owner: string; conversations: ConversationRecord[]; communities: CommunityRecord[]
   displayName: (pub: string) => string; onOpen: () => void
 }) {
+  if (!query) return null
   if (!results.length) return <p role="status" className="inbox-note">No matching messages.</p>
   return <>
     {results.slice(0, LIMIT).map(message => {

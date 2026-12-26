@@ -65,7 +65,9 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
   const [addOpen, setAddOpen] = useState(false)
   const [addError, setAddError] = useState("")
   const [query, setQuery] = useState("")
-  const searchFor = useDeferredValue(query).trim()
+  // Matching chats show on the keystroke; reading through every message may take a moment longer.
+  const term = query.trim()
+  const searchFor = useDeferredValue(term)
   const [conversationView, setConversationView] = useState<"inbox" | "archived">("inbox")
   const [editing, setEditing] = useState<Contact | null>(null)
   const [editAlias, setEditAlias] = useState("")
@@ -203,7 +205,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
   const inboxConversations = allConversations.filter(item => !item.archived)
   const visibleConversations = conversationView === "archived" ? archivedConversations : inboxConversations
   const totalUnread = inboxConversations.reduce((count, item) => count + item.unreadCount, 0)
-  const foundConversations = searchFor ? allConversations.filter(item => `${item.kind === "self" ? "Message yourself" : item.name} ${item.id}`.toLocaleLowerCase().includes(searchFor.toLocaleLowerCase())) : []
+  const foundConversations = term ? allConversations.filter(item => `${item.kind === "self" ? "Message yourself" : item.name} ${item.id}`.toLocaleLowerCase().includes(term.toLocaleLowerCase())) : []
   const foundMessages = useMessageSearch(searchFor, { conversations, messages, communities: joinedCommunities, communityMessages: communityContext.model.messages })
 
   const copy = async (value: string) => {
@@ -287,7 +289,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
       <DropdownMenuItem onSelect={() => void copy(conversation.id)}><Copy />Copy address</DropdownMenuItem>
     </>}</ConversationActions>} />
   }
-  const list = (items: InboxEntry[], collapsed = false) => <ActivityList items={items} scope={`${identity.publicKey}:${conversationView}:${collapsed ? "compact" : searchFor}`} className="inbox-list">{conversation => entry(conversation, collapsed)}</ActivityList>
+  const list = (items: InboxEntry[], collapsed = false) => <ActivityList items={items} scope={`${identity.publicKey}:${conversationView}:${collapsed ? "compact" : term}`} className="inbox-list">{conversation => entry(conversation, collapsed)}</ActivityList>
   // Arrow keys walk from the search field through whatever the list shows.
   const walk = (event: React.KeyboardEvent<HTMLElement>) => {
     const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(".chat-row-link, .inbox-line, .rail-chat")].filter(row => row.offsetParent)
@@ -328,7 +330,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
       <div className="inbox-body">
         {(error || messaging.error) && <p role="alert" data-sync={!error || undefined} className="inbox-note text-destructive">{error || messaging.error}</p>}
         {notice && <p role="status" className="inbox-note">{notice}</p>}
-        {searchFor ? <nav aria-label="Search results">
+        {term ? <nav aria-label="Search results">
           {foundConversations.length > 0 && <><h3 className="inbox-heading">Chats</h3>{list(foundConversations)}</>}
           <h3 className="inbox-heading">Messages</h3>
           <MessageResults query={searchFor} results={foundMessages} owner={identity.publicKey} conversations={conversations} communities={joinedCommunities} displayName={displayName} onOpen={() => setQuery("")} />

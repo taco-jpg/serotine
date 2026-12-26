@@ -90,7 +90,7 @@
 .search-field button > svg { width: 16px; height: 16px; }
 .search-field button:hover { background: var(--hover); color: var(--foreground); }
 
-.count-badge { flex: none; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--primary); color: var(--primary-foreground); font-size: var(--t1); font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1.25rem; text-align: center; }
+.count-badge { flex: none; min-width: 1.25rem; height: 1.25rem; padding: 0 .375rem; border-radius: .625rem; background: var(--primary); color: var(--primary-foreground); font-size: var(--t1); font-variant-numeric: tabular-nums; font-weight: 650; line-height: 1.25rem; text-align: center; }
 .count-badge[data-muted] { background: color-mix(in oklab, var(--muted-foreground) 26%, var(--sidebar)); color: var(--foreground); }
 
 /* ── Avatars ───────────────────────────────────────────────────────────────── */
@@ -216,7 +216,7 @@
 .rail-chat { position: relative; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px; }
 .rail-chat:hover { background: var(--hover); }
 .rail-chat[aria-current] { background: var(--sidebar-accent); }
-.rail-chat .count-badge, .inbox-rail .inbox-action .count-badge { position: absolute; top: 1px; right: 0; min-width: 18px; height: 18px; padding: 0 5px; box-shadow: 0 0 0 2px var(--sidebar); font-size: .6875rem; line-height: 1.125rem; }
+.rail-chat .count-badge, .inbox-rail .inbox-action .count-badge { position: absolute; top: 1px; right: 0; min-width: 1.125rem; height: 1.125rem; padding: 0 .3125rem; box-shadow: 0 0 0 2px var(--sidebar); font-size: .6875rem; line-height: 1.125rem; }
 
 /* ── Conversation header ───────────────────────────────────────────────────── */
 
@@ -316,7 +316,7 @@
 /* The last bubble of a run points at whoever wrote it. */
 .bubble[data-tail]::after { content: ""; position: absolute; z-index: -1; bottom: 0; left: -6px; width: 30px; height: 18px; background: inherit; transform: scaleX(-1); -webkit-mask: var(--tail) 0 0 / 100% 100% no-repeat; mask: var(--tail) 0 0 / 100% 100% no-repeat; }
 .message[data-mine] .bubble[data-tail]::after { right: -6px; left: auto; transform: none; }
-.message-line:has(> .bubble[data-found])::before { content: ""; position: absolute; z-index: -1; inset: -5px -8px; border-radius: 22px; background: color-mix(in oklab, var(--signal) 20%, transparent); }
+.message-line:has(> .bubble[data-found])::before { content: ""; position: absolute; z-index: -1; inset: -2px -8px; border-radius: 22px; background: color-mix(in oklab, var(--signal) 20%, transparent); }
 .bubble ::selection { background: color-mix(in oklab, var(--signal) 32%, transparent); color: inherit; }
 .message[data-mine] .bubble ::selection { background: color-mix(in oklab, var(--message-outgoing-foreground) 32%, transparent); }
 
@@ -392,12 +392,12 @@
 .file-action:hover { opacity: 1; }
 .file + .bubble-text { margin-top: 5px; }
 .file-note { font-size: .875rem; }
-.file-tile { position: relative; flex: none; width: 31px; height: 38px; color: var(--signal); }
+.file-tile { position: relative; flex: none; width: 1.9375rem; height: 2.375rem; color: var(--signal); }
 .message[data-mine] .file-tile { color: inherit; }
 .file-tile svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .file-tile path { fill: color-mix(in oklab, currentColor 10%, transparent); stroke: color-mix(in oklab, currentColor 36%, transparent); }
 .file-tile path + path { fill: color-mix(in oklab, currentColor 16%, transparent); }
-.file-tile span { position: absolute; inset: auto 0 6px; font-size: .5938rem; font-weight: 650; line-height: .75rem; text-align: center; text-transform: uppercase; }
+.file-tile span { position: absolute; inset: auto 0 .375rem; font-size: .5938rem; font-weight: 650; line-height: .75rem; text-align: center; text-transform: uppercase; }
 
 .audio-player { display: grid; flex: 1; grid-template-columns: 38px minmax(0, 1fr); column-gap: 11px; align-items: center; width: 268px; max-width: 100%; }
 .audio-player audio { display: none; }
@@ -464,6 +464,7 @@
 .composer { position: relative; max-width: var(--column); margin: 0 auto; }
 .composer-field { position: relative; border-radius: 26px; background: var(--card); box-shadow: var(--lift); }
 .composer-row { display: flex; align-items: flex-end; gap: 4px; padding: 8px; }
+.composer-plus, .composer-send { margin-block: calc((2.25rem - 36px) / 2); }
 .composer-plus svg { transition: transform var(--motion-panel) var(--motion-ease); }
 .composer-plus[aria-expanded="true"] { background: var(--press); color: var(--foreground); }
 .composer-plus[aria-expanded="true"] svg { transform: rotate(45deg); }
@@ -582,6 +583,7 @@
 @media (pointer: coarse), (max-width: 767px) {
   .thread-action, .thread-back, .composer-plus, .composer-mic, .composer-send { width: 44px; height: 44px; }
   .composer-row { padding: 4px; }
+  .composer-plus, .composer-send { margin-block: calc((2.75rem - 44px) / 2); }
   .search-field { height: 44px; }
   .tray-action { width: 36px; height: 36px; }
   .tool, .tool-menu .tool, .mention-list button, .welcome li > * { min-height: 44px; }
@@ -634,7 +636,7 @@
   .thread-back > svg { flex: none; margin: 0 -4px 0 -2px; }
   .thread-about { gap: 10px; padding: 0 8px 0 2px; }
   .thread-about h1 { line-height: 1.25rem; }
-  .thread-about p { line-height: 1.125rem; }
+  .thread-about p { font-size: .8125rem; line-height: 1.125rem; }
   .thread-actions { gap: 0; padding: 0 4px; }
   .thread-pin { gap: 0; padding-left: 8px; }
   .thread-pin > svg { width: 42px; }

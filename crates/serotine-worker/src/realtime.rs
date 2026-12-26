@@ -246,7 +246,9 @@ async fn preserve_sequences(storage: &Storage, db: &D1Database, sources: &[Value
             )?
             .results;
             if !destination.iter().any(|row| row["name"] == name)
-                || !destination.iter().any(|row| row["name"] == "sqlite_sequence")
+                || !destination
+                    .iter()
+                    .any(|row| row["name"] == "sqlite_sequence")
             {
                 return Err(Error::RustError(
                     "Signal sequence storage is unavailable".into(),

@@ -48,7 +48,13 @@ async function availablePort() {
   await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()))
   return port
 }
-async function start() {
+async function start(summaryEnabled = false) {
+  if (summaryEnabled) {
+    assert.ok(!external, 'Missing-binding test must use a self-started local Worker.')
+    // Never exercise a real AI binding, even if a reviewer enabled one locally.
+    const config = fs.readFileSync(path.join(root, 'wrangler.rust.toml'), 'utf8')
+    assert.doesNotMatch(config, /^[ \t]*\[[^\r\n]*\bai\b[^\r\n]*\]/mi, 'Missing-binding test requires no active AI binding.')
+  }
   if (external) origin = localOrigin(external)
   else {
     assert.ok(fs.existsSync(path.join(root, 'dist/worker/index.js')), 'Build the Rust Worker first: node scripts/build-worker.mjs')
@@ -57,7 +63,7 @@ async function start() {
     logHandle ||= fs.openSync(path.join(artifacts, 'workerd.log'), 'a')
     processHandle = spawn(process.execPath, [wrangler, 'dev', '--config', 'wrangler.rust.toml', '--local',
       '--ip', '127.0.0.1', '--port', new URL(origin).port, '--inspector-port', '0', '--persist-to', persist, '--test-scheduled',
-      '--var', 'SUMMARY_AI_ENABLED:false', '--var', 'CALL_TURN_KEY_ID:', '--var', 'CALL_TURN_API_TOKEN:',
+      '--var', `SUMMARY_AI_ENABLED:${summaryEnabled}`, '--var', 'CALL_TURN_KEY_ID:', '--var', 'CALL_TURN_API_TOKEN:',
       '--var', 'SEROTINE_CALL_SOCKET_DIAGNOSTICS:true'],
     { cwd: root, env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', logHandle, logHandle] })
     processHandle.on('error', error => console.error(`Local workerd launch: ${error.message}`))
@@ -92,9 +98,10 @@ async function envelope(person, action, data = {}) {
   const proof = { publicKey: person.publicKey, timestamp: Date.now(), nonce: randomUUID() }
   const text = JSON.stringify(['serotine:request:v2', action, proof.publicKey, proof.timestamp, proof.nonce, payload])
   proof.signature = Buffer.from(await webcrypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, person.pair.privateKey, new TextEncoder().encode(text))).toString('hex')
-  return { version: /^(call|room|file|retention|group|direct):/.test(action) ? 1 : 2, action, data: payload, proof }
+  return { version: /^(call|room|file|retention|group|direct|plugin):/.test(action) ? 1 : 2, action, data: payload, proof }
 }
 function route(action) {
+  if (action === 'plugin:summary') return 'plugins/summary'
   if (/^(call|room):/.test(action)) return 'calls'
   if (/^file:/.test(action)) return 'files'
   if (/^retention:/.test(action)) return 'retention'
@@ -234,12 +241,24 @@ async function verifyLegacy(a, b, legacy) {
   localD1('UPDATE CallPresence SET expiresAt=expiresAt+1', true)
   passed('Original D1 cutover preserves nonce replay, surviving/deleted signal cursors, presence, device claims and old-writer fences')
 }
+async function assertSummaryUnavailable(person) {
+  const body = await envelope(person, 'plugin:summary', { messages: [{ speaker: 'Participant 1', text: 'Synthetic preview only.' }] })
+  const response = await rawRequest(body)
+  assert.equal(response.status, 503)
+  assert.match(response.headers.get('cache-control'), /no-store/)
+  const result = await response.json()
+  assert.equal(result.success, false)
+  assert.equal(result.code, 'summary-unavailable')
+  assert.doesNotMatch(JSON.stringify(result), /Synthetic preview/)
+}
 async function verifyFresh() {
   await stop()
   persist = fs.mkdtempSync(path.join(artifacts, 'fresh-storage-'))
   stores.push(persist)
-  await start()
+  await start(true)
   const [a, b] = await Promise.all([identity(), identity()])
+  await assertSummaryUnavailable(a)
+  passed('Enabled summary without an AI binding fails closed in local workerd')
   // No D1 fixture exists: bootstrap must tolerate absent source and target
   // sqlite_sequence tables before it creates its first signaling tables.
   assert.deepEqual((await request(a, 'event:sync')).messages, [])
@@ -273,6 +292,10 @@ async function main() {
   const wrongOrigin = await fetch(`${origin}/api/relay`, { method: 'POST', headers: { origin: 'https://invalid.example', 'content-type': 'application/json' }, body: '{}' })
   assert.equal(wrongOrigin.status, 403)
   passed('Rust Wasm entrypoint, static assets and same-origin HTTP policy')
+  if (!external) {
+    await assertSummaryUnavailable(a)
+    passed('Default-off summary fails closed in local workerd')
+  }
 
   if (imported) await verifyLegacy(a, b, imported)
   assert.deepEqual((await request(a, 'event:sync')).messages, [])

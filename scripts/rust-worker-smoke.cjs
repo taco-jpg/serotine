@@ -257,11 +257,11 @@ async function verifyFresh() {
   stores.push(persist)
   await start(true)
   const [a, b] = await Promise.all([identity(), identity()])
-  await assertSummaryUnavailable(a)
-  passed('Enabled summary without an AI binding fails closed in local workerd')
   // No D1 fixture exists: bootstrap must tolerate absent source and target
   // sqlite_sequence tables before it creates its first signaling tables.
   assert.deepEqual((await request(a, 'event:sync')).messages, [])
+  await assertSummaryUnavailable(a)
+  passed('Enabled summary without an AI binding fails closed in local workerd')
   await request(a, 'call:heartbeat', { peers: [b.publicKey], incomingPeers: [b.publicKey] })
   await request(b, 'call:heartbeat', { peers: [a.publicKey], incomingPeers: [a.publicKey] })
   const callId = randomUUID()

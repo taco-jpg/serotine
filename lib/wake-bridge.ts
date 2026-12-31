@@ -82,10 +82,10 @@ export function eligibleIncomingWake(record: StoredEvent, message: MessageRecord
 
 /** Caller holds the same identity preference lock used by mute/block changes. No identifiers leave this device. */
 export async function emitWake(status: WakeStatus, owner: string, peer: string, eventId: string, receivedAt: number) {
-  if (!status.active || !binding()) return false
+  if (!status.active || !binding() || !Number.isSafeInteger(receivedAt)) return false
   const state = read(owner, status.generation)
   const grant = state.grants.find(g => g.peer === peer)
-  if (!grant || receivedAt < grant.since || grant.seen.includes(eventId)) return false
+  if (!grant || receivedAt <= grant.since || grant.seen.includes(eventId)) return false
   // Reserve before delivery: a crash or uncertain result must never cause an automatic retry.
   grant.seen = [...grant.seen, eventId].slice(-256)
   localStorage.setItem(key(owner), JSON.stringify(state))

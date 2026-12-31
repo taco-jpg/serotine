@@ -150,7 +150,7 @@ async function main() {
     const profile = path.join(dir, 'profile')
     fs.mkdirSync(profile, { recursive: true, mode: 0o700 }); privatePath(profile, true)
     const context = await chromium.launchPersistentContext(profile, { headless: mode === 'run', chromiumSandbox: true })
-    let active = mode === 'run'
+    let active = mode === 'run', pendingDelivery
     const stop = () => { active = false; void context.close().catch(() => {}) }
     process.once('SIGINT', stop); process.once('SIGTERM', stop)
     const closed = new Promise(resolve => context.once('close', resolve))
@@ -159,7 +159,12 @@ async function main() {
       for (const extra of context.pages()) if (extra !== page) await extra.close()
       const registration = state.registration
       const dispatch = dispatcher(registration, next => writeState(dir, { ...state, registration: next }), sendMail)
-      await context.exposeBinding('serotineLocalWake', bindingForPage(page, registration, () => active, dispatch))
+      await context.exposeBinding('serotineLocalWake', bindingForPage(page, registration, () => active, async generation => {
+        if (pendingDelivery) return false
+        const delivery = dispatch(generation)
+        pendingDelivery = delivery
+        try { return await delivery } finally { pendingDelivery = undefined }
+      }))
       await page.goto(registration.origin + '/chat')
       if (mode === 'setup') {
         console.log('Use the normal Serotine UI to restore/sign in, sync, and choose chats in Notifications and privacy. No wakes will be sent in setup.')
@@ -173,6 +178,8 @@ async function main() {
       active = false
       process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop)
       await context.close().catch(() => {})
+      // Keep the local exclusive lock until any already reserved submission finishes.
+      await pendingDelivery?.catch(() => {})
     }
   } finally { fs.closeSync(fd); fs.rmSync(lock, { force: true }) }
 }

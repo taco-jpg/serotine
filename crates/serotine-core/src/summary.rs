@@ -189,7 +189,8 @@ mod tests {
             let provider = RecordingProvider::default();
             let mut ctx = context(&db, &disabled);
             let owner = Identity::new(1);
-            let data = json!({"messages":[{"speaker":"Participant 1","text":"Synthetic preview only."}]});
+            let messages = json!([{"speaker":"Participant 1","text":"Synthetic preview"}]);
+            let data = json!({"messages":messages});
             let proof = owner.proof(ACTION, &data, ctx.now);
 
             ctx.summary_provider = Some(&provider);
@@ -214,29 +215,24 @@ mod tests {
             assert_eq!(count["n"], 0);
 
             ctx.config = &enabled;
-            let altered = json!({"messages":[{"speaker":"Participant 1","text":"Different preview."}]});
-            assert_eq!(handle(&ctx, &altered, &proof).await.unwrap_err().status, 401);
+            let altered = json!({"messages":[{"speaker":"You","text":"Changed"}]});
+            let error = handle(&ctx, &altered, &proof).await.unwrap_err();
+            assert_eq!(error.status, 401);
             assert!(provider.0.borrow().is_empty());
 
             // The same signed proof remains usable because no unavailable
             // request above claimed its nonce or sent any provider input.
             let result = handle(&ctx, &data, &proof).await.unwrap();
-            assert_eq!(
-                result,
-                json!({"success":true,"summary":"Synthetic summary."})
-            );
+            let expected = json!({"success":true,"summary":"Synthetic summary."});
+            assert_eq!(result, expected);
             {
                 let calls = provider.0.borrow();
                 assert_eq!(calls.len(), 1);
                 let (model, input) = &calls[0];
                 assert_eq!(model, DEFAULT_MODEL);
-                assert_eq!(
-                    serde_json::from_str::<Value>(
-                        input["messages"][1]["content"].as_str().unwrap()
-                    )
-                    .unwrap(),
-                    data["messages"]
-                );
+                let preview = input["messages"][1]["content"].as_str().unwrap();
+                let exported = serde_json::from_str::<Value>(preview).unwrap();
+                assert_eq!(exported, data["messages"]);
                 assert_eq!(input["messages"][0]["content"], SYSTEM_PROMPT);
                 assert_eq!(input["max_tokens"], 512);
                 assert_eq!(input["stream"], false);
@@ -254,7 +250,7 @@ mod tests {
             execute(
                 ctx.db,
                 "INSERT INTO RetiredIdentity(publicKey, retiredAt) VALUES (?, ?)",
-                vec![json!(owner.public), json!(ctx.now)],
+                vec![json!(&owner.public), json!(ctx.now)],
             )
             .await
             .unwrap();

@@ -20,7 +20,7 @@ The initial implementation merged into main on 2026-09-25 in [PR #69](https://gi
 
 Hosted Windows/macOS development packaging, iOS Simulator compilation and isolated Windows Electron runtime checks are reported in PR #69; development builds and [v1.0.3 Preview](https://github.com/taco-jpg/serotine/releases/tag/v1.0.3-preview) exist. The reviewed main declares version 1.0.4, with no published 1.0.4 release at review time. Production signing/distribution, physical-device install/update, backup/restore, media/network qualification and live native messaging remain open. The preview is not a signed four-platform production release. Native storage has documented beta limits (64 MiB encoded snapshot, 16 MiB files, 32 MiB file bank). Mobile background push/share-in and native WSS calling remain follow-up work; the initial native calling compatibility path uses signed HTTPS polling.
 
-See [implementation, limits, validation and release gates](https://github.com/taco-jpg/serotine/blob/be0ba9057b17384bce6029a4f363836855dd6c44/docs/SIP-10-apps.md). The acceptance checks below remain binding; shared-source tests alone do not establish platform support.
+See [implementation, limits, validation and release gates](https://github.com/taco-jpg/serotine/blob/main/docs/SIP-10-apps.md). The acceptance checks below remain binding; shared-source tests alone do not establish platform support.
 
 ## Motivation
 

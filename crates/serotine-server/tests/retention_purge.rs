@@ -245,9 +245,13 @@ async fn large_purge_retries_within_d1_limit_and_preserves_other_scopes() {
         260
     );
     let expiry = NOW + 9 * DAY;
-    payloads::store(&ctx(expiry), "fresh unrelated ciphertext", Some((&live_id, expiry)))
-        .await
-        .unwrap();
+    payloads::store(
+        &ctx(expiry),
+        "fresh unrelated ciphertext",
+        Some((&live_id, expiry)),
+    )
+    .await
+    .unwrap();
     retention::maintain(&ctx(expiry)).await.unwrap();
     retention::maintain(&ctx(expiry)).await.unwrap();
     assert_eq!(

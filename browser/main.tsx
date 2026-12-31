@@ -11,6 +11,7 @@ import ErrorPage from "../app/error"
 import NotFound from "../app/not-found"
 import { ThemeProvider } from "../components/theme-provider"
 import { MobileViewport } from "../components/mobile-viewport"
+import { CHAT_TAB_TITLE } from "../components/chat/tab-indicator"
 import { parseConversationAddress } from "../lib/conversation-route"
 import { RouteNotFound, useLocation, usePathname } from "./navigation"
 
@@ -31,7 +32,9 @@ function Routes() {
   const pathname = usePathname()
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname
   useEffect(() => {
-    document.title = path === "/" ? "Serotine — Private messaging for the people you choose" : "Serotine | Secure Communication"
+    // The mounted chat layout owns its generic unread title across chat routes.
+    if (path === "/chat" || path.startsWith("/chat/")) return
+    document.title = path === "/" ? "Serotine — Private messaging for the people you choose" : CHAT_TAB_TITLE
   }, [path])
   if (path === "/") return <LandingPage />
   if (path === "/login") return <LoginPage />

@@ -44,7 +44,7 @@ npm run build
 npm run deploy:check
 ```
 
-`dist/worker/index.js` is the generated ABI entry. `dist/worker/serotine_worker_bg.wasm` contains the Rust application. `dist/client` contains browser assets. `wrangler.rust.toml` binds both to the same Worker.
+`dist/worker/index.js` is the generated ABI entry. `dist/worker/serotine_worker_bg.wasm` contains the Rust application. `dist/client` contains browser assets. `wrangler.rust.toml` binds both to the same Worker. Build the client before `build:worker`: the Worker build copies public assets into `dist/worker/assets` and creates Cloudflare's `_headers` control file there, leaving `dist/client` unchanged for the native server. Only matching generated `/assets/*` resources use asset-first routing; see [local resource and parity gates](rust-migration-release-gates.md).
 
 The release profile intentionally retains Wasm custom sections required by wasm-bindgen. A native-only strip setting must not be applied to the Wasm build.
 

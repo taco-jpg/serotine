@@ -37,7 +37,7 @@ async function expand(key: CryptoKey, seed: string) {
 }
 
 type Device = Awaited<ReturnType<typeof expand>>
-const privateKeys = new WeakMap<CryptoKey, { seed: string; device?: Promise<Device>; enrollment?: Promise<void> }>()
+const privateKeys = new WeakMap<CryptoKey, { seed: string; device?: Promise<Device>; enrollment?: Promise<void>; enrolled?: boolean }>()
 // Locally generated public keys are already authenticated. Do not populate this
 // cache from imported backups, unverified directory responses or inbound data.
 const localKeys = new Map<string, PublicBundle>()
@@ -99,17 +99,44 @@ export async function checkLocalIdentity(address: string, key: CryptoKey) {
   }
 }
 
-// Deduplicate concurrent first-use attempts. Never cache a failed publication.
-export async function enrollDevice(key: CryptoKey) {
+// Deduplicate in-flight attempts; a user-requested check can repeat a completed
+// enrollment with exactly the same keys and a fresh signed request.
+export async function enrollDevice(key: CryptoKey, refresh = false) {
   const entry = material(key)
-  entry.enrollment ??= (async () => {
+  if (entry.enrollment) return entry.enrollment
+  if (entry.enrolled && !refresh) return
+  entry.enrolled = false
+  const attempt = (async () => {
     const { bundle, id } = await deviceFor(key)
+    // Never publish keys known locally to disagree with an earlier enrollment,
+    // even if the directory is missing its row. Do not create a new pin until
+    // the server has accepted the immutable binding.
+    const name = pinName(bundle.address, bundle.address)
+    const prior = typeof window === "undefined" ? processPins.get(name) : localStorage.getItem(name)
+    if (prior && prior !== id) throw new PeerKeyError("This address already has different post-quantum keys. Restore a fresh backup from the device that upgraded first.")
     const proof = await createRequestProof("keys:publish", bundle, await crypto.subtle.exportKey("jwk", key), bundle.address)
     const result = await publishPeerKey(bundle, proof)
     if (!result.success) throw new PeerKeyError(result.error)
     await pinKey(bundle.address, bundle.address, id)
-  })().catch(error => { entry.enrollment = undefined; throw error })
-  return entry.enrollment
+    entry.enrolled = true
+  })()
+  entry.enrollment = attempt
+  try { await attempt } finally { entry.enrollment = undefined }
+}
+
+/** Confirm the relay can return this device's authenticated binding, not just
+ * that a local fingerprint exists. No new seed, address or pin is generated. */
+export async function confirmDeviceEnrollment(key: CryptoKey) {
+  await enrollDevice(key, true)
+  const { bundle, id } = await deviceFor(key)
+  const data = { address: bundle.address }
+  const proof = await createRequestProof("keys:read", data, await crypto.subtle.exportKey("jwk", key), bundle.address)
+  const result = await readPeerKey(data, proof)
+  if (!result.success) throw new PeerKeyError(result.error)
+  if (!result.bundle) throw new PeerKeyError("The relay did not return your registered keys. Check the relay connection and deployment before retrying.")
+  if (!await verifyBundle(result.bundle, bundle.address) || await bundleId(result.bundle) !== id) {
+    throw new PeerKeyError("The relay's post-quantum keys do not match this device. Stop and check your upgraded backup and relay.")
+  }
 }
 
 const pending = new WeakMap<CryptoKey, Map<string, Promise<PublicBundle>>>()

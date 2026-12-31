@@ -171,15 +171,33 @@ async function main() {
   assert.equal(await a.evaluate(() => window.__serotineSmokeDocument), marker, 'internal link uses client routing')
   const alice = await createIdentity(a, false)
   const b = await newPage()
-  const bob = await createIdentity(b)
+  // Reproduce the persisted identity from the pre-PQ client without contacting
+  // a real service or starting an old build against the upgraded relay.
+  const oldPair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey', 'deriveBits'])
+  const bob = Buffer.from(await crypto.subtle.exportKey('raw', oldPair.publicKey)).toString('hex')
+  const legacyBob = { version: 2, publicKey: bob, privateKey: await crypto.subtle.exportKey('jwk', oldPair.privateKey) }
   assert.notEqual(alice, bob)
-  passed('landing, CSS/fonts, real anchors, client navigation, two isolated identities')
+  passed('landing, CSS/fonts, real anchors, client navigation, isolated synthetic identities')
 
   await addContact(a, bob, 'Bob')
-  await addContact(b, alice, 'Alice')
   const message = `Rust browser smoke plaintext ${Date.now()}`
   await send(a, message)
+  await a.getByRole('alert').filter({ hasText: 'This contact has no post-quantum keys yet.' }).waitFor()
+  await b.addInitScript(identity => {
+    if (!localStorage.getItem('serotine_identity_v2')) localStorage.setItem('serotine_identity_v2', JSON.stringify(identity))
+  }, legacyBob)
+  await b.goto(`${origin}/chat`)
+  await b.locator('[title="Inbox connected"]').waitFor()
+  const migrated = await b.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem('serotine_identity_v2'))
+    return { address: saved.publicKey, seedBytes: atob(saved.privateKey.serotinePQ).length }
+  })
+  assert.deepEqual(migrated, { address: bob, seedBytes: 64 })
+  await addContact(b, alice, 'Alice')
+  await a.getByRole('button', { name: 'Failed · Retry', exact: true }).click()
   await waitMessage(b, message)
+  assert.equal(await b.getByRole('region', { name: 'Conversation messages', exact: true }).getByText(message, { exact: true }).count(), 1)
+  passed('pre-PQ identity opens unchanged, enrolls and receives the original held message after UI Retry')
   const reply = `${message} reply`
   await send(b, reply)
   await waitMessage(a, reply)

@@ -174,7 +174,10 @@ async function launchBrowser() {
 async function main() {
   origin = await startServer()
   await waitForServer()
-  const runtimePerf = await runRuntimeProbes({ origin, runtime: 'native', assetRoot: path.join(root, 'dist/client') })
+  const runtime = process.env.SEROTINE_RUST_BROWSER_RUNTIME || 'native'
+  assert.ok(['native', 'worker'].includes(runtime))
+  if (runtime === 'worker') assert.ok(process.env.SEROTINE_TEST_URL || process.env.SEROTINE_RUST_TEST_ORIGIN, 'Supply an isolated local Worker origin')
+  const runtimePerf = await runRuntimeProbes({ origin, runtime, assetRoot: path.join(root, 'dist/client') })
   fs.writeFileSync(path.join(artifacts, 'runtime-perf.json'), JSON.stringify(runtimePerf, null, 2) + '\n')
   passed('Static asset integrity, security headers and local HTTP performance probes')
   browser = await launchBrowser()

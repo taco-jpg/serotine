@@ -67,7 +67,7 @@ async function start(summaryEnabled = false, configPath = 'wrangler.rust.toml') 
       '--ip', '127.0.0.1', '--port', new URL(origin).port, '--inspector-port', '0', '--persist-to', persist, '--test-scheduled',
       '--var', `SUMMARY_AI_ENABLED:${summaryEnabled}`, '--var', 'CALL_TURN_KEY_ID:', '--var', 'CALL_TURN_API_TOKEN:',
       '--var', 'SEROTINE_CALL_SOCKET_DIAGNOSTICS:true'],
-    { cwd: root, env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', logHandle, logHandle] })
+    { cwd: root, env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_SEND_ERROR_REPORTS: 'false', CLOUDFLARE_CF_FETCH_ENABLED: 'false' }, stdio: ['ignore', logHandle, logHandle] })
     processHandle.on('error', error => console.error(`Local workerd launch: ${error.message}`))
   }
   for (const until = Date.now() + 45_000; Date.now() < until;) {
@@ -284,12 +284,31 @@ async function verifyFresh() {
 }
 
 async function main() {
-  const [a, b, outsider] = await Promise.all([identity(), identity(), identity()])
-  const imported = external ? undefined : await seedLegacy(a, b)
   if (!external) {
-    await compareAssetRouting({ root, artifacts, start, stop, getOrigin: () => origin })
+    const originalPersist = persist
+    const synthetic = await identity()
+    const comparisonStart = async (summaryEnabled, configPath) => {
+      persist = fs.mkdtempSync(path.join(artifacts, 'routing-storage-'))
+      stores.push(persist)
+      await start(summaryEnabled, configPath)
+    }
+    const signedSync = async () => {
+      const began = performance.now()
+      const response = await rawRequest(await envelope(synthetic, 'event:sync'))
+      const bytes = Buffer.from(await response.arrayBuffer())
+      assert.equal(response.status, 200)
+      assert.deepEqual(JSON.parse(bytes.toString('utf8')), { success: true, messages: [], nextCursor: 0, hasMore: false })
+      return { status: response.status, headers: Object.fromEntries(response.headers), bytes: bytes.length,
+        sha256: await digest(bytes), wallMs: performance.now() - began }
+    }
+    try {
+      await compareAssetRouting({ root, artifacts, start: comparisonStart, stop, getOrigin: () => origin, signedSync })
+    } finally { persist = originalPersist }
     passed('Asset-only bypass and Worker-first API/SPA route parity against original routing')
   }
+  // Legacy leases last only 30–40 seconds. Seed after the two comparisons, not before.
+  const [a, b, outsider] = await Promise.all([identity(), identity(), identity()])
+  const imported = external ? undefined : await seedLegacy(a, b)
   const started = performance.now()
   await start()
   const startupToHealthMs = performance.now() - started

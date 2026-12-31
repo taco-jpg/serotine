@@ -5,7 +5,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { probe, summary } = require('./rust-runtime-perf.cjs')
 
-async function compareAssetRouting({ root, artifacts, start, stop, getOrigin }) {
+async function compareAssetRouting({ root, artifacts, start, stop, getOrigin, signedSync }) {
   const config = fs.readFileSync(path.join(root, 'wrangler.rust.toml'), 'utf8')
   const client = path.join(root, 'dist/client')
   const worker = path.join(root, 'dist/worker')
@@ -37,8 +37,12 @@ export default { async fetch(...args) {
     'content-security-policy', 'content-security-policy-report-only']
   const specs = [
     ...candidates.map(pathname => ({ pathname, bypass: true })),
-    { pathname: candidates[0], method: 'HEAD' },
+    { pathname: candidates[0], method: 'HEAD', status: 200 },
     { pathname: candidates[0], headers: { range: 'bytes=0-31' } },
+    { pathname: candidates[0], headers: { range: 'bytes=999999999-1000000000' } },
+    { pathname: candidates[0] + '?lane4=1', bypass: true },
+    { pathname: candidates[0], headers: { authorization: 'Bearer synthetic-cache-probe' } },
+    { pathname: candidates[0], method: 'POST', body: Buffer.from('synthetic') },
     { pathname: '/', headers: nav, worker: true },
     { pathname: '/login', headers: nav, worker: true },
     { pathname: '/chat/communities', headers: nav, worker: true },
@@ -50,9 +54,14 @@ export default { async fetch(...args) {
     { pathname: '/api/nonexistent-perf-probe', headers: nav, worker: true, status: 404 },
     { pathname: '/api/relay', headers: nav, worker: true, status: 405 },
     { pathname: '/api/relay', method: 'POST', headers: { origin: 'https://invalid.example', 'content-type': 'application/json' }, body: Buffer.from('{}'), worker: true, status: 403 },
+    { pathname: '/api/relay', method: 'POST', headers: { 'content-type': 'application/json', 'x-serotine-events': '1' }, body: Buffer.alloc(160 * 1024 + 1, 32), worker: true, status: 413 },
+    { pathname: '/api/calls/socket', headers: nav, worker: true },
     { pathname: '/healthz', headers: nav, worker: true, status: 200 },
   ]
   const cap = 25 * 1024 * 1024
+  const snapshot = (pathname, method, value) => ({ pathname, method, status: value.status, bytes: value.bytes, sha256: value.sha256,
+    headers: Object.fromEntries(retainedHeaders.map(name => [name, value.headers[name] ?? null])), invoked: value.headers[marker] === '1' })
+  const count = values => values.filter(value => value.headers[marker] === '1').length
   async function collect(configPath, candidate) {
     await start(false, configPath)
     const origin = getOrigin()
@@ -63,26 +72,53 @@ export default { async fetch(...args) {
       if (!candidate || spec.worker) assert.ok(invoked, `${spec.pathname}: Worker was skipped`)
       if (candidate && spec.bypass) assert.ok(!invoked, `${spec.pathname}: Worker was invoked`)
       if (spec.status) assert.equal(value.status, spec.status, spec.pathname)
-      snapshots.push({ pathname: spec.pathname, method: spec.method || 'GET', status: value.status, bytes: value.bytes, sha256: value.sha256,
-        headers: Object.fromEntries(retainedHeaders.map(name => [name, value.headers[name] ?? null])), invoked })
+      snapshots.push(snapshot(spec.pathname, spec.method || 'GET', value))
     }
     for (const pathname of candidates) {
       const first = await probe(origin, pathname, { cap })
       if (first.headers.etag) {
         const conditional = await probe(origin, pathname, { headers: { 'if-none-match': first.headers.etag }, cap })
-        snapshots.push({ pathname, method: 'conditional GET', status: conditional.status, bytes: conditional.bytes, sha256: conditional.sha256,
-          headers: Object.fromEntries(retainedHeaders.map(name => [name, conditional.headers[name] ?? null])), invoked: conditional.headers[marker] === '1' })
+        snapshots.push(snapshot(pathname, 'conditional GET', conditional))
       }
       const values = []
       for (let i = 0; i < 5; i++) {
         const value = await probe(origin, pathname, { cap })
         assert.equal(value.status, 200)
         assert.equal(value.headers[marker] === '1', !candidate)
-        values.push(value.wallMs)
+        values.push(value)
       }
-      timings.push({ pathname, invocations: candidate ? 0 : values.length, wall: summary(values) })
+      timings.push({ pathname, requests: values.length, invocations: count(values), wall: summary(values.map(value => value.wallMs)) })
     }
-    return { snapshots, timings }
+    const sync = async () => {
+      const result = await signedSync()
+      assert.equal(result.status, 200)
+      assert.equal(result.headers[marker], '1', 'Signed API sync must always invoke the Worker')
+      assert.match(result.headers['cache-control'], /\\bno-store\\b/)
+      snapshots.push(snapshot('/api/relay', 'signed empty sync', result))
+      return result
+    }
+    const cold = await sync()
+    const idle = []
+    for (let i = 0; i < 5; i++) idle.push(await sync())
+    const burst = []
+    const waveTimes = []
+    // Three fixed waves, at most four requests in flight (two assets + two signed syncs).
+    for (let i = 0; i < 3; i++) {
+      const began = performance.now()
+      const wave = await Promise.all([...candidates.map(async pathname => {
+        const result = await probe(origin, pathname, { cap })
+        assert.equal(result.status, 200)
+        assert.equal(result.headers[marker] === '1', !candidate)
+        assert.equal(result.bytes, manifest.artifacts[pathname].bytes)
+        assert.equal(result.sha256, manifest.artifacts[pathname].sha256)
+        return result
+      }), sync(), sync()])
+      burst.push(...wave)
+      waveTimes.push(performance.now() - began)
+    }
+    const idleReport = { firstMs: Number(cold.wallMs.toFixed(2)), requests: idle.length, invocations: count(idle), wall: summary(idle.map(value => value.wallMs)) }
+    const burstReport = { waves: 3, maxConcurrent: 4, requests: burst.length, invocations: count(burst), wall: summary(burst.map(value => value.wallMs)), waveWall: summary(waveTimes) }
+    return { snapshots, timings, idle: idleReport, burst: burstReport }
   }
   try {
     writeConfig(baselineConfig, baseline, client)
@@ -91,10 +127,13 @@ export default { async fetch(...args) {
     await stop()
     const after = await collect(candidateConfig, true)
     const comparable = ({ invoked, ...rest }) => rest
-    assert.deepEqual(after.snapshots.map(comparable), before.snapshots.map(comparable), 'candidate must preserve bytes, routing and security/cache headers')
-    const report = { metric: 'actual local workerd invocation marker and wall time; not Cloudflare CPU/memory', before, after }
+    const report = { metric: 'actual local workerd invocation marker and wall time; not Cloudflare CPU/memory', before, after,
+      eliminated: { sequentialAssets: before.timings.reduce((n, item) => n + item.invocations, 0) - after.timings.reduce((n, item) => n + item.invocations, 0),
+        idle: before.idle.invocations - after.idle.invocations, burst: before.burst.invocations - after.burst.invocations } }
     fs.writeFileSync(path.join(artifacts, 'asset-routing-comparison.json'), JSON.stringify(report, null, 2) + '\n')
-    console.log('Local asset routing comparison:', JSON.stringify({ before: before.timings, after: after.timings }))
+    assert.deepEqual(after.snapshots.map(comparable), before.snapshots.map(comparable), 'candidate must preserve bytes, routing and security/cache headers')
+    assert.deepEqual(report.eliminated, { sequentialAssets: 10, idle: 0, burst: 6 })
+    console.log('Local asset routing comparison:', JSON.stringify({ before: { timings: before.timings, idle: before.idle, burst: before.burst }, after: { timings: after.timings, idle: after.idle, burst: after.burst }, eliminated: report.eliminated }))
   } finally {
     await stop()
     fs.rmSync(shim, { force: true })

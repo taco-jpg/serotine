@@ -84,7 +84,7 @@ async function main() {
       return { page, address }
     }
     async function add(page, address, label) {
-      await page.getByRole('button', { name: 'Add a friend', exact: true }).click()
+      await page.locator('#serotine-sidebar').getByRole('button', { name: 'Add contact', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.getByLabel('Address or invite link', { exact: true }).fill(address)
       await dialog.locator('#contact-name').fill(label)

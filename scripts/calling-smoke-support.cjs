@@ -1,9 +1,5 @@
 const assert = require('node:assert/strict')
-const fs = require('node:fs')
-const path = require('node:path')
-const { spawn } = require('node:child_process')
-
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+const { callingRuntime } = require('./calling-smoke-runtime.cjs')
 
 async function callingFixture(page, origin, title) {
   // Use a real local response to preserve Chromium's address-space metadata.
@@ -12,41 +8,6 @@ async function callingFixture(page, origin, title) {
   const response = await page.goto(`${origin}/messaging-sw.js`)
   assert.equal(response.status(), 200, 'Fixture reached the actual local Worker')
   await page.setContent(`<!doctype html><title>${title}</title>`)
-}
-
-// Calling upgrades run in the custom Worker, so Next's development server alone
-// cannot exercise this path. Build first, or point at an already running local
-// workerd instance with SEROTINE_BROWSER_ORIGIN.
-async function callingRuntime(root, port, artifacts) {
-  const external = process.env.SEROTINE_BROWSER_ORIGIN
-  const origin = external || `http://localhost:${port}`
-  const url = new URL(origin)
-  assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(url.hostname), 'Smoke tests only create test identities on a local runtime')
-  const logPath = path.join(artifacts, 'server.log')
-  let server, log, serverError
-  if (!external) {
-    assert.ok(fs.existsSync(path.join(root, '.open-next/worker.js')), 'Run npm run build before calling browser tests, or set SEROTINE_BROWSER_ORIGIN to local workerd')
-    log = fs.openSync(logPath, 'w')
-    server = spawn(process.execPath, [path.join(root, 'node_modules/wrangler/bin/wrangler.js'), 'dev', '--local', '--port', String(port), '--ip', '127.0.0.1', '--inspector-port', '0'], { cwd: root, stdio: ['ignore', log, log] })
-    server.on('error', error => { serverError = error })
-  }
-  const stop = async () => {
-    if (server) {
-      server.kill('SIGTERM')
-      await Promise.race([new Promise(resolve => server.once('exit', resolve)), pause(5000)])
-      if (server.exitCode === null) server.kill('SIGKILL')
-    }
-    if (log !== undefined) fs.closeSync(log)
-  }
-  try {
-    const deadline = Date.now() + 120000
-    while (Date.now() < deadline) {
-      if (serverError || (server && server.exitCode !== null)) throw new Error(`Worker failed: ${serverError?.message || fs.readFileSync(logPath, 'utf8').slice(-4000)}`)
-      try { if ((await fetch(origin, { signal: AbortSignal.timeout(3000) })).ok) return { origin, stop } } catch { /* Wait for workerd. */ }
-      await pause(500)
-    }
-    throw new Error(`Worker did not become ready: ${external || logPath}`)
-  } catch (error) { await stop(); throw error }
 }
 
 function signalingObserver() {

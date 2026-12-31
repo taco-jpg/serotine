@@ -20,7 +20,7 @@ Implementation is authorized and the initial source is available in [draft PR #6
 
 The implementation remains subject to platform builds, real-device install/update and backup tests, media/network qualification, production relay configuration, and signing/distribution setup. No signed APK, TestFlight release, Windows installer, or notarized macOS release is certified by the proposal status. Native storage has documented beta limits (64 MiB encoded snapshot, 16 MiB files, 32 MiB file bank). Mobile background push/share-in and native WSS calling remain follow-up work; the initial native calling compatibility path uses signed HTTPS polling.
 
-See [implementation, limits, validation and release gates](https://github.com/taco-jpg/serotine/blob/feat/sip-10-native-apps/docs/SIP-10-apps.md). The acceptance checks below remain binding; shared-source tests alone do not establish platform support.
+See [implementation, limits, validation and release gates](https://github.com/taco-jpg/serotine/blob/main/docs/SIP-10-apps.md). The acceptance checks below remain binding; shared-source tests alone do not establish platform support.
 
 ## Motivation
 

@@ -129,9 +129,7 @@ pub async fn purge(ctx: &Context<'_>, scope_id: &str) -> Result<Value> {
                         .collect(),
                 )
                 .await?;
-            let mut params = vec![json!(ctx.now + 5 * 60_000), json!(ctx.now + 86_400_000)];
-            params.extend(objects.iter().map(|r| r["objectKey"].clone()));
-            execute(ctx.db,&format!("UPDATE RetentionObject SET cleanupAt = CASE WHEN cleanupAt = 0 THEN ? ELSE ? END WHERE objectKey IN ({})",placeholders(objects.len())),params).await?;
+            defer_objects(ctx, &objects).await?;
         }
         crate::files::purge_scope_attachments(ctx, scope_id).await?;
     }
@@ -162,18 +160,13 @@ pub async fn maintain(ctx: &Context<'_>) -> Result<()> {
         if !completed.is_empty() {
             execute(
                 ctx.db,
-                &format!(
-                    "DELETE FROM RetentionObject WHERE objectKey IN ({})",
-                    placeholders(completed.len())
-                ),
-                completed.iter().map(|r| r["objectKey"].clone()).collect(),
+                "DELETE FROM RetentionObject WHERE objectKey IN (SELECT value FROM json_each(?))",
+                vec![object_key_list(&completed)],
             )
             .await?;
         }
         if !retry.is_empty() {
-            let mut params = vec![json!(ctx.now + 5 * 60_000), json!(ctx.now + 86_400_000)];
-            params.extend(retry.iter().map(|r| r["objectKey"].clone()));
-            execute(ctx.db,&format!("UPDATE RetentionObject SET cleanupAt = CASE WHEN cleanupAt = 0 THEN ? ELSE ? END WHERE objectKey IN ({})",placeholders(retry.len())),params).await?;
+            defer_objects(ctx, &retry).await?;
         }
     }
     let scopes=rows(ctx.db,"SELECT DISTINCT d.scopeId FROM FileDelivery d JOIN RetentionScope s ON s.scopeId = d.scopeId WHERE s.closedAt > 0 OR d.sentAt <= s.boundaryAt LIMIT 4",vec![]).await?;
@@ -182,6 +175,27 @@ pub async fn maintain(ctx: &Context<'_>) -> Result<()> {
     }
     Ok(())
 }
+// D1 permits only 100 bound parameters per statement. Keep the 256-key
+// R2 batch intact, but bind its exact key set as one JSON string.
+fn object_key_list(objects: &[Value]) -> Value {
+    let keys: Vec<_> = objects.iter().map(|r| s(r, "objectKey")).collect();
+    Value::String(json!(keys).to_string())
+}
+
+async fn defer_objects(ctx: &Context<'_>, objects: &[Value]) -> Result<()> {
+    execute(
+        ctx.db,
+        "UPDATE RetentionObject SET cleanupAt = CASE WHEN cleanupAt = 0 THEN ? ELSE ? END WHERE objectKey IN (SELECT value FROM json_each(?))",
+        vec![
+            json!(ctx.now + 5 * 60_000),
+            json!(ctx.now + 86_400_000),
+            object_key_list(objects),
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
 pub fn placeholders(count: usize) -> String {
     std::iter::repeat_n("?", count)
         .collect::<Vec<_>>()

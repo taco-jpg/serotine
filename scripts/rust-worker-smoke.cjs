@@ -301,10 +301,15 @@ async function main() {
       return { status: response.status, headers: Object.fromEntries(response.headers), bytes: bytes.length,
         sha256: await digest(bytes), wallMs: performance.now() - began }
     }
+    let routingReport
     try {
-      await compareAssetRouting({ root, artifacts, start: comparisonStart, stop, getOrigin: () => origin, signedSync })
+      routingReport = await compareAssetRouting({ root, artifacts, start: comparisonStart, stop, getOrigin: () => origin, signedSync })
     } finally { persist = originalPersist }
-    passed('Asset-only bypass and Worker-first API/SPA route parity against original routing')
+    if (routingReport.status === 'rejected') {
+      passed('Original Worker-first routing assertions; asset-first experiment rejected, production unchanged')
+    } else {
+      passed('Local-only asset-first parity verified; production still Worker-first')
+    }
   }
   // Legacy leases last only 30–40 seconds. Seed after the two comparisons, not before.
   const [a, b, outsider] = await Promise.all([identity(), identity(), identity()])

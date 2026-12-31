@@ -12,6 +12,7 @@ async function compareAssetRouting({ root, artifacts, start, stop, getOrigin, si
   const manifest = JSON.parse(fs.readFileSync(path.join(client, 'asset-manifest.json'), 'utf8'))
   const shim = path.join(worker, 'lane4-routing-test.mjs')
   const marker = 'x-serotine-test-worker'
+  const candidateAssets = fs.mkdtempSync(path.join(artifacts, 'routing-candidate-assets-'))
   const candidateConfig = path.join(artifacts, 'routing-candidate.toml')
   const baselineConfig = path.join(artifacts, 'routing-baseline.toml')
   const candidates = [manifest.javascript, manifest.css]
@@ -27,10 +28,13 @@ export default { async fetch(...args) {
 }, scheduled: worker.scheduled };\n`, { flag: 'wx' })
   const absolute = config.replace('main = "dist/worker/index.js"', 'main = ' + JSON.stringify(shim))
   assert.notEqual(absolute, config)
-  const writeConfig = (filename, value, directory) => fs.writeFileSync(filename, value.replace('directory = "dist/worker/assets"', 'directory = ' + JSON.stringify(directory)))
-  const baseline = absolute.replace('run_worker_first = ["/*", "!/assets/*"]', 'run_worker_first = true')
-    .replace(', "assets_navigation_has_no_effect"', '')
-  assert.notEqual(baseline, absolute)
+  // Production and ordinary smoke remain on the original Worker-first config.
+  assert.match(absolute, /^run_worker_first = true$/m)
+  const writeConfig = (filename, value, directory) => fs.writeFileSync(filename, value.replace('directory = "dist/client"', 'directory = ' + JSON.stringify(directory)))
+  const baseline = absolute
+  const candidate = absolute.replace('run_worker_first = true', 'run_worker_first = ["/*", "!/assets/*"]')
+    .replace('"global_fetch_strictly_public"]', '"global_fetch_strictly_public", "assets_navigation_has_no_effect"]')
+  assert.notEqual(candidate, baseline)
   const nav = { accept: 'text/html', 'sec-fetch-mode': 'navigate' }
   const retainedHeaders = ['content-type', 'cache-control', 'etag', 'location', 'content-range',
     'x-content-type-options', 'referrer-policy', 'x-frame-options', 'permissions-policy',
@@ -121,24 +125,48 @@ export default { async fetch(...args) {
     return { snapshots, timings, idle: idleReport, burst: burstReport }
   }
   try {
+    fs.cpSync(client, candidateAssets, { recursive: true })
+    fs.writeFileSync(path.join(candidateAssets, '_headers'), [
+      '/assets/*',
+      '  X-Content-Type-Options: nosniff',
+      '  Referrer-Policy: no-referrer',
+      '  X-Frame-Options: DENY',
+      '  Permissions-Policy: camera=(self), microphone=(self), geolocation=()',
+      '',
+    ].join('\n'))
     writeConfig(baselineConfig, baseline, client)
-    writeConfig(candidateConfig, absolute, path.join(worker, 'assets'))
+    writeConfig(candidateConfig, candidate, candidateAssets)
     const before = await collect(baselineConfig, false)
     await stop()
-    const after = await collect(candidateConfig, true)
+    let after
+    try {
+      after = await collect(candidateConfig, true)
+    } catch (error) {
+      // This exact rejected experiment was observed in real workerd CI
+      // (52994957110). Keep its strict assertion and record the rejection.
+      // Other errors still fail the job. The production candidate is reverted.
+      if (error?.code !== 'ERR_ASSERTION' || error.message !== '/assets/missing-lane4-probe.js: Worker was skipped') throw error
+      const report = { status: 'rejected', reason: error.message, productionRouting: 'worker-first',
+        metric: 'actual local workerd invocation marker and wall time; not Cloudflare CPU/memory', before }
+      fs.writeFileSync(path.join(artifacts, 'asset-routing-comparison.json'), JSON.stringify(report, null, 2) + '\n')
+      console.warn('Asset-first candidate REJECTED:', report.reason)
+      return report
+    }
     const comparable = ({ invoked, ...rest }) => rest
-    const report = { metric: 'actual local workerd invocation marker and wall time; not Cloudflare CPU/memory', before, after,
+    const report = { status: 'qualified-local-only', productionRouting: 'worker-first', metric: 'actual local workerd invocation marker and wall time; not Cloudflare CPU/memory', before, after,
       eliminated: { sequentialAssets: before.timings.reduce((n, item) => n + item.invocations, 0) - after.timings.reduce((n, item) => n + item.invocations, 0),
         idle: before.idle.invocations - after.idle.invocations, burst: before.burst.invocations - after.burst.invocations } }
-    fs.writeFileSync(path.join(artifacts, 'asset-routing-comparison.json'), JSON.stringify(report, null, 2) + '\n')
     assert.deepEqual(after.snapshots.map(comparable), before.snapshots.map(comparable), 'candidate must preserve bytes, routing and security/cache headers')
     assert.deepEqual(report.eliminated, { sequentialAssets: 10, idle: 0, burst: 6 })
+    fs.writeFileSync(path.join(artifacts, 'asset-routing-comparison.json'), JSON.stringify(report, null, 2) + '\n')
     console.log('Local asset routing comparison:', JSON.stringify({ before: { timings: before.timings, idle: before.idle, burst: before.burst }, after: { timings: after.timings, idle: after.idle, burst: after.burst }, eliminated: report.eliminated }))
+    return report
   } finally {
     await stop()
     fs.rmSync(shim, { force: true })
     fs.rmSync(candidateConfig, { force: true })
     fs.rmSync(baselineConfig, { force: true })
+    fs.rmSync(candidateAssets, { recursive: true, force: true })
   }
 }
 module.exports = { compareAssetRouting }

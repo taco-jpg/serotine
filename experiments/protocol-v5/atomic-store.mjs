@@ -100,6 +100,11 @@ export function openAtomicStore(path = ':memory:') {
       if(!token(message)||!blob(record,262144)) throw bad()
       return tx(()=>{updateState(session,expected,sealed);db.prepare('INSERT INTO inbound VALUES (?,?,?)').run(session,message,record)})
     },
+    readInbound(session,message) {
+      if(!id(session)||!token(message)) throw bad()
+      const row=db.prepare('SELECT record FROM inbound WHERE session=? AND message=?').get(session,message)
+      return row ? Uint8Array.from(row.record) : null
+    },
     pending(session) {
       if(!id(session)) throw bad()
       return db.prepare('SELECT message,packet FROM outbox WHERE session=? AND acknowledged=0 ORDER BY rowid').all(session).map(r=>({message:r.message,packet:Uint8Array.from(r.packet)}))

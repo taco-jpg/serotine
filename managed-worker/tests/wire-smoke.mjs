@@ -15,6 +15,7 @@ import {performance} from 'node:perf_hooks';
 import {QualificationDirect} from '../direct-qualification.mjs';
 import {importVaultKey} from '../page-store.mjs';
 import {makeResourceHandler} from '../mcp.mjs';
+import {ManagedPoller} from '../poller.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const require=createRequire(resolve(root,'package.json'));
 const esbuild=require('esbuild');
@@ -75,7 +76,8 @@ try {
   const D=await mod('managed');
   const {authorize_json}=require(resolve(root,'managed-worker/wasm-policy/serotine_managed_policy.js'));
   class Storage {
-    rows=new Map();tail=Promise.resolve();
+    rows=new Map();tail=Promise.resolve();alarmAt=null;
+    async getAlarm(){return this.alarmAt;}async setAlarm(at){this.alarmAt=at;}
     transaction(fn){const pending=this.tail.then(async()=>{const work=structuredClone(this.rows);const value=await fn({get:async k=>structuredClone(work.get(k)),put:async(k,v)=>work.set(k,structuredClone(v)),delete:async k=>work.delete(k)});this.rows=work;return value;});this.tail=pending.catch(()=>{});return pending;}
   }
   const storage=new Storage(),raw=crypto.getRandomValues(new Uint8Array(32)),vaultKey=await importVaultKey(raw);raw.fill(0);
@@ -126,5 +128,115 @@ try {
   assert.deepEqual((await (await rpc('dismiss',{ticket:nextTicket})).json()).result.structuredContent,{dismissed:true});
   assert.deepEqual((await (await rpc('pending')).json()).result.structuredContent,{pending:false});
   console.log('PASS: persisted managed profile + actual v4 disclosure/DM + compiled Rust gate + scoped MCP same-event reply, duplicate refusal and dismissal');
+
+  // A separate synthetic group-only qualification profile: real admission
+  // API, signatures, encrypted control events, signed admin membership,
+  // ordinary v4 fan-out and scoped MCP. No production account or group.
+  const G=await mod('managed-group');
+  const groupStorage=new Storage(),graw=crypto.getRandomValues(new Uint8Array(32)),groupVault=await importVaultKey(graw);graw.fill(0);
+  let gbot=await QualificationDirect.provision(G,groupStorage,groupVault,alice.identity.publicKey,authorize_json);
+  const groupBotAddress=gbot.address,groupPublic={m:G,identity:{publicKey:groupBotAddress}};
+  const groupId='group:'+crypto.randomUUID(),admin=alice.identity.publicKey,other=bot.identity.publicKey;
+  const baseAdmission={groupId,admin};
+  await A.groupAdmissionRequest(alice.identity,'create',baseAdmission);
+  await gbot.approveGroupForQualification(groupId);
+  async function groupSend(from,event,adminAddress){
+    const m=from.m;
+    assert.ok(await m.validateMessagingEvent(event));
+    for(const recipient of event.recipients){
+      const encryptedData=await measured('group seal v4',()=>m.encryptForPeer(JSON.stringify(event),from.pair.privateKey,recipient));
+      assert.equal(JSON.parse(encryptedData).version,4);
+      if(event.payload.content)assert.ok(!encryptedData.includes(event.payload.content));
+      const data={id:event.id,recipientPubKey:recipient,encryptedData,retention:m.retentionDescriptor(groupId,from.identity.publicKey,event.timestamp,adminAddress)};
+      const result=await m.storeEncryptedEvent(data,await m.createRequestProof('event:send',data,from.identity.privateKey,from.identity.publicKey));assert.equal(result.success,true);
+    }
+    return event;
+  }
+  async function signedGroupEvent(from,kind,payload,recipients,group){
+    return from.m.signMessagingEvent({version:3,id:crypto.randomUUID(),author:from.identity.publicKey,conversationId:groupId,recipients,timestamp:Date.now(),kind,payload,...(group?{group}:{})},from.identity);
+  }
+  async function invite(invitee){
+    const now=Date.now(),invitation=await A.signGroupInvitation({id:crypto.randomUUID(),groupId,admin,invitee,createdAt:now,expiresAt:now+60000},alice.identity);
+    await A.groupAdmissionRequest(alice.identity,'invite',{...baseAdmission,invitation});
+    return invitation;
+  }
+  const gi=await invite(groupBotAddress),oi=await invite(other);
+  await groupSend(alice,await signedGroupEvent(alice,'group-invite',{groupInvitation:{invitation:gi,name:'Synthetic group',memberCount:1}},[groupBotAddress]),admin);
+  const otherAcceptance=await B.signGroupAcceptance(oi,bot.identity);
+  await B.groupAdmissionRequest(bot.identity,'accept',{...baseAdmission,acceptance:otherAcceptance});
+  let gp=new ManagedPoller(groupStorage,gbot);
+  await gp.arm();const alarmAt=await groupStorage.getAlarm();assert.ok(alarmAt>Date.now());
+  async function drain(poller,limit=55){for(let i=0;i<limit;i++){const x=await poller.alarm();assert.equal(x.worked,true);if(x.done)return;}throw Error('Group sync did not complete');}
+  await drain(gp);
+  const accepted=await gbot.acceptGroupForQualification();
+  assert.equal(accepted.kind,'group-accept');
+  const acceptedOnOwner=await receive(alice,groupPublic,accepted);
+  assert.equal(await A.validateGroupAcceptance(acceptedOnOwner.payload.groupAcceptance),true);
+  const status=await A.groupAdmissionRequest(alice.identity,'status',baseAdmission);
+  const admissions=status.invitations.filter(i=>i.status==='accepted').map(i=>i.acceptance);
+  assert.equal(admissions.length,2);
+  const group=await A.signGroup({id:groupId,name:'Synthetic group',admin,members:[admin,groupBotAddress,other],epoch:1,updatedAt:Date.now(),protocol:2,admissions,legacyMembers:[],consumedInvitations:admissions.map(a=>a.invitation.id)},alice.identity);
+  assert.ok(await A.validateGroup(group));
+  await groupSend(alice,await signedGroupEvent(alice,'group',{},[groupBotAddress,other],group),admin);
+  await drain(gp);
+  // Pre-disclosure ordinary text is not ticketed, even if valid and encrypted.
+  const early=await groupSend(bot,await signedGroupEvent(bot,'message',{content:'SYNTHETIC-PRE-NOTICE'},[admin,groupBotAddress],group),admin);
+  await drain(gp);
+  const groupHandler=makeResourceHandler(cfg,async role=>({active:true,iss:cfg.issuer,sub:cfg.subject,client_id:cfg.clients[role],aud:resources[role],scope:'serotine.'+role,exp:Date.now()/1000+600}),gp);
+  const gr=(name,args={})=>groupHandler(new Request(resources.agent,{method:'POST',headers:{Authorization:'Bearer agent','Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}));
+  assert.deepEqual((await (await gr('pending')).json()).result.structuredContent,{pending:false});
+  const disclosure=await gbot.discloseGroupForQualification();
+  const n1=await receive(alice,groupPublic,disclosure),n2=await receive(bot,groupPublic,disclosure);
+  assert.equal(n1.id,n2.id);assert.match(n1.payload.content,/owner may review DMs/);assert.deepEqual(new Set(n1.recipients),new Set([admin,other]));
+  await drain(gp);await new Promise(r=>setTimeout(r,5));
+  const groupIncoming=await groupSend(bot,await signedGroupEvent(bot,'message',{content:'SYNTHETIC-POST-NOTICE-'+crypto.randomUUID()},[admin,groupBotAddress],group),admin);
+  await drain(gp);
+  // Poller and identity reconstruct without changing keys, grant, cursor or alarm.
+  const persistedAlarm=await groupStorage.getAlarm();
+  gbot=await QualificationDirect.restore(G,groupStorage,groupVault,groupBotAddress,admin,authorize_json);
+  gp.client=gbot;await gp.arm();assert.equal(await groupStorage.getAlarm(),persistedAlarm);assert.equal(gbot.address,groupBotAddress);
+  assert.deepEqual((await (await gr('pending')).json()).result.structuredContent,{pending:true});
+  const listed=(await (await gr('list')).json()).result.structuredContent.tickets;
+  assert.equal(listed.length,1);assert.equal(listed[0].kind,'group');const gt=listed[0].ticket;
+  const groupRead=(await (await gr('read',{ticket:gt})).json()).result.structuredContent;
+  assert.deepEqual(groupRead,{kind:'group',text:groupIncoming.payload.content});
+  assert.ok(!JSON.stringify([...groupStorage.rows]).includes(groupIncoming.payload.content));
+  const groupOwnerRead=()=>groupHandler(new Request(resources.owner,{method:'POST',headers:{Origin:'https://bot.invalid',Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify({name:'owner_read_dm',args:{ticket:gt}})}));
+  assert.equal((await groupOwnerRead()).status,409);
+  const sentGroup=(await (await gr('reply',{ticket:gt,text:'Synthetic group answer'})).json()).result;
+  assert.ok(!sentGroup.isError);const groupReplyId=sentGroup.structuredContent.id;
+  const expectedRecipients=[admin,other];
+  for(const human of [alice,bot]){
+    const data={after:0},res=await human.m.getEventFeed(data,await human.m.createRequestProof('event:sync',data,human.identity.privateKey,human.identity.publicKey));assert.equal(res.success,true);
+    const row=res.messages.find(x=>x.id===groupReplyId&&x.senderPubKey===groupBotAddress&&x.recipientPubKey===human.identity.publicKey);assert.ok(row);
+    const ev=JSON.parse(await human.m.decryptFromPeer(row.encryptedData,human.pair.privateKey,groupBotAddress,'incoming'));
+    assert.ok(await human.m.validateMessagingEvent(ev,row));assert.equal(ev.conversationId,groupId);assert.equal(ev.payload.replyTo,groupIncoming.id);assert.deepEqual(ev.recipients,expectedRecipients);assert.equal(ev.group.signature,group.signature);assert.match(ev.payload.content,/Synthetic group answer/);
+  }
+  await drain(gp);
+  assert.equal((await (await gr('reply',{ticket:gt,text:'duplicate'})).json()).result.isError,true);
+  assert.deepEqual((await (await gr('pending')).json()).result.structuredContent,{pending:false});
+  // Ticket pending immediately before removal. The admin signs a genuine
+  // ordinary group update that removes the bot; the admission API still
+  // says the invitation was accepted, so admission alone cannot authorize.
+  await new Promise(r=>setTimeout(r,5));
+  await groupSend(bot,await signedGroupEvent(bot,'message',{content:'SYNTHETIC-REVOKE-BEFORE-REPLY'},[admin,groupBotAddress],group),admin);
+  await drain(gp);
+  const revokedTicket=(await (await gr('list')).json()).result.structuredContent.tickets[0].ticket;
+  const {signature:oldSig,...oldGroup}=group;
+  const removed=await A.signGroup({...oldGroup,members:[admin,other],admissions:group.admissions.filter(a=>a.invitation.invitee!==groupBotAddress),epoch:2,updatedAt:Date.now()},alice.identity);
+  await groupSend(alice,await signedGroupEvent(alice,'group',{},[groupBotAddress,other],removed),admin);
+  // Before alarm drains the update, an immediate connector call must fence
+  // the staged page instead of exposing the old membership or sending.
+  assert.equal((await (await gr('reply',{ticket:revokedTicket,text:'must not send'})).json()).result.isError,true);
+  await drain(gp);
+  assert.deepEqual((await (await gr('pending')).json()).result.structuredContent,{pending:false});
+  assert.deepEqual((await (await gr('list')).json()).result.structuredContent,{tickets:[]});
+  assert.equal((await (await gr('read',{ticket:revokedTicket})).json()).result.isError,true);
+  assert.equal((await (await gr('reply',{ticket:revokedTicket,text:'must not send'})).json()).result.isError,true);
+  assert.equal((await groupOwnerRead()).status,409);
+  const finalFeed=await A.getEventFeed({after:0},await A.createRequestProof('event:sync',{after:0},alice.identity.privateKey,admin));
+  const fromGroupBot=finalFeed.messages.filter(x=>x.senderPubKey===groupBotAddress&&x.recipientPubKey===admin);
+  assert.deepEqual(new Set(fromGroupBot.map(x=>x.id)),new Set([accepted.id,disclosure.id,groupReplyId]));
+  console.log('PASS: ordinary signed group invitation/acceptance/membership + all-member v4 disclosure + Rust same-thread fan-out + scoped MCP/pending + durable poller + observed removal and pre-drain fence; owner group review refused');
   console.table(timing);console.log('Node process timing only; not Cloudflare/WASM qualification.');
 } finally {if(child.exitCode===null){child.kill();await once(child,'exit').catch(()=>{});}await rm(dir,{recursive:true,force:true});}

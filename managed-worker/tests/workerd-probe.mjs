@@ -13,6 +13,7 @@ const {Miniflare,convertV4MiniflareOptions}=modernRoot?mfRequire('miniflare'):re
 const esbuild=req('esbuild');
 const source=[
 "import {generateEncryptionKeyPair,exportPublicKeyToHex,encryptForPeer,decryptFromPeer} from './lib/crypto';",
+"import {ManagedPoller} from './managed-worker/poller.mjs';",
 "import {ml_kem1024 as kem} from '@noble/post-quantum/ml-kem.js';",
 "import {ml_dsa87 as dsa} from '@noble/post-quantum/ml-dsa.js';",
 "const eq=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);",
@@ -28,7 +29,9 @@ const source=[
 " const b=await s.encapsulateBits('ML-KEM-1024',kp);check(eq(kem.decapsulate(new Uint8Array(b.ciphertext),k.secretKey),new Uint8Array(b.sharedKey)));",
 " check(await s.verify('ML-DSA-87',dp,dsa.sign(msg,d.secretKey),msg));check(dsa.verify(new Uint8Array(await s.sign('ML-DSA-87',nativeDsa,msg)),msg,d.publicKey));",
 " ks.fill(0);ds.fill(0);k.secretKey.fill(0);d.secretKey.fill(0);return {supported:true,primitiveOnly:true};}",
-"export class Probe{constructor(ctx){this.ctx=ctx;}async fetch(req){if(new URL(req.url).pathname==='/native')return Response.json(await nativeProbe());",
+"export class Probe{constructor(ctx){this.ctx=ctx;this.poller=new ManagedPoller(ctx.storage,{step:async()=>{const ticks=(await ctx.storage.get('ticks'))??0;await ctx.storage.put('ticks',ticks+1);return {done:true};},invoke:async()=>({pending:false})});}async alarm(){await this.poller.alarm();}async fetch(req){if(new URL(req.url).pathname==='/native')return Response.json(await nativeProbe());",
+" if(new URL(req.url).pathname==='/arm'){await this.poller.arm();return Response.json({armed:(await this.ctx.storage.getAlarm())!==null});}",
+" if(new URL(req.url).pathname==='/ticks')return Response.json({ticks:(await this.ctx.storage.get('ticks'))??0,armed:(await this.ctx.storage.getAlarm())!==null});",
 " const a=await generateEncryptionKeyPair(),b=await generateEncryptionKeyPair();const from=await exportPublicKeyToHex(a.publicKey),to=await exportPublicKeyToHex(b.publicKey);",
 " const message='SYNTHETIC-DO-V4';const ciphertext=await encryptForPeer(message,a.privateKey,to);check(JSON.parse(ciphertext).version===4);check(!ciphertext.includes(message));",
 " await this.ctx.storage.put('ciphertext',ciphertext);check(await decryptFromPeer(await this.ctx.storage.get('ciphertext'),b.privateKey,from,'incoming')===message);",
@@ -44,6 +47,10 @@ async function run(flag){
  const mf=new Miniflare(modernRoot?{...convertV4MiniflareOptions(options),enableDevRegistry:false}:options);
  try{
   const t=performance.now(),r=await mf.dispatchFetch('http://localhost/v4');assert.equal(r.status,200);const v=await r.json();assert.equal(v.v4,true);console.log(JSON.stringify({localDO:v,wallMs:performance.now()-t,flag}));
+  const armed=await mf.dispatchFetch('http://localhost/arm');assert.equal(armed.status,200);assert.equal((await armed.json()).armed,true);
+  let tick;const until=Date.now()+10000;
+  do{await new Promise(r=>setTimeout(r,200));const rr=await mf.dispatchFetch('http://localhost/ticks');assert.equal(rr.status,200);tick=await rr.json();if(Date.now()>until)throw Error('Local DO alarm did not fire');}while(tick.ticks<1);
+  assert.equal(tick.ticks,1);assert.equal(tick.armed,true);console.log(JSON.stringify({localDOAlarm:tick,flag}));
   if(flag){const n=performance.now(),p=await mf.dispatchFetch('http://localhost/native');assert.equal(p.status,200);const result=await p.json();console.log(JSON.stringify({nativePrimitiveProbe:result,wallMs:performance.now()-n}));return result;}
  }finally{await mf.dispose();}
 }

@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Moshenic · Serotine owner controls</title>
+<style>body{font:16px system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;color:#1b1b1b}h2{margin-top:2rem}section{border:1px solid #ddd;border-radius:8px;padding:1rem;margin:1rem 0}button{font:inherit;padding:.5rem;margin:.25rem}code,p{overflow-wrap:anywhere;white-space:pre-wrap}small{color:#666}</style></head>
+<body><h1>Moshenic</h1><p>Independent managed Serotine contact. Share the public address with people you want to message it. This dashboard is owner-only.</p>
+<section><h2>Contact address</h2><p id="identity">Loading…</p><button id="copy" disabled>Copy address</button></section>
+<p id="status" role="status"></p><button id="refresh">Refresh</button>
+<section><h2>Conversation permissions</h2><p>Approve requests explicitly. The assistant sends a disclosure before processing new messages. Only groups shared by you and the assistant are eligible.</p><div id="conversations"></div></section>
+<section><h2>Direct-message review</h2><p>Eligible DMs addressed to Moshenic only. Group content, pre-notice messages, private modes and unrelated conversations are not included.</p><div id="messages"></div></section>
+<script src="/owner.js" defer></script></body></html>

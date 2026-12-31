@@ -37,14 +37,16 @@ jobs:
       WRANGLER_SEND_METRICS: 'false'
       WRANGLER_SEND_ERROR_REPORTS: 'false'
       CLOUDFLARE_CF_FETCH_ENABLED: 'false'
-      SEROTINE_RUST_WORKER_ARTIFACTS: ${{ runner.temp }}/serotine-lane4-worker
-      SEROTINE_RUST_BROWSER_ARTIFACTS: ${{ runner.temp }}/serotine-lane4-browser
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - name: Set isolated report paths
+        run: |
+          echo "SEROTINE_RUST_WORKER_ARTIFACTS=$RUNNER_TEMP/serotine-lane4-worker" >> "$GITHUB_ENV"
+          echo "SEROTINE_RUST_BROWSER_ARTIFACTS=$RUNNER_TEMP/serotine-lane4-browser" >> "$GITHUB_ENV"
       - name: Bounded probe negative and positive fixture tests
         run: node --test tests/rust-runtime-perf.test.cjs
       - uses: dtolnay/rust-toolchain@1.101.0

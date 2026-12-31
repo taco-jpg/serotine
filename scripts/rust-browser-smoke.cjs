@@ -193,6 +193,13 @@ async function main() {
     return { address: saved.publicKey, seedBytes: atob(saved.privateKey.serotinePQ).length }
   })
   assert.deepEqual(migrated, { address: bob, seedBytes: 64 })
+  await b.getByRole('button', { name: 'Backups and linked devices', exact: true }).click()
+  const security = b.getByRole('dialog')
+  await security.getByRole('button', { name: 'Security', exact: true }).click()
+  await security.getByRole('button', { name: 'Check key registration', exact: true }).click()
+  await security.getByText('Your post-quantum keys are registered and verified on this relay. Contacts can retry sending.', { exact: true }).waitFor()
+  await b.keyboard.press('Escape')
+  await security.waitFor({ state: 'hidden' })
   await addContact(b, alice, 'Alice')
   await a.getByRole('button', { name: 'Failed · Retry', exact: true }).click()
   await waitMessage(b, message)

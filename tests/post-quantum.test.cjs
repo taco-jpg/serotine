@@ -167,25 +167,38 @@ test('a pre-PQ address migrates in place, publishes, and a held send retries wit
 
 test('registration confirmation repeats the same binding with fresh proofs and fails closed on a missing or invalid readback', async t => {
   const h = network(t)
-  let missing = false
+  let readback = 'valid'
   const b = await h.client(null, async (body, response) => {
-    if (missing && body.action === 'keys:read') return Response.json({ success: true, bundle: null })
+    if (body.action === 'keys:read' && readback === 'missing') return Response.json({ success: true, bundle: null })
+    if (body.action === 'keys:read' && readback === 'invalid') {
+      const result = await response.json()
+      result.bundle.kem = corrupt(result.bundle.kem)
+      return Response.json(result)
+    }
     return response
   })
   await b.enroll()
   const before = h.sqlite.prepare('SELECT * FROM PeerEncryptionKey WHERE address=?').get(b.address)
-  missing = true
+  readback = 'missing'
   await assert.rejects(b.api.confirmDeviceEnrollment(b.key), /did not return your registered keys/)
-  missing = false
+  readback = 'invalid'
+  await assert.rejects(b.api.confirmDeviceEnrollment(b.key), /do not match this device/)
+  readback = 'valid'
   await b.api.confirmDeviceEnrollment(b.key)
   assert.deepEqual(h.sqlite.prepare('SELECT * FROM PeerEncryptionKey WHERE address=?').get(b.address), before)
   const writes = h.requests.filter(r => r.action === 'keys:publish')
-  assert.equal(writes.length, 3)
-  assert.equal(new Set(writes.map(r => r.proof.nonce)).size, 3)
+  assert.equal(writes.length, 4)
+  assert.equal(new Set(writes.map(r => r.proof.nonce)).size, 4)
   assert.ok(writes.every(r => r.data.kem === before.kem && r.data.verification === before.verification))
-  // Simulate a failed publication without letting the client rotate its keys.
   const conflicting = await b.api.importKey({ ...b.identity.privateKey, serotinePQ: b.api.newPrivateSeed() }, 'encryption', 'private')
   await assert.rejects(b.api.confirmDeviceEnrollment(conflicting), /different post-quantum keys/)
+  assert.deepEqual(h.sqlite.prepare('SELECT * FROM PeerEncryptionKey WHERE address=?').get(b.address), before)
+  // Synthetic missing-directory fixture: a locally pinned binding must not
+  // be replaced by an unrelated restored seed even when no relay row exists.
+  h.sqlite.prepare('DELETE FROM PeerEncryptionKey WHERE address=?').run(b.address)
+  await assert.rejects(b.api.confirmDeviceEnrollment(conflicting), /different post-quantum keys/)
+  assert.equal(h.sqlite.prepare('SELECT * FROM PeerEncryptionKey WHERE address=?').get(b.address), undefined)
+  await b.api.confirmDeviceEnrollment(b.key)
   assert.deepEqual(h.sqlite.prepare('SELECT * FROM PeerEncryptionKey WHERE address=?').get(b.address), before)
 })
 

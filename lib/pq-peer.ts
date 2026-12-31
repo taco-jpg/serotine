@@ -125,7 +125,8 @@ export async function enrollDevice(key: CryptoKey, refresh = false) {
 }
 
 /** Confirm the relay can return this device's authenticated binding, not just
- * that a local fingerprint exists. No new seed, address or pin is generated. */
+ * that a local fingerprint exists. No new seed or address is generated; the
+ * existing binding must agree with any previously saved fingerprint. */
 export async function confirmDeviceEnrollment(key: CryptoKey) {
   await enrollDevice(key, true)
   const { bundle, id } = await deviceFor(key)

@@ -21,6 +21,7 @@ import { directSignaling } from "./direct-signaling"
 import { DIRECT_FILE_BYTES, type DeliveryMode } from "./direct-protocol"
 import { legacyMessageEvents, legacyStoredMessageId, legacyVisibleMessageIds } from "./legacy-messaging"
 import { notifyIncoming, requestMessagingNotifications } from "./message-notifications"
+import { eligibleIncomingWake, emitWake, hasWakeBridge, wakeStatus } from "./wake-bridge"
 import { isPrivateEventExpired, privateDestroyCutoffs } from "./private-messaging"
 import { PRIVATE_CHAT_PLUGIN_ID, PluginNegotiation, PluginRegistry, validPluginCapabilities, type PluginAvailability, type PluginCapabilities } from "./plugins"
 import { sharedMessagesFallback, sharedMessagesFromSelection, validSharedMessages, type SharedMessages, type ShareSource, type ShareDestination } from "./shared-messages"
@@ -1330,6 +1331,26 @@ export class MessagingEngine {
     }
     return didWork
   }
+  private async maybeWake(record: StoredEvent) {
+    // Never make notification delivery a prerequisite for relay sync.
+    if (!hasWakeBridge() || !navigator.locks) return
+    try {
+      const status = await wakeStatus()
+      if (!status?.active) return
+      const owner = this.identity.publicKey
+      await navigator.locks.request("serotine:preferences:" + owner, async () => {
+        this.assertActive()
+        const preferences = await getMessagingPreferences(owner)
+        this.assertActive()
+        const peer = record.event.author
+        const conversation = this.model.conversations.find(c => c.id === peer)
+        const message = this.model.messages.find(m => m.id === record.event.id && m.senderPubKey === peer && m.conversationId === peer)
+        if (this.getDeliveryMode(peer) === "direct-only" || isDeletedStoredEvent(record, owner, preferences)
+          || !this.authorizedKeys.has(record.key) || !eligibleIncomingWake(record, message, conversation, owner, preferences, loadContacts(owner))) return
+        await emitWake(status, owner, peer, record.event.id, record.receivedAt)
+      })
+    } catch { /* Missing storage, revoked consent or companion failure must not disrupt delivery. */ }
+  }
   private async readFeed() {
     this.assertActive()
     const owner = this.identity.publicKey
@@ -1367,6 +1388,7 @@ export class MessagingEngine {
         this.status = "online"; this.error = null; this.emit()
       }
       const notifications: string[] = []
+      const wakeCandidates: StoredEvent[] = []
       let changed = false, admissionChanged = false
       for (const packet of result.messages) {
         this.assertActive()
@@ -1385,7 +1407,8 @@ export class MessagingEngine {
         const existing = this.records.find(r => r.key === key)
         const record: StoredEvent = { key, event, local: event.author === owner, delivered: event.author === owner ? [packet.recipientPubKey] : [], receivedAt: packet.createdAt, sequence: packet.sequence, error: existing?.error }
         // Persist failures must abort the page before its cursor can advance.
-        await saveStoredEvent(owner, record)
+        const saved = await saveStoredEvent(owner, record)
+        if (saved && !existing && event.kind === "message" && !event.group && event.author !== owner && packet.createdAt >= this.initializedAt && hasWakeBridge()) wakeCandidates.push(record)
         changed = true
         if (GROUP_INVITATION_KINDS.has(event.kind) || event.kind === "group-dissolve") admissionChanged = true
         if (!existing && event.author !== owner && (VISIBLE_KINDS.has(event.kind) || (event.kind === "community" && ["message", "attachment", "poll"].includes(event.payload.community?.type ?? ""))) && packet.createdAt >= this.initializedAt) notifications.push(event.id)
@@ -1410,6 +1433,7 @@ export class MessagingEngine {
           }
         }
       }
+      for (const record of wakeCandidates) void this.maybeWake(record)
       await this.reconcileDepartures()
       await this.sendDeliveryReceipts()
       this.assertActive()

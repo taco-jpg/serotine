@@ -39,3 +39,24 @@ test('setup authentication binds identity, session, SDP, expiration and direct-o
   for (const changed of [{ recipient: alice.publicKey }, { session: crypto.randomUUID() }, { policy: 'relay' }, { sdp: sdp.replace('3000', '3001') }, { expiresAt: now + 120000 }, { content: 'offline message' }]) assert.equal(await protocol.validDirectSignal({ ...signal, ...changed }), false)
   assert.equal(await protocol.validDirectSignal(signal, now + 60001), false)
 })
+
+test('historical nominated pairs and malformed selected statistics cannot establish a direct route', () => {
+  const report = () => new Map([
+    ['transport', { type: 'transport', selectedCandidatePairId: 'pair' }],
+    ['pair', { type: 'candidate-pair', state: 'succeeded', nominated: true, localCandidateId: 'local', remoteCandidateId: 'remote' }],
+    ['local', { type: 'local-candidate', candidateType: 'host' }],
+    ['remote', { type: 'remote-candidate', candidateType: 'srflx' }],
+  ])
+  assert.equal(protocol.verifiedDirectPair(report()), true)
+  for (const alter of [
+    r => r.delete('transport'),
+    r => r.set('transport', { type: 'transport' }),
+    r => r.set('another-transport', { type: 'transport' }),
+    r => { r.get('pair').type = 'other' },
+    r => { r.get('local').type = 'remote-candidate' },
+    r => { r.get('remote').candidateType = 'relay' },
+  ]) {
+    const r = report(); alter(r)
+    assert.equal(protocol.verifiedDirectPair(r), false)
+  }
+})

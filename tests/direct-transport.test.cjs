@@ -187,12 +187,15 @@ test('revoke while candidate verification awaits blocks every content frame', as
 })
 
 test('selected TURN, missing and ambiguous candidate evidence all fail closed before payload', async t => {
-  const h = await harness(t); await h.connect()
   const ambiguous = stats(); ambiguous.delete('transport'); ambiguous.set('previous', { ...ambiguous.get('selected') })
-  for (const report of [stats('relay'), new Map(), ambiguous, new Map([...stats(), ['transport', { type: 'transport', selectedCandidatePairId: 'missing-current-pair' }]])]) {
+  const stale = stats(); stale.set('transport', { type: 'transport' })
+  for (const report of [stats('relay'), new Map(), ambiguous, stale, new Map([...stats(), ['transport', { type: 'transport', selectedCandidatePairId: 'missing-current-pair' }]])]) {
+    const h = await harness(t); await h.connect()
     h.pcs[0].stats = report
-    await assert.rejects(h.peers[0].send(h.bob.publicKey, await signedEvent(h.alice, h.bob)))
+    await assert.rejects(h.peers[0].send(h.bob.publicKey, await signedEvent(h.alice, h.bob)), /candidate pair/)
     assert.equal(h.frames.length, 0)
+    assert.equal(h.peers[0].status(h.bob.publicKey).state, 'failed')
+    assert.equal(h.pcs[0].connectionState, 'closed')
   }
 })
 
@@ -204,6 +207,15 @@ test('a route change between encrypted fragments blocks all later fragments', as
   await assert.rejects(h.peers[0].send(h.bob.publicKey, event), /candidate pair/)
   assert.equal(h.frames.filter(frame => frame.side === 0).length, 1)
   assert.equal(h.accepted[1].size, 0)
+  assert.equal(h.peers[0].status(h.bob.publicKey).state, 'failed')
+  assert.equal(h.pcs[0].connectionState, 'closed')
+  // Restore good stats on the old PC: the interrupted session must still be
+  // unusable. A fresh session must accept a retry with the identical event ID.
+  h.pcs[0].stats = stats()
+  await assert.rejects(h.peers[0].send(h.bob.publicKey, event))
+  await h.connect()
+  await h.peers[0].send(h.bob.publicKey, event)
+  assert.deepEqual(h.accepted[1].get(event.id), event)
 })
 
 test('negotiated frame bounds and buffered-amount backpressure preserve file bytes', async t => {
@@ -276,4 +288,39 @@ test('oversized or interleaved receive frames are bounded before decoding', asyn
     assert.equal(h.accepted[1].size, 0)
     assert.equal(h.frames.length, 0)
   }
+})
+
+test('late candidate verification cannot overwrite an explicitly closed session', async t => {
+  const h = await harness(t); await h.connect()
+  const wait = deferred(); h.pcs[0].statsWait = wait.promise
+  const event = await signedEvent(h.alice, h.bob)
+  const sent = h.peers[0].send(h.bob.publicKey, event)
+  const failed = assert.rejects(sent)
+  h.peers[0].disconnect(h.bob.publicKey)
+  wait.resolve(); await failed
+  assert.equal(h.peers[0].status(h.bob.publicKey).state, 'idle')
+  assert.equal(h.frames.length, 0)
+  await until(() => h.peers[1].status(h.alice.publicKey).state === 'unavailable')
+})
+
+test('an authenticated but unusable answer immediately fails setup without payload', async t => {
+  const h = await harness(t)
+  h.signalHooks[1] = signal => {
+    h.pcs[0].setRemoteDescription = async () => { throw new Error('Unsupported answer') }
+    return h.peers[0].receiveSignal(signal)
+  }
+  await h.peers[0].connect(h.bob.publicKey)
+  assert.equal(h.peers[0].status(h.bob.publicKey).state, 'failed')
+  assert.match(h.peers[0].status(h.bob.publicKey).reason, /answer could not be applied/)
+  assert.equal(h.frames.length, 0)
+})
+
+test('outbound direct transport refuses a wrong route, author or recipient before encrypting', async t => {
+  const h = await harness(t); await h.connect()
+  const event = await signedEvent(h.alice, h.bob)
+  for (const invalid of [{ ...event, route: undefined }, { ...event, author: h.bob.publicKey }, { ...event, recipients: [h.alice.publicKey] }]) {
+    await assert.rejects(h.peers[0].send(h.bob.publicKey, invalid), /identity or route/)
+  }
+  assert.equal(h.frames.length, 0)
+  assert.equal(h.peers[0].status(h.bob.publicKey).state, 'connected')
 })

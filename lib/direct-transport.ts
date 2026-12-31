@@ -15,7 +15,7 @@ interface Dependencies {
   iceServers?: RTCIceServer[]
 }
 interface Connection {
-  peer: string; session: string; pc: RTCPeerConnection; channel?: RTCDataChannel; status: DirectStatus
+  peer: string; session: string; pc: RTCPeerConnection; channel?: RTCDataChannel; status: DirectStatus; stopped: boolean
   timer?: ReturnType<typeof setTimeout>; monitor?: ReturnType<typeof setInterval>; receiving: Promise<void>; wire: Promise<void>; queuedBytes: number; sending: boolean
   assembly?: { id: string; count: number; pieces: string[]; bytes: number }
   pending?: { id: string; resolve: () => void; reject: (error: Error) => void }
@@ -31,9 +31,14 @@ export class DirectTransport {
   private seen = new Set<string>()
   constructor(private identity: Identity, private dependencies: Dependencies) {}
   status(peer: string): DirectStatus { return this.connections.get(peer)?.status ?? { state: "idle", reason: "Peer unavailable. Both people must enable Force P2P and connect." } }
-  private active(c: Connection) { return !this.disposed && this.connections.get(c.peer) === c && this.dependencies.allowed(c.peer) }
+  private current(c: Connection) { return !this.disposed && this.connections.get(c.peer) === c }
+  private active(c: Connection) { return !c.stopped && this.current(c) && this.dependencies.allowed(c.peer) }
   private state(c: Connection, state: DirectStatus["state"], reason: string) { c.status = { state, reason }; this.dependencies.changed() }
   private stop(c: Connection, reason: string, state: DirectStatus["state"] = "failed") {
+    if (c.stopped) return
+    // Mark terminal before closing: close/error callbacks and outstanding
+    // getStats/encryption promises must never reactivate this session.
+    c.stopped = true
     clearTimeout(c.timer); clearInterval(c.monitor)
     c.pending?.reject(fail(reason)); c.pending = undefined; c.assembly = undefined
     c.channel?.close(); c.pc.close(); this.state(c, state, reason)
@@ -48,10 +53,10 @@ export class DirectTransport {
     const old = this.connections.get(peer); if (old) this.stop(old, "Starting a new direct connection.")
     const configuration = directIceConfiguration(this.dependencies.iceServers)
     const pc = this.dependencies.createPeerConnection?.(configuration) ?? new RTCPeerConnection(configuration)
-    const c: Connection = { peer, session, pc, status: { state: "connecting", reason: "Connecting directly…" }, receiving: Promise.resolve(), wire: Promise.resolve(), queuedBytes: 0, sending: false }
+    const c: Connection = { peer, session, pc, status: { state: "connecting", reason: "Connecting directly…" }, stopped: false, receiving: Promise.resolve(), wire: Promise.resolve(), queuedBytes: 0, sending: false }
     this.connections.set(peer, c)
     c.timer = setTimeout(() => this.stop(c, "Peer unavailable or direct path blocked. Both people must enable Force P2P and stay online.", "unavailable"), 25_000)
-    pc.ondatachannel = event => { if (c.channel || event.channel.label !== "serotine-direct-v1") { event.channel.close(); return }; this.attach(c, event.channel) }
+    pc.ondatachannel = event => { if (!this.active(c) || c.channel || event.channel.label !== "serotine-direct-v1") { event.channel.close(); return }; this.attach(c, event.channel) }
     pc.onconnectionstatechange = () => {
       if (!this.active(c)) return
       if (["failed", "closed", "disconnected"].includes(pc.connectionState)) this.stop(c, "Direct connection lost. Delivery is unconfirmed until a direct retry succeeds.")
@@ -66,7 +71,7 @@ export class DirectTransport {
       clearTimeout(c.timer); this.state(c, "connected", "Connected directly")
       c.monitor = setInterval(() => { void this.route(c).catch(error => this.stop(c, error.message)) }, 1000)
     }).catch(error => this.stop(c, error.message)) }
-    channel.onclose = () => { if (this.active(c) && c.status.state === "connected") this.stop(c, "Direct channel closed. Retry directly after reconnecting.") }
+    channel.onclose = () => { if (this.active(c)) this.stop(c, "Direct channel closed. Retry directly after reconnecting.") }
     channel.onerror = () => this.stop(c, "The direct data channel failed. No relay fallback was attempted.")
     channel.onmessage = message => {
       if (typeof message.data !== "string" || message.data.length > 16384 || c.queuedBytes + message.data.length > 128000) { this.stop(c, "Oversized direct frame rejected."); return }
@@ -84,12 +89,15 @@ export class DirectTransport {
     })
   }
   private async signal(c: Connection, kind: DirectSignal["kind"]) {
-    if (!this.active(c)) throw fail()
+    // An explicit close can be signed after local teardown, but never after a
+    // replacement session or identity has superseded it.
+    const canSignal = () => kind === "close" ? this.current(c) && this.dependencies.allowed(c.peer) : this.active(c)
+    if (!canSignal()) throw fail()
     const sdp = c.pc.localDescription?.sdp
     if (kind !== "close" && !validDirectSdp(sdp)) throw fail("Unsupported or relay-containing direct session description.")
     const now = Date.now()
     const signal = await signDirectSignal({ version: 1, policy: "direct-only", sender: this.identity.publicKey, recipient: c.peer, session: c.session, kind, timestamp: now, expiresAt: now + DIRECT_SIGNAL_TTL, ...(kind === "close" ? {} : { sdp }) }, this.identity)
-    if (!this.active(c)) throw fail()
+    if (!canSignal()) throw fail()
     await this.dependencies.signal(signal)
   }
   connect = async (peer: string) => {
@@ -100,7 +108,8 @@ export class DirectTransport {
     } catch (error) { this.stop(c, error instanceof Error ? error.message : "Direct setup failed."); throw error }
   }
   receiveSignal = async (signal: DirectSignal) => {
-    if (this.disposed || signal.recipient !== this.identity.publicKey || !this.dependencies.allowed(signal.sender) || !await validDirectSignal(signal)) return
+    if (!signal || this.disposed || signal.recipient !== this.identity.publicKey || !this.dependencies.allowed(signal.sender) || !await validDirectSignal(signal)) return
+    if (this.disposed || !this.dependencies.allowed(signal.sender)) return
     const key = `${signal.sender}:${signal.session}:${signal.kind}`
     if (this.seen.has(key)) return
     if (this.seen.size > 2000) this.seen.clear()
@@ -108,8 +117,10 @@ export class DirectTransport {
     let c = this.connections.get(signal.sender)
     if (signal.kind === "close") { if (c?.session === signal.session) this.stop(c, "The other person closed the direct connection.", "unavailable"); return }
     if (signal.kind === "answer") {
-      if (!c || c.session !== signal.session || c.pc.signalingState !== "have-local-offer") return
-      await c.pc.setRemoteDescription({ type: "answer", sdp: signal.sdp }); return
+      if (!c || !this.active(c) || c.session !== signal.session || c.pc.signalingState !== "have-local-offer") return
+      try { await c.pc.setRemoteDescription({ type: "answer", sdp: signal.sdp }) }
+      catch { this.stop(c, "The authenticated direct answer could not be applied. Reconnect and retry directly.") }
+      return
     }
     // Crossed offers use one deterministic initiator; never combine sessions.
     if (c?.status.state === "connecting" && this.identity.publicKey < signal.sender) return
@@ -153,6 +164,8 @@ export class DirectTransport {
     const key = await this.deviceKey()
     const value = JSON.parse(await decryptFromPeer(a.pieces.join(""), key, c.peer, "incoming")) as { session: string; event?: MessagingEvent; ack?: string }
     if (value.session !== c.session || !this.active(c)) throw fail("The direct event belongs to another session.")
+    // Recheck after asynchronous decryption before trusting an ACK or event.
+    await this.route(c)
     if (value.ack) { if (c.pending?.id === value.ack) { c.pending.resolve(); c.pending = undefined }; return }
     const event = value.event
     if (!event || event.author !== c.peer || event.conversationId !== this.identity.publicKey || event.route !== "direct-only") throw fail("The direct event's identity or route is invalid.")
@@ -162,16 +175,29 @@ export class DirectTransport {
   send = async (peer: string, event: MessagingEvent) => {
     const c = this.connections.get(peer)
     if (!c || c.sending) throw fail(c?.sending ? "Wait for the current direct transfer to finish." : undefined)
+    if (c.status.state !== "connected" || !this.active(c)) throw fail()
+    if (event.route !== "direct-only" || event.author !== this.identity.publicKey || event.conversationId !== peer || event.group || event.recipients.length !== 1 || event.recipients[0] !== peer) throw fail("The direct event's identity or route is invalid.")
     // Reserve synchronously: two callers must not both pass before getStats resolves.
     c.sending = true
-    try { await this.route(c) } catch (error) { c.sending = false; throw error }
     let timer: ReturnType<typeof setTimeout> | undefined
-    const ack = new Promise<void>((resolve, reject) => { c.pending = { id: event.id, resolve, reject }; timer = setTimeout(() => { c.pending = undefined; reject(fail("Delivery is unconfirmed. Reconnect and retry directly with the same message ID.")) }, 15_000) })
-    // Attach a rejection handler before encryption can fail.
-    void ack.catch(() => {})
-    try { await this.encrypted(c, event.id, { event }); await ack }
-    finally { clearTimeout(timer); c.pending = undefined; c.sending = false }
+    try {
+      await this.route(c)
+      const ack = new Promise<void>((resolve, reject) => {
+        c.pending = { id: event.id, resolve, reject }
+        timer = setTimeout(() => {
+          if (c.pending?.id === event.id) this.stop(c, "Delivery is unconfirmed. Reconnect and retry directly with the same message ID.")
+        }, 15_000)
+      })
+      // Attach a rejection handler before encryption can fail.
+      void ack.catch(() => {})
+      await this.encrypted(c, event.id, { event }); await ack
+    } catch (error) {
+      // An interrupted packet may have left partial assembly at the peer.
+      // Do not reuse this channel; a retry must negotiate a fresh session.
+      this.stop(c, error instanceof Error ? error.message : "Direct delivery unconfirmed. Reconnect and retry directly.")
+      throw error
+    } finally { clearTimeout(timer); c.pending = undefined; c.sending = false }
   }
-  disconnect(peer: string) { const c = this.connections.get(peer); if (c) { void this.signal(c, "close").catch(() => {}); this.stop(c, "Direct connection closed.", "idle") } }
+  disconnect(peer: string) { const c = this.connections.get(peer); if (c && !c.stopped) { void this.signal(c, "close").catch(() => {}); this.stop(c, "Direct connection closed.", "idle") } }
   dispose() { this.disposed = true; for (const c of this.connections.values()) this.stop(c, "This identity is no longer active.", "idle"); this.connections.clear() }
 }

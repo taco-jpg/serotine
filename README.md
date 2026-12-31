@@ -24,6 +24,9 @@ The existing React/TypeScript browser application is built into static assets. I
 
 Development client source and build instructions for Android, iPhone/iPad, Windows and macOS are in [native/README.md](native/README.md). These bundled clients are pending platform build results, signing and physical-device qualification. See [SIP-10 implementation and release gates](docs/SIP-10-apps.md) for limits and outstanding acceptance checks.
 
+
+For a separately hosted, independent managed assistant identity, see the experimental [hosted Serotine endpoint and connector](hosted-bot/README.md). It is distinct from the local wake prototype and does not include a verified Dot trigger or production deployment.
+
 ## Conversations
 
 Selected-message sharing, Force P2P, private profiles, explicit group invitations, and server retention behavior are documented in the [SIP 8–18 implementation guide](docs/SIP-8-18.md).

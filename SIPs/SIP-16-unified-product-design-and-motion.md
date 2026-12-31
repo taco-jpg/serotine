@@ -4,14 +4,14 @@ title: Unified product design and motion
 author: louisliu
 status: Accepted
 created: 2026-09-14
-updated: 2026-09-19
+updated: 2026-12-30
 ---
 
 # SIP-16: Unified product design and motion
 
-## Implementation status — 2026-09-19
+## Implementation status — 2026-12-30
 
-Implemented in [PR #67](https://github.com/taco-jpg/serotine/pull/67); awaiting merge and deployment validation. Shared semantic theme, typography, spacing, control, and motion tokens connect the landing page and application while preserving preset/custom SIP-2 themes. Motion is reduced or removed under prefers-reduced-motion and preserves keyboard focus. Synthetic browser checks exercise responsive layouts, themes, reduced motion, and interaction state; they do not substitute for production or physical-device checks.
+Merged into main on 2026-09-19 in [PR #67](https://github.com/taco-jpg/serotine/pull/67). Accepted pending the qualification checks below. Shared semantic theme, typography, spacing, control, and motion tokens connect the landing page and application while preserving preset/custom SIP-2 themes. Motion is reduced or removed under prefers-reduced-motion and preserves keyboard focus. Synthetic browser checks exercise responsive layouts, themes, reduced motion, and interaction state; they do not substitute for production or physical-device checks. The [recent Verify run](https://github.com/taco-jpg/serotine/actions/runs/52904661531) failed a mobile composer viewport-fit assertion in the Rust-backed browser smoke; the [reviewed main's Verify run](https://github.com/taco-jpg/serotine/actions/runs/52909680606) had not completed at review time. Retain Accepted until responsive layout regression checks pass.
 
 ## Summary
 

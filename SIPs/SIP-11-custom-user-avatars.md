@@ -2,18 +2,18 @@
 sip: 11
 title: Custom user avatars
 author: louisliu
-status: Accepted
+status: Final
 created: 2026-09-13
-updated: 2026-09-19
+updated: 2026-12-30
 ---
 
 # SIP-11: Custom user avatars
 
-## Implementation status — 2026-09-19
+## Implementation status — 2026-12-30
 
-Implemented in [PR #67](https://github.com/taco-jpg/serotine/pull/67); awaiting merge and deployment validation. SIP-12 field-level, per-friend consent governs avatar visibility; shared communities do not grant access. Local processing supports static images and animated GIFs with a generated-avatar fallback for unauthorized, unsupported, or unavailable media. Input is capped at 4 MiB and 4096 × 4096 decoded static pixels; processed avatars are at most 512 × 512 and banners 1024 × 512. Each processed item plus its still preview is capped at 128 KiB. GIFs additionally allow at most 80 frames and 20 seconds per loop, with a decoded-pixel budget. Reduced motion uses the still preview.
+Merged into main on 2026-09-19 in [PR #67](https://github.com/taco-jpg/serotine/pull/67). Final for the documented implemented scope, based on merged code and the PR's reported local validation; live deployment is not certified by this status. SIP-12 field-level, per-friend consent governs avatar visibility; shared communities do not grant access. Local processing supports static images and animated GIFs with a generated-avatar fallback for unauthorized, unsupported, or unavailable media. Input is capped at 4 MiB and 4096 × 4096 decoded static pixels; processed avatars are at most 512 × 512 and banners 1024 × 512. Each processed item plus its still preview is capped at 128 KiB. GIFs additionally allow at most 80 frames and 20 seconds per loop, with a decoded-pixel budget. Reduced motion uses the still preview.
 
-Related accepted proposal: [SIP-12: Custom profiles and per-friend sharing](SIP-12-custom-profiles-and-per-friend-sharing.md) extends this proposal with animated pictures, GIF banners, and other profile fields. Its explicit per-friend sharing rules replace the broad avatar visibility described below. Both proposals remain Accepted while their implementation awaits merge and deployment validation.
+Related Final proposal: [SIP-12: Custom profiles and per-friend sharing](SIP-12-custom-profiles-and-per-friend-sharing.md) extends this proposal with animated pictures, GIF banners, and other profile fields. Its explicit per-friend sharing rules replace the broad avatar visibility described below. Both proposals are Final for their merged, documented scope; production deployment has not been independently verified.
 
 ## Summary
 

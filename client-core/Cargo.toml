@@ -14,6 +14,7 @@ resolver = "3"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+base64 = "0.22"
 serotine-core = { path = "../crates/serotine-core" }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.10"

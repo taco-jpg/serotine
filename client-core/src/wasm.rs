@@ -50,3 +50,24 @@ pub fn legacy_message_key_js(owner: &str, peer: &str, sender: &str, id: &str) ->
     let key = LegacyMessageKey::new(owner, peer, sender, id).map_err(js_error)?;
     Ok(json!({"database": key.database_name(), "key": key.parts()}).to_string())
 }
+
+
+#[wasm_bindgen(js_name = wrapInfo)]
+pub fn wrap_info_js(sender: &str, recipient: &str, sender_id: &str, recipient_id: &str, iv: &str, role: &str, encapsulation: &str) -> std::result::Result<String, JsValue> {
+    packet::wrap_info(sender, recipient, sender_id, recipient_id, iv, role, encapsulation).map_err(js_error)
+}
+
+#[wasm_bindgen(js_name = headerAad)]
+pub fn header_aad_js(header_json: &str) -> std::result::Result<String, JsValue> {
+    packet::header_aad(&parse(header_json)?).map_err(js_error)
+}
+
+#[wasm_bindgen(js_name = packetSigningText)]
+pub fn packet_signing_text_js(header_json: &str, ciphertext: &str) -> std::result::Result<String, JsValue> {
+    packet::packet_signing_text(&parse(header_json)?, ciphertext).map_err(js_error)
+}
+
+#[wasm_bindgen(js_name = inspectClassicalPacket)]
+pub fn inspect_classical_packet_js(packed: &str, owner: &str, local_id: &str, peer: &str, direction: Option<String>) -> std::result::Result<String, JsValue> {
+    packet::inspect_classical_packet(packed, owner, local_id, peer, direction.as_deref()).map(|v| v.to_string()).map_err(js_error)
+}

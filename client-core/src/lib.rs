@@ -1,5 +1,5 @@
-//! Isolated v4 client compatibility slice. No network, key generation, packet
-//! decryption, enrollment, storage mutation, or production integration.
+//! Isolated v4 client compatibility slice. No network, key generation,
+//! private-key access, enrollment, storage mutation, or production integration.
 use serotine_core::{auth, protocol};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha512};
@@ -179,3 +179,5 @@ pub trait LegacyHistoryReader {
 pub mod native;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
+
+pub mod packet;

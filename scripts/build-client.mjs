@@ -81,6 +81,7 @@ const html = `<!doctype html>
   <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
   <meta name="description" content="Private, end-to-end encrypted chats, groups, and file sharing.">
   <title>Serotine | Secure Communication</title>
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/serotine-icon.svg" data-serotine-tab-icon>
   <script>try{const t=localStorage.getItem('theme');const d=t==='dark'||((!t||t==='system')&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);document.documentElement.style.colorScheme=d?'dark':'light'}catch{}</script>
   <link rel="stylesheet" href="${css}">
   <script type="module" src="${javascript}"></script>

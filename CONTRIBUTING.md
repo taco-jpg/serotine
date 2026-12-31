@@ -2,6 +2,8 @@
 
 Anyone with a useful idea for Serotine can write a SIP.
 
+Check the [proposal index](SIPs/README.md) for related work, start with the [template](TEMPLATE.md), and consult the [format](FORMAT.md) and [process](PROCESS.md) as needed.
+
 ## Before writing one
 
 Ask whether the idea actually needs a proposal document.

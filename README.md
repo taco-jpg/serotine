@@ -2,6 +2,8 @@
 
 SIPs are a lightweight way to suggest, discuss, and document meaningful changes to Serotine.
 
+Start with the [proposal index](SIPs/README.md) to browse existing SIPs, or use the [proposal template](TEMPLATE.md) to write a new one. The `SIP` branch contains the canonical proposals; application source and [implementation documentation](https://github.com/taco-jpg/serotine/tree/main/docs) live on `main`.
+
 The idea is inspired by EIPs, but intentionally less formal. Serotine is still evolving quickly, so the process should help ideas become clear without turning every change into paperwork.
 
 ## What belongs here?
@@ -20,7 +22,7 @@ Small bug fixes, tiny UI tweaks, refactors, typo fixes, and obvious maintenance 
 ## The basic flow
 
 1. Start with an idea.
-2. Write a short proposal using `TEMPLATE.md`.
+2. Write a short proposal using the [template](TEMPLATE.md).
 3. Give it a temporary name or number.
 4. Discuss it openly.
 5. Revise it if useful.
@@ -49,7 +51,9 @@ Once a proposal is worth keeping, it can receive a number such as `SIP-1`, `SIP-
 
 Proposals live in `SIPs/` and should normally use names such as:
 
-`SIPs/SIP-12-private-chat.md`
+`SIPs/SIP-N-short-title.md`
+
+For example, [SIP-12](SIPs/SIP-12-custom-profiles-and-per-friend-sharing.md) uses this naming convention. Keep numbered proposal paths stable even when their titles evolve: application documentation and historical discussions may link directly to them.
 
 ## Decision making
 
@@ -61,11 +65,12 @@ The goal is to preserve good reasoning, not create ceremony.
 
 ## Useful files
 
-- `PROCESS.md` — how SIPs move from idea to implementation
-- `FORMAT.md` — suggested structure for a SIP
-- `STATUS.md` — status meanings
-- `TEMPLATE.md` — copy this when writing a new SIP
-- `CONTRIBUTING.md` — practical contribution notes
+- [SIP index](SIPs/README.md) — existing proposals and their recorded statuses
+- [Process](PROCESS.md) — how SIPs move from idea to implementation
+- [Format](FORMAT.md) — suggested structure for a SIP
+- [Status definitions](STATUS.md) — status meanings
+- [Template](TEMPLATE.md) — copy this when writing a new SIP
+- [Contributing](CONTRIBUTING.md) — practical contribution notes
 
 ## One rule above all
 

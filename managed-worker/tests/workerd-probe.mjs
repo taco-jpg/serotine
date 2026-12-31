@@ -1,0 +1,45 @@
+// Isolated local workerd/SQLite DO probe. No production URLs or bindings.
+// Primitive interop is NOT hybrid KEM compatibility or an operational bot.
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {resolve,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {performance} from 'node:perf_hooks';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..'),req=createRequire(resolve(root,'package.json'));
+const {Miniflare}=req(req.resolve('miniflare',{paths:[dirname(req.resolve('wrangler/package.json'))]}));
+const esbuild=req('esbuild');
+const source=[
+"import {generateEncryptionKeyPair,exportPublicKeyToHex,encryptForPeer,decryptFromPeer} from './lib/crypto';",
+"import {ml_kem1024 as kem} from '@noble/post-quantum/ml-kem.js';",
+"import {ml_dsa87 as dsa} from '@noble/post-quantum/ml-dsa.js';",
+"const eq=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);",
+"const check=(v)=>{if(!v)throw Error('Interoperability assertion failed');};",
+"async function nativeProbe(){",
+" const s=crypto.subtle;if(typeof s.encapsulateBits!=='function'||typeof s.getPublicKey!=='function')return {supported:false,reason:'modern API absent'};",
+" const ks=crypto.getRandomValues(new Uint8Array(64)),ds=crypto.getRandomValues(new Uint8Array(32)),msg=new TextEncoder().encode('synthetic primitive compatibility');",
+" let nativeKem,nativeDsa;try{nativeKem=await s.importKey('raw-seed',ks,'ML-KEM-1024',true,['decapsulateBits']);nativeDsa=await s.importKey('raw-seed',ds,'ML-DSA-87',true,['sign']);}catch(e){if(e.name==='NotSupportedError')return {supported:false,reason:'native algorithm or raw seed import unsupported'};throw e;}",
+" const k=kem.keygen(ks),d=dsa.keygen(ds);",
+" const kp=await s.getPublicKey(nativeKem,['encapsulateBits']),dp=await s.getPublicKey(nativeDsa,['verify']);",
+" check(eq(new Uint8Array(await s.exportKey('raw-public',kp)),k.publicKey));check(eq(new Uint8Array(await s.exportKey('raw-public',dp)),d.publicKey));",
+" const a=kem.encapsulate(k.publicKey);check(eq(new Uint8Array(await s.decapsulateBits('ML-KEM-1024',nativeKem,a.cipherText)),a.sharedSecret));",
+" const b=await s.encapsulateBits('ML-KEM-1024',kp);check(eq(kem.decapsulate(new Uint8Array(b.ciphertext),k.secretKey),new Uint8Array(b.sharedKey)));",
+" check(await s.verify('ML-DSA-87',dp,dsa.sign(msg,d.secretKey),msg));check(dsa.verify(new Uint8Array(await s.sign('ML-DSA-87',nativeDsa,msg)),msg,d.publicKey));",
+" ks.fill(0);ds.fill(0);k.secretKey.fill(0);d.secretKey.fill(0);return {supported:true,primitiveOnly:true};}",
+"export class Probe{constructor(ctx){this.ctx=ctx;}async fetch(req){if(new URL(req.url).pathname==='/native')return Response.json(await nativeProbe());",
+" const a=await generateEncryptionKeyPair(),b=await generateEncryptionKeyPair();const from=await exportPublicKeyToHex(a.publicKey),to=await exportPublicKeyToHex(b.publicKey);",
+" const message='SYNTHETIC-DO-V4';const ciphertext=await encryptForPeer(message,a.privateKey,to);check(JSON.parse(ciphertext).version===4);check(!ciphertext.includes(message));",
+" await this.ctx.storage.put('ciphertext',ciphertext);check(await decryptFromPeer(await this.ctx.storage.get('ciphertext'),b.privateKey,from,'incoming')===message);",
+" return Response.json({v4:true,packetBytes:new TextEncoder().encode(ciphertext).length});}}",
+"export default {fetch(req,env){return env.PROBE.get(env.PROBE.idFromName('synthetic-only')).fetch(req);}};"
+].join('\n');
+const built=await esbuild.build({stdin:{contents:source,resolveDir:root,loader:'ts',sourcefile:'managed-local-do.ts'},bundle:true,format:'esm',platform:'browser',target:'es2022',write:false});
+const script=built.outputFiles[0].text;
+async function run(flag){const mf=new Miniflare({modules:true,script,compatibilityDate:'2026-04-30',compatibilityFlags:flag?['webcrypto_modern_algorithms']:[],durableObjects:{PROBE:{className:'Probe',useSQLite:true}}});
+ try{
+  const t=performance.now(),r=await mf.dispatchFetch('http://localhost/v4');assert.equal(r.status,200);const v=await r.json();assert.equal(v.v4,true);console.log(JSON.stringify({localDO:v,wallMs:performance.now()-t,flag}));
+  if(flag){const n=performance.now(),p=await mf.dispatchFetch('http://localhost/native');assert.equal(p.status,200);const result=await p.json();console.log(JSON.stringify({nativePrimitiveProbe:result,wallMs:performance.now()-n}));return result;}
+ }finally{await mf.dispose();}
+}
+await run(false);
+try{await run(true);}catch(e){if(/(unknown|unrecognized|invalid|unsupported).{0,100}webcrypto_modern_algorithms|webcrypto_modern_algorithms.{0,100}(unknown|unrecognized|invalid|unsupported)/is.test(String(e)))console.log('Native probe unavailable: pinned workerd rejects modern compatibility flag');else throw e;}
+console.log('External wall time only; not CPU, peak isolate memory, full hybrid-native compatibility, or production free-tier qualification.');

@@ -12,6 +12,9 @@ import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {once} from 'node:events';
 import {performance} from 'node:perf_hooks';
+import {QualificationDirect} from '../direct-qualification.mjs';
+import {importVaultKey} from '../page-store.mjs';
+import {makeResourceHandler} from '../mcp.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
 const require=createRequire(resolve(root,'package.json'));
 const esbuild=require('esbuild');
@@ -33,7 +36,9 @@ try {
     export {createRequestProof} from './lib/request-auth';
     export {publishPeerKey,readPeerKey,getEventFeed,storeEncryptedEvent} from './lib/relay-client';
     export {signMessagingEvent,validateMessagingEvent} from './lib/messaging';
-    export {retentionDescriptor} from './lib/retention-protocol';`},bundle:true,platform:'node',format:'esm',target:'node22',outfile:bundle,
+    export {retentionDescriptor,retentionScopeId} from './lib/retention-protocol';
+    export {bundleId,verifyBundle} from './lib/pq-public';
+    export {validateIdentity} from './lib/identity';`},bundle:true,platform:'node',format:'esm',target:'node22',outfile:bundle,
     plugins:[{name:'loopback-only-transport',setup(build){build.onResolve({filter:/native\/shared\/transport$/},()=>({path:'local-only',namespace:'local-only'}));build.onLoad({filter:/.*/,namespace:'local-only'},()=>({contents:`
       export async function apiFetch(path,init,before){
         if(!['/api/relay','/api/groups','/api/retention'].includes(path))throw Error('Forbidden test route');
@@ -62,5 +67,61 @@ try {
   const {bundle:conflicting}=await C.deviceFor(replacement);assert.equal(conflicting.address,bot.identity.publicKey);
   const conflict=await C.publishPeerKey(conflicting,await C.createRequestProof('keys:publish',conflicting,bot.identity.privateKey,bot.identity.publicKey));assert.equal(conflict.success,false);
   console.log('PASS: exact v4 synthetic direct message + same-event reply + immutable enrollment on local Rust relay');
+
+  // Additional managed direct path: persisted independent profile, exact v4
+  // wire, original relay, actual compiled Rust policy and scoped MCP dispatch.
+  const D=await mod('managed');
+  const {authorize_json}=require(resolve(root,'managed-worker/wasm-policy/serotine_managed_policy.js'));
+  class Storage {
+    rows=new Map();tail=Promise.resolve();
+    transaction(fn){const pending=this.tail.then(async()=>{const work=structuredClone(this.rows);const value=await fn({get:async k=>structuredClone(work.get(k)),put:async(k,v)=>work.set(k,structuredClone(v)),delete:async k=>work.delete(k)});this.rows=work;return value;});this.tail=pending.catch(()=>{});return pending;}
+  }
+  const storage=new Storage(),raw=crypto.getRandomValues(new Uint8Array(32)),vaultKey=await importVaultKey(raw);raw.fill(0);
+  let managed=await QualificationDirect.provision(D,storage,vaultKey,alice.identity.publicKey,authorize_json);
+  const managedAddress=managed.address;
+  assert.notEqual(managedAddress,alice.identity.publicKey);assert.notEqual(managedAddress,bot.identity.publicKey);
+  const notice=await managed.approveForQualification(bot.identity.publicKey);
+  const publicManaged={m:D,identity:{publicKey:managedAddress}};
+  const receivedNotice=await receive(bot,publicManaged,notice);
+  assert.match(receivedNotice.payload.content,/owner may review DMs/);
+  await new Promise(r=>setTimeout(r,5));
+  const managedIncoming=await send(bot,publicManaged,'SYNTHETIC-AUTHORIZED-'+crypto.randomUUID());
+  let ticket;
+  for(let i=0;i<55;i++){const result=await managed.step();ticket=result.ticket??ticket;if(result.done)break;if(i===54)throw Error('Managed sync incomplete');}
+  assert.ok(ticket);
+  // Restart without re-creating the address, PQ seeds or fingerprint.
+  managed=await QualificationDirect.restore(D,storage,vaultKey,managedAddress,alice.identity.publicKey,authorize_json);
+  assert.equal(managed.address,managedAddress);
+  assert.equal((await managed.read(ticket)).text,managedIncoming.payload.content);
+  assert.ok(!JSON.stringify([...storage.rows]).includes(managedIncoming.payload.content));
+  const resources={agent:'https://bot.invalid/mcp',owner:'https://bot.invalid/owner/api'};
+  const cfg={resources,issuer:'https://issuer.invalid',subject:'synthetic-owner',clients:{agent:'synthetic-agent',owner:'synthetic-owner'}};
+  const handler=makeResourceHandler(cfg,async role=>({active:true,iss:cfg.issuer,sub:cfg.subject,client_id:cfg.clients[role],aud:resources[role],scope:'serotine.'+role,exp:Date.now()/1000+600}),{
+    async invoke(role,name,args,recheck){
+      if(!await recheck())throw Error('Revoked');
+      if(name==='pending'){try{await managed.read(ticket);return {pending:true};}catch{return {pending:false};}}
+      if(name==='read')return managed.read(args.ticket);
+      if(name==='owner_read_dm')return managed.read(args.ticket,'owner');
+      if(name==='reply'){const e=await managed.reply(args.ticket,args.text,recheck);return {id:e.id};}
+      throw Error('Not supported in qualification');
+    }
+  });
+  const rpc=(name,args={})=>handler(new Request(resources.agent,{method:'POST',headers:{Authorization:'Bearer agent','Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}));
+  assert.deepEqual((await (await rpc('pending')).json()).result.structuredContent,{pending:true});
+  const answered=await rpc('reply',{ticket,text:'Synthetic managed response'});
+  assert.equal(answered.status,200);
+  const answeredId=(await answered.json()).result.structuredContent.id;
+  const feed={after:0},result=await B.getEventFeed(feed,await B.createRequestProof('event:sync',feed,bot.identity.privateKey,bot.identity.publicKey));
+  assert.ok(result.success);
+  const replyRow=result.messages.find(r=>r.id===answeredId&&r.senderPubKey===managedAddress&&r.recipientPubKey===bot.identity.publicKey);assert.ok(replyRow);
+  const replyEvent=JSON.parse(await B.decryptFromPeer(replyRow.encryptedData,bot.pair.privateKey,managedAddress,'incoming'));
+  assert.ok(await B.validateMessagingEvent(replyEvent,replyRow));
+  assert.equal(replyEvent.payload.replyTo,managedIncoming.id);
+  assert.match(replyEvent.payload.content,/Moshenic \(Bowen’s managed assistant\): Synthetic managed response/);
+  assert.equal((await rpc('reply',{ticket,text:'duplicate'})).status,409);
+  assert.deepEqual((await (await rpc('pending')).json()).result.structuredContent,{pending:false});
+  const ownerReview=await handler(new Request(resources.owner,{method:'POST',headers:{Origin:'https://bot.invalid',Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify({name:'owner_read_dm',args:{ticket}})}));
+  assert.equal(ownerReview.status,200);assert.equal((await ownerReview.json()).text,managedIncoming.payload.content);
+  console.log('PASS: persisted managed profile + actual v4 disclosure/DM + compiled Rust gate + scoped MCP same-event reply and duplicate refusal');
   console.table(timing);console.log('Node process timing only; not Cloudflare/WASM qualification.');
 } finally {if(child.exitCode===null){child.kill();await once(child,'exit').catch(()=>{});}await rm(dir,{recursive:true,force:true});}

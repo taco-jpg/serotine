@@ -41,4 +41,22 @@ jobs:
       - run: npm ci
       - run: npm run build:client
       - run: cargo build --locked -p serotine-server
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo build --manifest-path managed-worker/Cargo.toml --target wasm32-unknown-unknown --release --features wasm
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
+      - name: Generate local WASM policy binding
+        run: |
+          dir="$(cargo metadata --no-deps --format-version 1 --manifest-path managed-worker/Cargo.toml | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+          wasm-bindgen "$dir/wasm32-unknown-unknown/release/serotine_managed_policy.wasm" --target nodejs --out-dir managed-worker/wasm-policy
       - run: node managed-worker/tests/wire-smoke.mjs
+  workerd-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node managed-worker/tests/workerd-probe.mjs

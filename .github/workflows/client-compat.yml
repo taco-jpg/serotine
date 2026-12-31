@@ -1,0 +1,60 @@
+name: V4 client compatibility
+on:
+  pull_request:
+    paths:
+      - 'client-core/**'
+      - 'crates/serotine-core/**'
+      - 'lib/**'
+      - 'Cargo.lock'
+      - 'package-lock.json'
+      - '.github/workflows/client-compat.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'client-core/**'
+      - 'crates/serotine-core/**'
+      - 'lib/**'
+      - 'Cargo.lock'
+      - 'package-lock.json'
+      - '.github/workflows/client-compat.yml'
+permissions:
+  contents: read
+concurrency:
+  group: client-compat-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client-core
+      - name: Install repository dependencies
+        run: npm ci
+      - name: Native Rust and fixed WebCrypto vectors
+        run: |
+          cargo test --manifest-path client-core/Cargo.toml
+          node --test client-core/tests/vector.test.mjs
+          set -o pipefail
+          cargo run --quiet --manifest-path client-core/Cargo.toml --example native_vector | node client-core/tests/verify-native.mjs
+      - name: Compile actual WASM and generate Node bindings
+        run: |
+          cargo install wasm-bindgen-cli --version 0.2.131 --locked
+          cargo build --manifest-path client-core/Cargo.toml --target wasm32-unknown-unknown --release
+          wasm-bindgen --target nodejs --out-dir client-core/pkg client-core/target/wasm32-unknown-unknown/release/serotine_client_compat.wasm
+      - name: Actual WASM, original v4 provider, and independent synthetic identities
+        run: node --test client-core/tests/wasm-interop.test.mjs
+      - name: Original enrollment, migration, and downgrade regression
+        run: node --test tests/post-quantum.test.cjs

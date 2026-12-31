@@ -44,7 +44,7 @@ npm run build
 npm run deploy:check
 ```
 
-`dist/worker/index.js` is the generated ABI entry. `dist/worker/serotine_worker_bg.wasm` contains the Rust application. `dist/client` contains browser assets. `wrangler.rust.toml` binds both to the same Worker.
+`dist/worker/index.js` is the generated ABI entry. `dist/worker/serotine_worker_bg.wasm` contains the Rust application. `dist/client` contains browser assets. `wrangler.rust.toml` binds both to the same Worker. Production uses Worker-first routing with `dist/client`. The isolated asset-first experiment was rejected by actual missing-asset parity; see [local resource and parity gates](rust-migration-release-gates.md).
 
 The release profile intentionally retains Wasm custom sections required by wasm-bindgen. A native-only strip setting must not be applied to the Wasm build.
 

@@ -13,6 +13,8 @@ const net = require('node:net')
 const { spawn, spawnSync } = require('node:child_process')
 const { once } = require('node:events')
 const { webcrypto, randomBytes, randomUUID } = require('node:crypto')
+const { runRuntimeProbes, summary } = require('./rust-runtime-perf.cjs')
+const { compareAssetRouting } = require('./rust-asset-routing.cjs')
 
 const root = path.resolve(__dirname, '..')
 const wranglerRoot = path.dirname(require.resolve('wrangler/package.json'))
@@ -48,7 +50,7 @@ async function availablePort() {
   await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()))
   return port
 }
-async function start(summaryEnabled = false) {
+async function start(summaryEnabled = false, configPath = 'wrangler.rust.toml') {
   if (summaryEnabled) {
     assert.ok(!external, 'Missing-binding test must use a self-started local Worker.')
     // Never exercise a real AI binding, even if a reviewer enabled one locally.
@@ -61,11 +63,11 @@ async function start(summaryEnabled = false) {
     assert.ok(fs.existsSync(path.join(root, 'dist/client/index.html')), 'Build the browser first: node scripts/build-client.mjs')
     origin ||= `http://127.0.0.1:${await availablePort()}`
     logHandle ||= fs.openSync(path.join(artifacts, 'workerd.log'), 'a')
-    processHandle = spawn(process.execPath, [wrangler, 'dev', '--config', 'wrangler.rust.toml', '--local',
+    processHandle = spawn(process.execPath, [wrangler, 'dev', '--config', configPath, '--local',
       '--ip', '127.0.0.1', '--port', new URL(origin).port, '--inspector-port', '0', '--persist-to', persist, '--test-scheduled',
       '--var', `SUMMARY_AI_ENABLED:${summaryEnabled}`, '--var', 'CALL_TURN_KEY_ID:', '--var', 'CALL_TURN_API_TOKEN:',
       '--var', 'SEROTINE_CALL_SOCKET_DIAGNOSTICS:true'],
-    { cwd: root, env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', logHandle, logHandle] })
+    { cwd: root, env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_SEND_ERROR_REPORTS: 'false', CLOUDFLARE_CF_FETCH_ENABLED: 'false' }, stdio: ['ignore', logHandle, logHandle] })
     processHandle.on('error', error => console.error(`Local workerd launch: ${error.message}`))
   }
   for (const until = Date.now() + 45_000; Date.now() < until;) {
@@ -282,9 +284,57 @@ async function verifyFresh() {
 }
 
 async function main() {
+  if (!external) {
+    const originalPersist = persist
+    const synthetic = await identity()
+    const comparisonStart = async (summaryEnabled, configPath) => {
+      persist = fs.mkdtempSync(path.join(artifacts, 'routing-storage-'))
+      stores.push(persist)
+      await start(summaryEnabled, configPath)
+    }
+    const signedSync = async () => {
+      const began = performance.now()
+      const response = await rawRequest(await envelope(synthetic, 'event:sync'))
+      const bytes = Buffer.from(await response.arrayBuffer())
+      assert.equal(response.status, 200)
+      assert.deepEqual(JSON.parse(bytes.toString('utf8')), { success: true, messages: [], nextCursor: 0, hasMore: false })
+      return { status: response.status, headers: Object.fromEntries(response.headers), bytes: bytes.length,
+        sha256: await digest(bytes), wallMs: performance.now() - began }
+    }
+    let routingReport
+    try {
+      routingReport = await compareAssetRouting({ root, artifacts, start: comparisonStart, stop, getOrigin: () => origin, signedSync })
+    } finally { persist = originalPersist }
+    if (routingReport.status === 'rejected') {
+      passed('Original Worker-first routing assertions; asset-first experiment rejected, production unchanged')
+    } else {
+      passed('Local-only asset-first parity verified; production still Worker-first')
+    }
+  }
+  // Legacy leases last only 30–40 seconds. Seed after the two comparisons, not before.
   const [a, b, outsider] = await Promise.all([identity(), identity(), identity()])
   const imported = external ? undefined : await seedLegacy(a, b)
+  const started = performance.now()
   await start()
+  const startupToHealthMs = performance.now() - started
+  const runtimePerf = external ? null : await runRuntimeProbes({ origin, runtime: 'worker',
+    assetRoot: path.join(root, 'dist/client'), workerWasm: path.join(root, 'dist/worker/serotine_worker_bg.wasm') })
+  const savePerf = () => {
+    if (runtimePerf) fs.writeFileSync(path.join(artifacts, 'runtime-perf.json'), JSON.stringify(runtimePerf, null, 2) + '\n')
+  }
+  if (runtimePerf) {
+    runtimePerf.localStartupToHealthMs = startupToHealthMs
+    savePerf()
+    const idle = []
+    for (let i = 0; i < 6; i++) {
+      const begin = performance.now()
+      assert.deepEqual((await request(outsider, 'event:sync')).messages, [])
+      idle.push(performance.now() - begin)
+    }
+    runtimePerf.signedEmptySync = { firstMs: idle[0], warmWall: summary(idle.slice(1)) }
+    savePerf()
+    passed('Bounded static asset and signed idle-sync performance probes')
+  }
   const home = await fetch(origin)
   assert.equal(home.status, 200)
   assert.match(await home.text(), /Serotine/)
@@ -322,20 +372,33 @@ async function main() {
   passed('Additive D1/DO schema, WebCrypto signatures, nonce replay, R2 event hydration and legacy inbox')
 
   const uploadId = randomUUID(), messageId = randomUUID(), capability = randomBytes(32).toString('hex')
-  const size = 32 * 1024, bytes = randomBytes(size + 16), chunkHash = await digest(bytes)
+  const size = external ? 32 * 1024 : 4 * 1024 * 1024
+  const bytes = randomBytes(size + 16), chunkHash = await digest(bytes)
   await request(a, 'file:init', { uploadId, size, chunkCount: 1, accessHash: await digest(new TextEncoder().encode(capability)) })
   const chunk = { uploadId, index: 0, size: bytes.byteLength, digest: chunkHash }
+  const firstUpload = performance.now()
   await request(a, 'file:chunk', chunk, { bytes })
+  const retryUpload = performance.now()
   await request(a, 'file:chunk', chunk, { bytes })
+  const uploadDone = performance.now()
+  if (runtimePerf) {
+    runtimePerf.chunk = { bytes: bytes.length, uploadWallMs: retryUpload - firstUpload, retryWallMs: uploadDone - retryUpload }
+    savePerf()
+  }
   await request(a, 'file:complete', { uploadId })
   await request(a, 'file:publish', { uploadId })
   const manifestHash = await digest(new TextEncoder().encode(JSON.stringify([chunkHash])))
   await request(a, 'file:delivery', { uploadId, messageId, manifestHash, recipients: [b.publicKey], scope: conversation })
   const denied = await request(b, 'file:read', { uploadId, index: 0, capability: '0'.repeat(64) }, { raw: true })
   assert.equal(denied.status, 404)
+  const readStarted = performance.now()
   const download = await request(b, 'file:read', { uploadId, index: 0, capability }, { raw: true })
   assert.equal(download.status, 200)
   assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes)
+  if (runtimePerf) {
+    runtimePerf.chunk.readWallMs = performance.now() - readStarted
+    savePerf()
+  }
   const received = { uploadId, messageId, manifestHash, capability }
   await request(b, 'file:received', received)
   await request(b, 'file:received', received)

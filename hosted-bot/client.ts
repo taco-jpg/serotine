@@ -199,7 +199,7 @@ class ManagedBot {
     if (name === "owner_conversations") {
       return { items: this.engine.model.conversations.filter(c => c.id !== this.state.bot &&
         (c.kind === "direct" || (c.kind === "group" && (c.invitation?.invitation.admin === this.state.owner || (c.members.includes(this.state.owner) && c.members.includes(this.state.bot))))))
-        .slice(0, 100).map(c => ({ conversation: c.id, kind: c.kind, request: c.request, enabled: !!this.state.grants[c.id], muted: c.notificationMode === "muted", blocked: c.blocked })) }
+        .slice(0, 100).map(c => ({ conversation: c.id, kind: c.kind, label: c.name, request: c.request, enabled: !!this.state.grants[c.id], ready: this.active(c.id, this.state.grants[c.id]) && !!this.state.grants[c.id]?.readyAt, memberCount: c.kind === "group" ? c.members.length : undefined, muted: c.notificationMode === "muted", blocked: c.blocked })) }
     }
     if (name === "owner_control") {
       const cid = String(args.conversation), action = String(args.action), c = this.c(cid)

@@ -30,7 +30,7 @@ async function refresh() {
   if (!conversations.items.length) paragraph(list, 'No requests or conversations.')
   for (const c of conversations.items) {
     const row = document.createElement('section')
-    paragraph(row, c.kind + ' · ' + (c.request ? 'request' : c.enabled ? 'approved' : 'not enabled') + '\n' + c.conversation)
+    paragraph(row, c.label + '\n' + c.kind + ' · ' + (c.request ? 'request' : c.ready ? 'ready' : c.enabled ? 'awaiting membership or disclosure' : 'not enabled') + '\n' + c.conversation)
     const control = action => async () => {
       if (['approve', 'revoke', 'block', 'leave'].includes(action) && !confirm(action + ' this conversation?')) return
       await call('owner_control', { conversation: c.conversation, action })

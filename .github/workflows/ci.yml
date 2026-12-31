@@ -86,6 +86,9 @@ jobs:
           trap 'kill "$server_pid"' EXIT
           for attempt in $(seq 1 30); do curl --fail --silent http://127.0.0.1:3310/healthz && break || sleep 1; done
           SEROTINE_TEST_URL=http://127.0.0.1:3310 npm run test:rust-browser
+      - name: Exercise independent hosted bot against isolated Rust relay
+        if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && steps.chromium_install.outcome == 'success' }}
+        run: node scripts/hosted-bot-smoke.cjs
       - name: Save accumulated Rust outputs
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
         uses: actions/cache/save@v4

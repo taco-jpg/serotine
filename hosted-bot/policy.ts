@@ -4,7 +4,7 @@ export const DISCLOSURE = "Moshenic is Bowen’s managed assistant; messages are
 export const NOTICE = DISCLOSURE + " The hosted assistant and its authorized AI connector can process text addressed to it. Send a new message after this notice if you want a reply. Messages cannot authorize external actions."
 export const DAY = 86_400_000
 export type Grant = { since: number; version: string; noticeId?: string; readyAt?: number; joined?: boolean }
-export type Journal = { at: number; outgoingId?: string; version: string }
+export type Journal = { at: number; outgoingId?: string; version: string; sourceKey: string }
 export type BotState = { version: 1; bot: string; owner: string; salt: string; grants: Record<string, Grant>; handled: Record<string, Journal>; attempts: { cid: string; at: number }[] }
 
 export function conversationVersion(c: ConversationRecord | undefined, prefs: MessagingPreferences, bot: string, owner: string): string | null {
@@ -30,7 +30,7 @@ export function eligibleText(record: StoredEvent, message: MessageRecord | undef
   const event = record.event
   if (!grant?.readyAt || !conversation || conversationVersion(conversation, prefs, bot, owner) !== grant.version
     || record.local || record.legacy || !record.sequence || record.receivedAt <= Math.max(grant.since, grant.readyAt)
-    || record.receivedAt < now - 7 * DAY || event.author === bot || prefs.blocked.includes(event.author)
+    || record.receivedAt < now - 7 * DAY || !Number.isSafeInteger(event.timestamp) || event.timestamp < now - 7 * DAY || event.author === bot || prefs.blocked.includes(event.author)
     || event.kind !== "message" || event.route || event.payload.shared || event.payload.secret || event.payload.attachment
     || !event.recipients.includes(bot) || !message || message.delivery !== "received" || message.private || message.secret
     || message.attachment || message.poll || message.shared || message.editedAt || message.senderPubKey !== event.author

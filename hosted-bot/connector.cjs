@@ -1,4 +1,6 @@
 const http = require('node:http')
+const fs = require('node:fs')
+const path = require('node:path')
 const { timingSafeEqual } = require('node:crypto')
 
 const ticket = { type: 'string', pattern: '^[0-9a-f]{64}$' }
@@ -89,7 +91,8 @@ async function readBody(req) {
 }
 const versions = new Set(['2025-03-26', '2025-06-18', '2025-11-25'])
 function makeServer(config, controller, verify = introspector(config)) {
-  const resource = httpsURL(config.resource), issuer = httpsURL(config.issuer)
+  const resource = httpsURL(config.resource)
+  httpsURL(config.issuer)
   if (new URL(resource).pathname !== '/mcp' || !config.ownerSubject) throw Error('Exact MCP resource and owner subject required.')
   const metadata = new URL('/.well-known/oauth-protected-resource/mcp', resource).href
   let inflight = 0
@@ -98,7 +101,8 @@ function makeServer(config, controller, verify = introspector(config)) {
       if (req.method === 'GET' && ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource'].includes(req.url)) {
         return json(res, 200, { resource: config.resource, authorization_servers: [config.issuer], scopes_supported: ['serotine.agent', 'serotine.owner'], bearer_methods_supported: ['header'] })
       }
-      if (req.url !== '/mcp') return json(res, 404, { error: 'Not found.' })
+      const ownerPath = ['/owner', '/owner.js', '/owner/api'].includes(req.url)
+      if (req.url !== '/mcp' && !ownerPath) return json(res, 404, { error: 'Not found.' })
       // Remote MCP clients normally send no Origin. Reject cross-origin browser
       // requests rather than treating browser cookies as authorization.
       if (req.headers.origin && req.headers.origin !== new URL(resource).origin) return json(res, 403, { error: 'Origin denied.' })
@@ -109,6 +113,31 @@ function makeServer(config, controller, verify = introspector(config)) {
       try {
         const role = await verify(bearer[1])
         if (role !== 'agent' && role !== 'owner') return json(res, 401, { error: 'Authorization denied.' }, { 'WWW-Authenticate': 'Bearer resource_metadata="' + metadata + '"' })
+        const recheck = async () => await verify(bearer[1]) === role
+        if (ownerPath) {
+          if (role !== 'owner') return json(res, 403, { error: 'Owner access required.' })
+          if (req.method === 'GET' && (req.url === '/owner' || req.url === '/owner.js')) {
+            const script = req.url.endsWith('.js')
+            res.writeHead(200, { 'Content-Type': script ? 'application/javascript; charset=utf-8' : 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+              'Content-Security-Policy': "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" })
+            return res.end(fs.readFileSync(path.join(__dirname, script ? 'owner.js' : 'owner.html')))
+          }
+          if (req.method !== 'POST' || req.url !== '/owner/api') return json(res, 405, { error: 'Method unavailable.' })
+          // Required even for proxy-authenticated browser sessions; no cross-origin
+          // form posts, third-party scripts, or credential-bearing redirects.
+          if (req.headers.origin !== new URL(resource).origin) return json(res, 403, { error: 'Origin denied.' })
+          if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return json(res, 415, { error: 'JSON required.' })
+          let body
+          try { body = await readBody(req) } catch { return json(res, 400, { error: 'Invalid request.' }) }
+          const definition = ownerTools.find(t => t.name === body?.name)
+          if (!definition || !validateArgs(definition.inputSchema, body?.args ?? {})) return json(res, 400, { error: 'Invalid operation.' })
+          try { return json(res, 200, await controller.call(definition.name, body.args ?? {}, recheck)) }
+          catch { return json(res, 409, { error: 'Operation unavailable. Review current policy and connection.' }) }
+        }
+        // Owner management is never exposed as an MCP tool, even if an owner
+        // token is accidentally configured as an agent plugin credential.
+        if (role !== 'agent') return json(res, 403, { error: 'Agent scope required.' })
         if (req.method !== 'POST') return json(res, 405, { error: 'Use POST.' }, { Allow: 'POST' })
         if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return json(res, 415, { error: 'JSON required.' })
         let request
@@ -118,7 +147,7 @@ function makeServer(config, controller, verify = introspector(config)) {
         if (id === undefined && request.method.startsWith('notifications/')) { res.writeHead(202, { 'Cache-Control': 'no-store' }); return res.end() }
         if (typeof id !== 'string' && !Number.isSafeInteger(id)) return rpcError(res, null, -32600, 'Invalid request ID.')
         const ok = result => json(res, 200, { jsonrpc: '2.0', id, result })
-        const tools = role === 'agent' ? agentTools : ownerTools
+        const tools = agentTools
         if (request.method === 'initialize') {
           const protocolVersion = request.params?.protocolVersion
           return ok({ protocolVersion: versions.has(protocolVersion) ? protocolVersion : '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'serotine-managed-messenger', version: '0.1.0' } })
@@ -130,7 +159,7 @@ function makeServer(config, controller, verify = introspector(config)) {
         const args = request.params?.arguments ?? {}
         if (!definition || !validateArgs(definition.inputSchema, args)) return rpcError(res, id, -32602, 'Tool or arguments unavailable.')
         try {
-          const result = await controller.call(definition.name, args)
+          const result = await controller.call(definition.name, args, recheck)
           return ok({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result })
         } catch {
           return ok({ isError: true, content: [{ type: 'text', text: 'Operation unavailable. Check current authorization, conversation eligibility, relay status and rate limits.' }] })

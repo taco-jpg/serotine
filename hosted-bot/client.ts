@@ -21,7 +21,7 @@ function loadState(bot: string, owner: string) {
       || typeof g.version !== "string" || (g.noticeId !== undefined && !uuid.test(g.noticeId))
       || (g.readyAt !== undefined && !Number.isSafeInteger(g.readyAt)))
     || Object.entries(s.handled).some(([id, j]) => !ticketPattern.test(id) || !j || !Number.isSafeInteger(j.at)
-      || typeof j.version !== "string" || (j.outgoingId !== undefined && !uuid.test(j.outgoingId)))
+      || typeof j.version !== "string" || typeof j.sourceKey !== "string" || (j.outgoingId !== undefined && !uuid.test(j.outgoingId)))
     || s.attempts.some(x => !x || !cidPattern.test(x.cid) || !Number.isSafeInteger(x.at))) throw Error("Invalid managed identity state.")
   return s
 }
@@ -41,6 +41,7 @@ class ManagedBot {
   private state: BotState
   private failed = false
   private synchronizedAt = 0
+  private sendPermit?: string
   constructor(identity: NonNullable<Awaited<ReturnType<typeof loadIdentity>>>, owner: string) {
     this.state = loadState(identity.publicKey, owner)
     this.engine = new MessagingEngine(identity, { allowMessage: record => this.allowOutgoing(record) })
@@ -59,10 +60,10 @@ class ManagedBot {
     if (e.id === g.noticeId && e.payload.content === NOTICE && !e.payload.replyTo) return true
     // An expired, removed or blocked inbound message cannot release a queued
     // answer, even if the answer was already durably stored before revocation.
-    if (!g.readyAt || !e.payload.replyTo) return false
-    return Object.values(this.state.handled).some(j => j.outgoingId === e.id && j.version === g.version)
-      && this.engine.records.some(r => r.event.id === e.payload.replyTo && storedConversationId(r, this.state.bot) === cid
-        && this.isEligible(r))
+    if (!g.readyAt || !e.payload.replyTo || this.sendPermit !== e.id) return false
+    const entry = Object.values(this.state.handled).find(j => j.outgoingId === e.id && j.version === g.version)
+    return !!entry && this.engine.records.some(r => r.key === entry.sourceKey && r.event.id === e.payload.replyTo
+      && storedConversationId(r, this.state.bot) === cid && this.isEligible(r))
   }
   private isEligible(r: StoredEvent) {
     const cid = storedConversationId(r, this.state.bot)
@@ -152,6 +153,14 @@ class ManagedBot {
   async call(name: string, args: Record<string, unknown>) {
     // Every exposed operation gets fresh signed relay state; no arbitrary
     // engine methods, contact lookup, export, history scan or destination.
+    // Fence a known grant before any synchronization or queued control work.
+    if (name === "owner_control" && ["revoke", "mute", "block", "leave"].includes(String(args.action))) {
+      const cid = String(args.conversation)
+      if (this.state.grants[cid]) {
+        delete this.state.grants[cid]; this.persist()
+        if (args.action === "revoke") return { revoked: true }
+      }
+    }
     await this.tick()
     if (name === "identity") return { address: this.state.bot, name: "Moshenic", disclosure: DISCLOSURE }
     if (name === "pending") return { pending: (await this.rows(false, false)).length > 0 }
@@ -172,7 +181,7 @@ class ManagedBot {
       const cid = storedConversationId(record, this.state.bot)
       if (Object.keys(this.state.handled).length >= 5000) throw Error("Managed journal capacity reached.")
       if (name === "reply" && !reserveRate(this.state, cid, Date.now())) throw Error("Reply rate limited.")
-      const j = { at: Date.now(), version: this.state.grants[cid].version } as BotState["handled"][string]
+      const j = { at: Date.now(), version: this.state.grants[cid].version, sourceKey: record.key } as BotState["handled"][string]
       this.state.handled[ticket] = j
       this.persist() // Reserve before signing; a lost response never duplicates a reply.
       if (name === "dismiss") return { dismissed: true }
@@ -180,9 +189,12 @@ class ManagedBot {
       if (typeof text !== "string" || !text.trim() || text.length > 4000) throw Error("Invalid reply.")
       j.outgoingId = await this.engine.sendText(cid, "Moshenic (Bowen’s managed assistant):\n" + text.trim(), record.event.id)
       this.persist()
-      await this.sync()
-      const sent = this.engine.records.find(r => r.local && r.event.id === j.outgoingId)
-      return { queued: true, relayConfirmed: !!sent && sent.event.recipients.every(peer => sent.delivered.includes(peer)) }
+      this.sendPermit = j.outgoingId
+      try {
+        await this.sync()
+        const sent = this.engine.records.find(r => r.local && r.event.id === j.outgoingId)
+        return { queued: true, relayConfirmed: !!sent && sent.event.recipients.every(peer => sent.delivered.includes(peer)) }
+      } finally { this.sendPermit = undefined } // Never resume a reply after an ambiguous response/restart.
     }
     if (name === "owner_conversations") {
       return { items: this.engine.model.conversations.filter(c => c.id !== this.state.bot &&

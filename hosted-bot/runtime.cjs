@@ -43,7 +43,10 @@ function pageController(page) {
   }
   return {
     tick: () => serialize(() => page.evaluate(() => window.managedBot.tick())),
-    call: (name, args) => serialize(() => page.evaluate(({ name, args }) => window.managedBot.call(name, args), { name, args })),
+    call: (name, args, authorize = async () => true) => serialize(async () => {
+      if (!await authorize()) throw Error('Authorization no longer active.')
+      return page.evaluate(({ name, args }) => window.managedBot.call(name, args), { name, args })
+    }),
     close: () => serialize(() => page.evaluate(() => window.managedBot?.stop()).catch(() => {})),
   }
 }

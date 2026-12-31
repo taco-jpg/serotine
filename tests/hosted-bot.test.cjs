@@ -40,12 +40,19 @@ test('MCP scope isolation, strict arguments, no unauthorized invocation, generic
   assert.equal((await call('other', 'tools/list')).status, 401)
   assert.equal((await call('owner', 'tools/list', {}, { Origin: 'https://evil.example' })).status, 403)
   const agent = (await call('agent', 'tools/list')).body.result.tools.map(t => t.name)
-  const owner = (await call('owner', 'tools/list')).body.result.tools.map(t => t.name)
+  const owner = await call('owner', 'tools/list')
   assert.deepEqual(agent, ['identity', 'pending', 'list', 'read', 'reply', 'dismiss'])
-  assert.deepEqual(owner, ['identity', 'owner_conversations', 'owner_list_dms', 'owner_read_dm', 'owner_control'])
+  assert.equal(owner.status, 403)
   assert.equal((await call('agent', 'tools/call', { name: 'owner_list_dms' })).body.error.code, -32602)
-  assert.equal((await call('owner', 'tools/call', { name: 'reply', arguments: { ticket: 'a'.repeat(64), text: 'x' } })).body.error.code, -32602)
+  assert.equal((await call('owner', 'tools/call', { name: 'reply', arguments: { ticket: 'a'.repeat(64), text: 'x' } })).status, 403)
   assert.equal((await call('agent', 'tools/call', { name: 'reply', arguments: { ticket: 'a'.repeat(64), text: 'x', recipient: 'evil' } })).body.error.code, -32602)
+  const ownerURL = url.replace('/mcp', '/owner/api')
+  const ownerCall = (token, name, origin = 'https://bot.example.invalid') => fetch(ownerURL, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, Origin: origin }, body: JSON.stringify({ name, args: {} }) })
+  assert.equal((await ownerCall('agent', 'owner_list_dms')).status, 403)
+  assert.equal((await ownerCall('owner', 'owner_list_dms', 'https://evil.example')).status, 403)
+  assert.equal((await ownerCall('owner', 'reply')).status, 400)
+  assert.equal((await fetch(url.replace('/mcp', '/owner'), { headers: { Authorization: 'Bearer agent' } })).status, 403)
+  assert.equal((await fetch(url.replace('/mcp', '/owner'), { headers: { Authorization: 'Bearer owner' } })).status, 200)
   assert.deepEqual(calls, [])
   const wake = await call('agent', 'tools/call', { name: 'pending' })
   assert.deepEqual(wake.body.result.structuredContent, { pending: true })
@@ -60,7 +67,7 @@ test('text eligibility is current, accepted, ordinary, post-notice and recipient
   const prefs = { accepted: [peer], blocked: [], archived: [], notifications: {} }
   const direct = { id: peer, kind: 'direct', members: [bot, peer], request: false, blocked: false, archived: false, notificationMode: 'all' }
   const grant = { since: 10, readyAt: 20, version: 'direct:0' }
-  const event = { id: 'id', author: peer, conversationId: bot, recipients: [bot], kind: 'message', payload: { content: 'hello' } }
+  const event = { id: 'id', author: peer, conversationId: bot, recipients: [bot], kind: 'message', timestamp: 30, payload: { content: 'hello' } }
   const r = { event, sequence: 1, receivedAt: 30, local: false }
   const m = { id: 'id', senderPubKey: peer, conversationId: peer, content: 'hello', delivery: 'received' }
   const allowed = (record = r, message = m, c = direct, p = prefs, g = grant) => eligibleText(record, message, c, p, bot, owner, g, now)
@@ -80,7 +87,7 @@ test('group content requires both owner and bot in the same authenticated curren
   const prefs = { accepted: [], blocked: [], archived: [], notifications: {} }
   const group = { id: cid, protocol: 2, members: [bot, owner, peer], signature: 'current' }
   const c = { id: cid, kind: 'group', group, members: group.members, notificationMode: 'all' }
-  const event = { id: 'x', group, author: peer, conversationId: cid, recipients: [bot, owner], kind: 'message', payload: { content: 'group' } }
+  const event = { id: 'x', group, author: peer, conversationId: cid, recipients: [bot, owner], kind: 'message', timestamp: 30, payload: { content: 'group' } }
   const r = { event, sequence: 1, receivedAt: 30, local: false }
   const m = { id: 'x', senderPubKey: peer, conversationId: cid, delivery: 'received', content: 'group' }
   const grant = { since: 10, readyAt: 20, version: 'group:current' }

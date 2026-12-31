@@ -25,12 +25,22 @@ pub enum Rejection {
 /// The adapter must still use the packaged HTTPS origin, disallow redirects,
 /// cap the encoded IPC input before allocating, and preserve signed bytes.
 /// No network, logging, keys, filesystem or account operations occur here.
-#[derive(Debug)]
 pub struct ApprovedRequest<'a> {
     path: &'static str,
     method: &'static str,
     headers: Vec<(&'static str, &'a str)>,
     body: Option<&'a [u8]>,
+}
+
+// Deliberately omit header values and payload from diagnostic output.
+impl std::fmt::Debug for ApprovedRequest<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ApprovedRequest")
+            .field("path", &self.path)
+            .field("method", &self.method)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> ApprovedRequest<'a> {
@@ -173,6 +183,9 @@ mod tests {
             ]
         );
         assert_eq!(request.body(), Some(body.as_slice()));
+        let diagnostic = format!("{request:?}");
+        assert!(!diagnostic.contains("synthetic"));
+        assert!(!diagnostic.contains("application/json"));
     }
 
     #[test]

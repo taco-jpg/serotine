@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/serotine-core", "crates/serotine-server", "crates/serotine-worker"]
+default-members = ["crates/serotine-core", "crates/serotine-server"]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+async-trait = "0.1"
+base64 = "0.22"
+hex = "0.4"
+hmac = "0.12"
+p256 = { version = "0.13", features = ["ecdsa"] }
+ryu-js = "1.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10"
+serotine-core = { path = "crates/serotine-core" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = false
+
+[profile.release.package.serotine-worker]
+opt-level = "s"

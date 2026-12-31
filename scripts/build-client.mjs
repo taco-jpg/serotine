@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+/** Build the unchanged browser UI for the Rust service; no Next server runtime. */
+import { build } from "esbuild"
+import postcss from "postcss"
+import tailwind from "@tailwindcss/postcss"
+import { createHash } from "node:crypto"
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+const destination = path.join(root, "dist", "client")
+const globals = path.join(root, "app", "globals.css")
+await rm(destination, { recursive: true, force: true })
+await mkdir(destination, { recursive: true })
+const result = await build({
+  absWorkingDir: root,
+  entryPoints: { app: path.join(root, "browser", "main.tsx") },
+  outdir: destination,
+  bundle: true,
+  format: "esm",
+  platform: "browser",
+  target: ["es2022"],
+  minify: true,
+  splitting: true,
+  metafile: true,
+  sourcemap: false,
+  jsx: "automatic",
+  tsconfig: path.join(root, "tsconfig.json"),
+  entryNames: "assets/[name]-[hash]",
+  chunkNames: "assets/[name]-[hash]",
+  assetNames: "assets/[name]-[hash]",
+  legalComments: "eof",
+  alias: {
+    "next/link": path.join(root, "browser", "link.tsx"),
+    "next/navigation": path.join(root, "browser", "navigation.ts"),
+  },
+  define: {
+    "process.env.NODE_ENV": '"production"',
+    // This is the existing intentionally public browser key. No other build
+    // environment values are copied into the application bundle.
+    "process.env.NEXT_PUBLIC_GIPHY_API_KEY": JSON.stringify(process.env.NEXT_PUBLIC_GIPHY_API_KEY) ?? "undefined",
+  },
+  loader: { ".module.css": "local-css", ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".svg": "file" },
+  external: ["/fonts/*", "/giphy/*"],
+  plugins: [{
+    name: "serotine-tailwind",
+    setup(builder) {
+      builder.onLoad({ filter: /[/\\]app[/\\]globals\.css$/ }, async args => {
+        const css = await readFile(args.path, "utf8")
+        const transformed = await postcss([tailwind({ base: root })]).process(css, { from: globals })
+        return { contents: transformed.css, loader: "css", resolveDir: path.dirname(globals) }
+      })
+    },
+  }],
+  logLevel: "info",
+  logLimit: 12,
+})
+const forbidden = Object.keys(result.metafile.inputs).filter(input => {
+  const normalized = path.relative(root, path.resolve(root, input)).split(path.sep).join("/")
+  return /^(?:app\/api(?:\/|$)|app\/actions(?:[./]|$)|lib\/db(?:[./]|$))/.test(normalized)
+    || /(?:^|\/)node_modules\/(?:server-only|@opennextjs)(?:\/|$)/.test(normalized)
+})
+if (forbidden.length) {
+  await rm(destination, { recursive: true, force: true })
+  throw new Error(`Server modules crossed the static browser boundary: ${forbidden.join(", ")}`)
+}
+const entry = Object.entries(result.metafile.outputs).find(([, value]) => value.entryPoint === "browser/main.tsx")
+if (!entry || !entry[1].cssBundle) throw new Error("The browser entry and stylesheet were not emitted.")
+const browserPath = name => "/" + path.relative(destination, path.resolve(root, name)).split(path.sep).join("/")
+const javascript = browserPath(entry[0])
+const css = browserPath(entry[1].cssBundle)
+await cp(path.join(root, "public"), destination, { recursive: true })
+const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="Private, end-to-end encrypted chats, groups, and file sharing.">
+  <title>Serotine | Secure Communication</title>
+  <script>try{const t=localStorage.getItem('theme');const d=t==='dark'||((!t||t==='system')&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);document.documentElement.style.colorScheme=d?'dark':'light'}catch{}</script>
+  <link rel="stylesheet" href="${css}">
+  <script type="module" src="${javascript}"></script>
+</head>
+<body class="min-h-dvh font-sans antialiased">
+  <div id="root"></div>
+  <noscript>Enable JavaScript to use Serotine. Your identity and encryption run on your device.</noscript>
+</body>
+</html>
+`
+await writeFile(path.join(destination, "index.html"), html)
+const artifacts = {}
+for (const output of Object.keys(result.metafile.outputs)) {
+  const data = await readFile(path.resolve(root, output))
+  artifacts[browserPath(output)] = { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") }
+}
+await writeFile(path.join(destination, "asset-manifest.json"), JSON.stringify({ version: 1, javascript, css, artifacts }, null, 2) + "\n")
+console.log(`Static browser built: ${path.relative(root, destination)} (${Object.keys(artifacts).length} assets)`)

@@ -11,20 +11,92 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - name: Restore accumulated Rust outputs
+        id: rust_outputs
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: serotine-rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', '.github/workflows/ci.yml', 'scripts/build-worker.mjs') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            serotine-rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', '.cargo/config.toml', '.github/workflows/ci.yml', 'scripts/build-worker.mjs') }}-
+            serotine-rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Bootstrap from existing Rust cache
+        if: steps.rust_outputs.outputs.cache-matched-key == ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
       - run: npm ci
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy -p serotine-worker --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo test --workspace --locked
       - run: npm test
       - run: npm run typecheck
-      - run: npm run db:migrate:local
+      - run: npm run typecheck:client
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
       - run: npm run build
-        env:
-          NEXT_TELEMETRY_DISABLED: 1
-      - run: test -f .open-next/worker.js
-      - name: Validate Worker bundle and bindings without deploying
+        id: runtime_build
+      - name: Package runtimes for local reproduction
+        run: |
+          cargo build --locked -p serotine-server
+          tar -czf serotine-rust-runtime-preview.tar.gz dist/client dist/worker target/debug/serotine-server wrangler.rust.toml README.md docs/rust-runtime.md
+      - name: Preserve compiled runtimes
+        uses: actions/upload-artifact@v4
+        with:
+          name: serotine-rust-runtime-preview
+          path: serotine-rust-runtime-preview.tar.gz
+          compression-level: 0
+          retention-days: 7
+      - name: Validate Rust Worker bundle without deploying
         run: npm run deploy:check
+      - name: Exercise Rust Worker with local Cloudflare bindings
+        run: npm run test:rust-worker
+      - name: Install browser for native integration
+        id: chromium_install
+        if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
+        run: npx playwright install --with-deps chromium
+      - name: Exercise browser against Rust
+        if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && steps.chromium_install.outcome == 'success' }}
+        run: |
+          cargo build --locked -p serotine-server
+          target/debug/serotine-server --listen 127.0.0.1:3310 --database /tmp/serotine-ci/relay.sqlite3 --objects /tmp/serotine-ci/objects > /tmp/serotine-ci.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          for attempt in $(seq 1 30); do curl --fail --silent http://127.0.0.1:3310/healthz && break || sleep 1; done
+          SEROTINE_TEST_URL=http://127.0.0.1:3310 npm run test:rust-browser
+      - name: Save accumulated Rust outputs
+        if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: ${{ steps.rust_outputs.outputs.cache-primary-key }}

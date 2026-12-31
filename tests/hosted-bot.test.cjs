@@ -92,6 +92,10 @@ test('group content requires both owner and bot in the same authenticated curren
   const m = { id: 'x', senderPubKey: peer, conversationId: cid, delivery: 'received', content: 'group' }
   const grant = { since: 10, readyAt: 20, version: 'group:current' }
   assert.equal(eligibleText(r, m, c, prefs, bot, owner, grant, 1000), true)
+  // An acceptance preference cannot authorize a misclassified group shell.
+  assert.equal(conversationVersion({ id: cid, kind: 'direct', members: [bot, cid], notificationMode: 'all' },
+    { ...prefs, accepted: [cid] }, bot, owner), null)
+  assert.equal(conversationVersion({ ...c, request: true, members: [] }, { ...prefs, accepted: [cid] }, bot, owner), null)
   assert.equal(conversationVersion({ ...c, members: [bot, peer] }, prefs, bot, owner), null)
   assert.equal(conversationVersion({ ...c, members: [owner, peer] }, prefs, bot, owner), null)
   assert.equal(conversationVersion(c, { ...prefs, blocked: [peer] }, bot, owner), null)

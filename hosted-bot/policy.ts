@@ -12,7 +12,8 @@ export function conversationVersion(c: ConversationRecord | undefined, prefs: Me
     || prefs.archived.includes(c.id) || prefs.blocked.includes(c.id) || prefs.closedRetention?.includes(c.id)
     || prefs.directOnly?.includes(c.id) || (prefs.notifications[c.id] ?? c.notificationMode) === "muted") return null
   if (c.kind === "direct") {
-    return prefs.accepted.includes(c.id) && c.members.includes(bot) && c.members.includes(c.id)
+    return !c.id.startsWith("group:") && !c.group && !c.invitation
+      && prefs.accepted.includes(c.id) && c.members.includes(bot) && c.members.includes(c.id)
       ? "direct:" + (prefs.relationshipBoundaries?.[c.id] ?? 0) : null
   }
   const group = c.group

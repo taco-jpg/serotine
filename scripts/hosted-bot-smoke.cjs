@@ -108,6 +108,15 @@ async function main() {
     assert.notEqual(bot, owner.address); assert.notEqual(bot, friend.address)
     await botPage.evaluate(async ({ bot, owner }) => { window.managedBot = await window.SerotineManaged.open(bot, owner) }, { bot, owner: owner.address })
     controller = pageController(botPage)
+    // Keep the connector's production errors redacted. Only this isolated,
+    // synthetic test records underlying operation errors for positive assertions.
+    let lastControllerFailure = ''
+    const execute = controller.call
+    controller.call = async (...args) => {
+      lastControllerFailure = ''
+      try { return await execute(...args) }
+      catch (error) { lastControllerFailure = error.message; throw error }
+    }
     const activeTokens = new Set(['agent', 'owner'])
     connector = makeServer(resources, controller, async token => activeTokens.has(token) ? token : null)
     connector.listen(0, '127.0.0.1'); await once(connector, 'listening')
@@ -125,7 +134,7 @@ async function main() {
       const response = await fetch(url + '/owner/api', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Origin: 'https://bot.example.invalid' },
         body: JSON.stringify({ name, args }) })
       if (failure) { assert.ok(!response.ok); return response.json() }
-      assert.equal(response.status, 200, 'Owner operation failed: ' + name)
+      assert.equal(response.status, 200, 'Owner operation failed: ' + name + (args.action ? '/' + args.action : '') + (lastControllerFailure ? ': ' + lastControllerFailure : ''))
       return response.json()
     }
     let ticking = false
@@ -171,8 +180,9 @@ async function main() {
     const groupURL = owner.page.url(), group = decodeURIComponent(new URL(groupURL).pathname.slice('/chat/'.length))
     await friend.page.goto(groupURL)
     await friend.page.getByRole('button', { name: 'Accept', exact: true }).click()
-    await until(async () => (await review('owner_conversations')).items.some(c => c.conversation === group && c.request), 'No signed group invitation.')
-    await review('owner_control', { conversation: group, action: 'approve' })
+    await until(async () => (await review('owner_conversations')).items.some(c => c.conversation === group && c.kind === 'group' && c.request && !c.ready), 'No signed group invitation.')
+    await review('owner_control', { conversation: group, action: 'approve' }, 'agent', true)
+    assert.equal((await review('owner_control', { conversation: group, action: 'approve' })).approved, true)
     await until(async () => (await review('owner_conversations')).items.some(c => c.conversation === group && c.memberCount === 3 && c.ready), 'Group membership/disclosure not confirmed.', 90_000)
     await see(owner.page, notice)
     await see(friend.page, notice)

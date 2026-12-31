@@ -283,7 +283,11 @@ export function buildMessagingModel(records: StoredEvent[], owner: string, conta
     sendErrors.set(conversationForEvent(record.event, owner), record.error!)
   }
   const ids = new Set([owner, ...contacts.map(c => c.pub), ...groups.keys(), ...privateSettings.keys(), ...list.map(m => m.conversationId), ...preferences.accepted, ...sendErrors.keys()])
-  const conversations: ConversationRecord[] = [...ids].filter(id => includeDeletedConversations || !preferences.deleted?.[id] || list.some(message => message.conversationId === id)).map((id): ConversationRecord => {
+  // Acceptance is local consent, not an authenticated membership snapshot.
+  // Before the administrator publishes membership, only the invitation below
+  // may represent this group; never synthesize a direct contact from its ID.
+  const conversations: ConversationRecord[] = [...ids].filter(id => !validGroupId(id) || groups.has(id))
+    .filter(id => includeDeletedConversations || !preferences.deleted?.[id] || list.some(message => message.conversationId === id)).map((id): ConversationRecord => {
     const group = groups.get(id)
     const rows = list.filter(m => m.conversationId === id)
     const latest = rows.at(-1)
@@ -298,7 +302,7 @@ export function buildMessagingModel(records: StoredEvent[], owner: string, conta
     if (state === "resolved" || invitation.expiresAt <= now || terminalGroups.has(invitation.groupId) || preferences.blocked.includes(invitation.admin)) continue
     const current = conversations.find(item => item.id === invitation.groupId)
     if (current?.group?.members.includes(owner) && current.group.admissions?.some(a => a.invitation.id === id)) continue
-    if (current && !current.request && current.members.includes(owner)) continue
+    if (current?.group && !current.request && current.members.includes(owner)) continue
     const pending: ConversationRecord = { id: invitation.groupId, kind: "group", name: preview.name, members: [], unreadCount: 0,
       updatedAt: invitation.createdAt, activityAt: invitation.createdAt, notificationMode: "all", blocked: false, request: true, archived: false, invitation: preview, invitationStatus: state === "joining" ? "joining" : "pending" }
     const index = conversations.findIndex(item => item.id === pending.id)

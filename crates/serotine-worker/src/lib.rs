@@ -152,17 +152,22 @@ pub async fn main(mut request: Request, env: Env, runtime: worker::Context) -> R
     let objects = env.bucket("serotine_files").ok().map(storage::Objects);
     let config = config(&env);
     let turn = providers::TurnProvider { env: env.clone() };
-    let ai = providers::AiProvider {
-        env: env.clone(),
-        signal: request.signal(),
-    };
+    // Binding lookup does not invoke inference. Missing bindings must remain
+    // unavailable before the core reserves a nonce or consumes request quota.
+    let ai = (path == "/api/plugins/summary" && config.summary_enabled && env.ai("AI").is_ok())
+        .then(|| providers::AiProvider {
+            env: env.clone(),
+            signal: request.signal(),
+        });
     let mut context = serotine_core::Context {
         db: &db,
         objects: objects.as_ref().map(|o| o as &dyn ObjectStore),
         now: now(),
         config: &config,
         call_configuration: Some(&turn),
-        summary_provider: Some(&ai),
+        summary_provider: ai
+            .as_ref()
+            .map(|provider| provider as &dyn serotine_core::summary::SummaryProvider),
     };
     let mut output = if meta.method == "PUT" {
         let authorized = match http::prepare_upload(&context, &meta).await {

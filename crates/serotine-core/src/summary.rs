@@ -159,4 +159,104 @@ mod tests {
         assert!(!valid_model("https://example.test/model"));
         assert!(valid_model(DEFAULT_MODEL));
     }
+
+    #[derive(Default)]
+    struct RecordingProvider(std::cell::RefCell<Vec<(String, Value)>>);
+
+    #[async_trait(?Send)]
+    impl SummaryProvider for RecordingProvider {
+        async fn summarize(&self, model: &str, input: Value) -> Result<Value> {
+            self.0.borrow_mut().push((model.to_owned(), input));
+            Ok(json!({"response":"  Synthetic summary.  "}))
+        }
+    }
+
+    #[test]
+    fn signed_summary_requires_opt_in_and_provider_before_reserving_quota() {
+        use crate::calls::test_support::{Db, Identity, context};
+        futures::executor::block_on(async {
+            let db = Db::new().await;
+            let disabled = crate::Config::default();
+            let enabled = crate::Config {
+                summary_enabled: true,
+                ..Default::default()
+            };
+            let invalid_model = crate::Config {
+                summary_enabled: true,
+                summary_model: Some("https://example.test/model".into()),
+                ..Default::default()
+            };
+            let provider = RecordingProvider::default();
+            let mut ctx = context(&db, &disabled);
+            let owner = Identity::new(1);
+            let messages = json!([{"speaker":"Participant 1","text":"Synthetic preview"}]);
+            let data = json!({"messages":messages});
+            let proof = owner.proof(ACTION, &data, ctx.now);
+
+            ctx.summary_provider = Some(&provider);
+            let error = handle(&ctx, &data, &proof).await.unwrap_err();
+            assert_eq!(error.status, 503);
+            assert_eq!(error.code.as_deref(), Some("summary-unavailable"));
+
+            ctx.config = &enabled;
+            ctx.summary_provider = None;
+            let error = handle(&ctx, &data, &proof).await.unwrap_err();
+            assert_eq!(error.status, 503);
+            assert_eq!(error.code.as_deref(), Some("summary-unavailable"));
+
+            ctx.config = &invalid_model;
+            ctx.summary_provider = Some(&provider);
+            assert_eq!(handle(&ctx, &data, &proof).await.unwrap_err().status, 503);
+            assert!(provider.0.borrow().is_empty());
+            let count = first(ctx.db, "SELECT COUNT(*) AS n FROM RequestNonce", vec![])
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(count["n"], 0);
+
+            ctx.config = &enabled;
+            let altered = json!({"messages":[{"speaker":"You","text":"Changed"}]});
+            let error = handle(&ctx, &altered, &proof).await.unwrap_err();
+            assert_eq!(error.status, 401);
+            assert!(provider.0.borrow().is_empty());
+
+            // The same signed proof remains usable because no unavailable
+            // request above claimed its nonce or sent any provider input.
+            let result = handle(&ctx, &data, &proof).await.unwrap();
+            let expected = json!({"success":true,"summary":"Synthetic summary."});
+            assert_eq!(result, expected);
+            {
+                let calls = provider.0.borrow();
+                assert_eq!(calls.len(), 1);
+                let (model, input) = &calls[0];
+                assert_eq!(model, DEFAULT_MODEL);
+                let preview = input["messages"][1]["content"].as_str().unwrap();
+                let exported = serde_json::from_str::<Value>(preview).unwrap();
+                assert_eq!(exported, data["messages"]);
+                assert_eq!(input["messages"][0]["content"], SYSTEM_PROMPT);
+                assert_eq!(input["max_tokens"], 512);
+                assert_eq!(input["stream"], false);
+                assert!(!input.to_string().contains(&owner.public));
+                assert!(!input.to_string().contains(&proof.nonce));
+            }
+            assert_eq!(handle(&ctx, &data, &proof).await.unwrap_err().status, 409);
+            let stored = first(ctx.db, "SELECT * FROM RequestNonce", vec![])
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!stored.to_string().contains("Synthetic preview"));
+            assert!(!stored.to_string().contains("Synthetic summary"));
+
+            execute(
+                ctx.db,
+                "INSERT INTO RetiredIdentity(publicKey, retiredAt) VALUES (?, ?)",
+                vec![json!(&owner.public), json!(ctx.now)],
+            )
+            .await
+            .unwrap();
+            let fresh = owner.proof(ACTION, &data, ctx.now);
+            assert_eq!(handle(&ctx, &data, &fresh).await.unwrap_err().status, 403);
+            assert_eq!(provider.0.borrow().len(), 1);
+        });
+    }
 }

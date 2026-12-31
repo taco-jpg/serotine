@@ -35,7 +35,9 @@ try {
     export {confirmDeviceEnrollment,deviceFor,newPrivateSeed} from './lib/pq-peer';
     export {createRequestProof} from './lib/request-auth';
     export {publishPeerKey,readPeerKey,getEventFeed,storeEncryptedEvent} from './lib/relay-client';
-    export {signMessagingEvent,validateMessagingEvent} from './lib/messaging';
+    export {signMessagingEvent,validateMessagingEvent,signGroup,validateGroup} from './lib/messaging';
+    export {signGroupInvitation,validateGroupInvitation,signGroupAcceptance,validateGroupAcceptance} from './lib/group-admission';
+    export {groupAdmissionRequest} from './lib/group-admission-client';
     export {retentionDescriptor,retentionScopeId} from './lib/retention-protocol';
     export {bundleId,verifyBundle} from './lib/pq-public';
     export {validateIdentity} from './lib/identity';`},bundle:true,platform:'node',format:'esm',target:'node22',outfile:bundle,

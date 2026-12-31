@@ -71,11 +71,11 @@ export function makeResourceHandler(config,introspect,controller){
         result=await controller.invoke(role,name,arguments_,recheck);
         if(name==='pending')result={pending:result?.pending===true};
         if(name==='owner_read_dm'||name==='read'){
-          if(result?.kind!=='direct'||typeof result.text!=='string'||result.text.length>8000)throw Error('Review unavailable');
-          result={kind:'direct',text:result.text};
+          if((name==='owner_read_dm'?result?.kind!=='direct':!['direct','group'].includes(result?.kind))||typeof result.text!=='string'||result.text.length>8000)throw Error('Review unavailable');
+          result={kind:result.kind,text:result.text};
         }
         if(name==='list'){
-          if(!Array.isArray(result?.tickets)||result.tickets.length>20||result.tickets.some(x=>x?.kind!=='direct'||typeof x.ticket!=='string'||!/^[0-9a-f]{64}$/.test(x.ticket)))throw Error('List unavailable');
+          if(!Array.isArray(result?.tickets)||result.tickets.length>20||result.tickets.some(x=>!['direct','group'].includes(x?.kind)||typeof x.ticket!=='string'||!/^[0-9a-f]{64}$/.test(x.ticket)))throw Error('List unavailable');
           result={tickets:result.tickets.map(({ticket,kind})=>({ticket,kind}))};
         }
         if(name==='identity'){

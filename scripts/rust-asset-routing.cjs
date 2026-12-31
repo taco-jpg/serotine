@@ -93,7 +93,7 @@ export default { async fetch(...args) {
       const result = await signedSync()
       assert.equal(result.status, 200)
       assert.equal(result.headers[marker], '1', 'Signed API sync must always invoke the Worker')
-      assert.match(result.headers['cache-control'], /\\bno-store\\b/)
+      assert.match(result.headers['cache-control'], /\bno-store\b/)
       snapshots.push(snapshot('/api/relay', 'signed empty sync', result))
       return result
     }

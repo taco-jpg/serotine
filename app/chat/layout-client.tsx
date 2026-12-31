@@ -1,11 +1,12 @@
 "use client"
 
 import Link from "next/link"
-import { appLinkOrigin } from "@/native/shared/bridge"
+import { appLinkOrigin, getNativeBridge } from "@/native/shared/bridge"
 import { usePathname, useRouter } from "next/navigation"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Plus, Bookmark, ListFilter, Copy, Check, Loader2, Search, Pencil, Users, QrCode, Archive, UserRound, Settings2, Bell, Ban, Trash2, Inbox, RefreshCw, PanelLeftClose, PanelLeftOpen, CircleAlert, Hash, Puzzle } from "lucide-react"
 import { InboxContext } from "@/components/chat/inbox-context"
+import { clearTabUnread, setTabUnread } from "@/components/chat/tab-indicator"
 import { AppLogo } from "@/components/ui/app-logo"
 import { ActivityList } from "@/components/ui/activity-list"
 import { IdentityIcon } from "@/components/ui/identity-icon"
@@ -188,6 +189,16 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
   const filteredConversations = visibleConversations.filter(item => `${item.name} ${item.id}`.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
   const selfConversation = conversations.find(item => item.kind === "self")
   const totalUnread = inboxConversations.reduce((count, item) => count + item.unreadCount, 0)
+  const hasTabUnread = ready && !!identity && totalUnread > 0
+  useEffect(() => {
+    if (getNativeBridge()) return // Browser tabs only; installed app chrome is unchanged.
+    setTabUnread(hasTabUnread)
+    window.addEventListener("serotine:identity-changing", clearTabUnread)
+    return () => {
+      window.removeEventListener("serotine:identity-changing", clearTabUnread)
+      clearTabUnread()
+    }
+  }, [hasTabUnread])
   const searchResults = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase()
     if (!query) return []

@@ -11,6 +11,7 @@ import ErrorPage from "../app/error"
 import NotFound from "../app/not-found"
 import { ThemeProvider } from "../components/theme-provider"
 import { MobileViewport } from "../components/mobile-viewport"
+import { CHAT_TAB_TITLE } from "../components/chat/tab-indicator"
 import { parseConversationAddress } from "../lib/conversation-route"
 import { RouteNotFound, useLocation, usePathname } from "./navigation"
 
@@ -30,17 +31,20 @@ class PageBoundary extends Component<{ children: ReactNode; location: string }, 
 function Routes() {
   const pathname = usePathname()
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname
+  const match = /^\/chat\/([^/]+)$/.exec(path)
+  const address = match ? parseConversationAddress(match[1]) : null
+  const chatRoute = path === "/chat" || path === "/chat/communities" || !!address
   useEffect(() => {
-    document.title = path === "/" ? "Serotine — Private messaging for the people you choose" : "Serotine | Secure Communication"
-  }, [path])
+    // The mounted chat layout owns its generic unread title across chat routes.
+    if (chatRoute) return
+    document.title = path === "/" ? "Serotine — Private messaging for the people you choose" : CHAT_TAB_TITLE
+  }, [path, chatRoute])
   if (path === "/") return <LandingPage />
   if (path === "/login") return <LoginPage />
   let page: ReactNode
   if (path === "/chat") page = <ChatIndexPage />
   else if (path === "/chat/communities") page = <CommunitiesPage />
   else {
-    const match = /^\/chat\/([^/]+)$/.exec(path)
-    const address = match ? parseConversationAddress(match[1]) : null
     if (!address) return <NotFound />
     page = <ChatClient key={address} params={{ pubkey: address }} />
   }

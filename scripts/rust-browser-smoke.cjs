@@ -123,6 +123,28 @@ async function send(page, message) {
 async function waitMessage(page, message) {
   await page.getByRole('region', { name: 'Conversation messages', exact: true }).getByText(message, { exact: true }).waitFor()
 }
+async function tabBadge(page, unread) {
+  await page.waitForFunction(expected => {
+    const href = document.querySelector('link[data-serotine-tab-icon]')?.getAttribute('href')
+    if (!href?.startsWith('data:image/svg+xml,')) return false
+    const svg = decodeURIComponent(href.slice('data:image/svg+xml,'.length))
+    return svg.includes('<circle ') === expected &&
+      document.title === (expected ? '• ' : '') + 'Serotine | Secure Communication'
+  }, unread)
+  const link = page.locator('link[data-serotine-tab-icon]')
+  assert.equal(await link.count(), 1, 'one managed favicon per document')
+  const href = await link.getAttribute('href')
+  const svg = decodeURIComponent(href.slice('data:image/svg+xml,'.length))
+  const base = fs.readFileSync(path.join(root, 'public/serotine-icon.svg'), 'utf8').trim()
+  assert.equal(svg.replace(/<circle[^>]*\/>/, ''), base, 'both states use the same public mark')
+  assert.ok(await page.evaluate(async value => {
+    const image = new Image()
+    image.src = value
+    await image.decode()
+    return image.naturalWidth > 0 && image.naturalHeight > 0
+  }, href), 'browser decodes the local SVG under the application CSP')
+  return href
+}
 async function downloadBytes(page, name) {
   const pending = page.waitForEvent('download')
   await page.getByLabel(`Download ${name}`, { exact: true }).click()
@@ -155,6 +177,10 @@ async function main() {
   const a = await newPage()
   await a.goto(origin)
   await a.getByRole('heading', { name: /Only.*can read it\./, level: 1 }).waitFor()
+  assert.equal(await a.locator('link[data-serotine-tab-icon]').getAttribute('href'), '/serotine-icon.svg')
+  const initialIcon = await a.request.get(origin + '/serotine-icon.svg')
+  assert.ok(initialIcon.ok(), 'plain favicon is served with the browser app')
+  assert.match(initialIcon.headers()['content-type'] || '', /image\/svg\+xml/)
   assert.match(await a.locator('body').evaluate(element => getComputedStyle(element).fontFamily), /DM Sans/)
   const marker = `document-${Date.now()}`
   await a.evaluate(value => { window.__serotineSmokeDocument = value }, marker)
@@ -210,6 +236,45 @@ async function main() {
   await waitMessage(a, reply)
   assert.ok(transferred.encryptedEvents > 0)
   passed('signed v4 encryption and bidirectional messages through the Rust relay')
+
+  // SIP-4: actual unread model and UI, not notification permission or a
+  // separately persisted unread counter. The same synthetic identities suffice.
+  await a.bringToFront()
+  await tabBadge(a, false)
+  await a.locator(`a[href="/chat/${alice}"]:visible`).first().click()
+  await a.waitForURL(`${origin}/chat/${alice}`)
+  await b.bringToFront()
+  await send(b, 'Synthetic unread badge one')
+  const badge = await tabBadge(a, true)
+  await send(b, 'Synthetic unread badge two')
+  await a.getByRole('heading', { name: 'Chats · 2 unread', exact: true }).waitFor({ state: 'attached' })
+  assert.equal(await tabBadge(a, true), badge, 'second unread message does not redraw or reveal a count')
+  await a.getByRole('link', { name: 'Create or join a community', exact: true }).click()
+  await a.waitForURL(`${origin}/chat/communities`)
+  assert.equal(await tabBadge(a, true), badge, 'unrelated chat routes retain the global indicator')
+  // Exercise the existing account lifecycle events without changing or deleting
+  // any identity. This stops and restarts only this isolated synthetic engine.
+  await a.evaluate(() => window.dispatchEvent(new Event('serotine:identity-changing')))
+  await tabBadge(a, false)
+  await a.evaluate(() => window.dispatchEvent(new Event('serotine:identity-changed')))
+  assert.equal(await tabBadge(a, true), badge, 'ready model restores the same indicator')
+  // Same-document history navigation unmounts the chat layout, not the browser.
+  await a.evaluate(() => {
+    history.pushState(history.state, '', '/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  })
+  await a.getByRole('heading', { name: /Only.*can read it\./, level: 1 }).waitFor()
+  await a.waitForFunction(() => document.title === 'Serotine — Private messaging for the people you choose' &&
+    !decodeURIComponent(document.querySelector('link[data-serotine-tab-icon]').getAttribute('href')).includes('<circle '))
+  assert.equal(await a.evaluate(() => window.__serotineSmokeDocument), marker)
+  await a.goBack()
+  await a.waitForURL(`${origin}/chat/communities`)
+  assert.equal(await tabBadge(a, true), badge)
+  await a.bringToFront()
+  await a.locator(`a[href="/chat/${bob}"]:visible`).first().click()
+  await waitMessage(a, 'Synthetic unread badge two')
+  await tabBadge(a, false)
+  passed('SIP-4 plain favicon, aggregate unread dot/title, route and identity cleanup, and clearing on read')
 
   const draft = 'Unsent navigation draft'
   await a.getByRole('textbox', { name: 'Message', exact: true }).fill(draft)

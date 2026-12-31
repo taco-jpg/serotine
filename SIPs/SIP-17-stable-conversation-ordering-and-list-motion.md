@@ -2,16 +2,16 @@
 sip: 17
 title: Stable conversation ordering and list motion
 author: louisliu
-status: Accepted
+status: Final
 created: 2026-09-14
-updated: 2026-09-19
+updated: 2026-12-30
 ---
 
 # SIP-17: Stable conversation ordering and list motion
 
-## Implementation status — 2026-09-19
+## Implementation status — 2026-12-30
 
-Implemented in [PR #67](https://github.com/taco-jpg/serotine/pull/67); awaiting merge and deployment validation. Inbox rank uses meaningful message or creation activity with deterministic identity ties. Opening, reading, settings changes, archive/restore, filtering, and navigation restoration do not promote conversations. The last route/channel is restored separately. Real activity moves keyed rows with a short positional transition using SIP-16 motion tokens and reduced-motion preferences.
+Merged into main on 2026-09-19 in [PR #67](https://github.com/taco-jpg/serotine/pull/67). Final for the documented implemented scope, based on merged code and the PR's reported local validation; live deployment is not certified by this status. Inbox rank uses meaningful message or creation activity with deterministic identity ties. Opening, reading, settings changes, archive/restore, filtering, and navigation restoration do not promote conversations. The last route/channel is restored separately. Real activity moves keyed rows with a short positional transition using SIP-16 motion tokens and reduced-motion preferences.
 
 ## Summary
 

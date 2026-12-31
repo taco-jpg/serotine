@@ -2,16 +2,16 @@
 sip: 13
 title: Group and community receipt minimization
 author: louisliu
-status: Accepted
+status: Final
 created: 2026-09-14
-updated: 2026-09-19
+updated: 2026-12-30
 ---
 
 # SIP-13: Group and community receipt minimization
 
-## Implementation status — 2026-09-19
+## Implementation status — 2026-12-30
 
-Implemented in [PR #67](https://github.com/taco-jpg/serotine/pull/67); awaiting merge and deployment validation. Group/community receive and read actions emit no retained social receipts, and historical receipt events do not restore reader counts or replay from the outbox. Sender-local Pending/Sent/Failed submission state and local unread markers remain. Direct-message receipts are unchanged. Attachment integrity acknowledgements are separate storage controls, never reader lists.
+Merged into main on 2026-09-19 in [PR #67](https://github.com/taco-jpg/serotine/pull/67). Final for the documented implemented scope, based on merged code and the PR's reported local validation; live deployment is not certified by this status. Group/community receive and read actions emit no retained social receipts, and historical receipt events do not restore reader counts or replay from the outbox. Sender-local Pending/Sent/Failed submission state and local unread markers remain. Direct-message receipts are unchanged. Attachment integrity acknowledgements are separate storage controls, never reader lists.
 
 ## Summary
 

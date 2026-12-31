@@ -2,17 +2,17 @@
 sip: 12
 title: Custom profiles and per-friend sharing
 author: sodium-qed
-status: Accepted
+status: Final
 created: 2026-09-14
 related: SIP-11, SIP-1, SIP-2
-updated: 2026-09-19
+updated: 2026-12-30
 ---
 
 # SIP-12: Custom profiles and per-friend sharing
 
-## Implementation status — 2026-09-19
+## Implementation status — 2026-12-30
 
-Implemented in [PR #67](https://github.com/taco-jpg/serotine/pull/67); awaiting merge and deployment validation. Optional profiles are private by default, with independent directional grants for picture, banner, display name, about-me text, status, and profile colors. Open Settings → Notification/privacy → Edit profile to customize them. Add, Accept, and each friend’s Profile sharing controls expose six initially unchecked choices. Only authorized fields travel through authenticated encrypted delivery; a shared community or friendship alone grants no profile access. Per-friend versions prevent stale edits from reviving revoked grants. Grants last six days and require explicit renewal; ordinary profile edits and device synchronization never renew them. Expired or uncertain permission state disables disclosure. Blocking/removing a friend revokes grants, and re-adding starts unchecked. Previously downloaded copies cannot be recalled. Optional profile delivery pauses for Force P2P contacts without blocking other contacts.
+Merged into main on 2026-09-19 in [PR #67](https://github.com/taco-jpg/serotine/pull/67). Final for the documented implemented scope, based on merged code and the PR's reported local validation; live deployment is not certified by this status. Optional profiles are private by default, with independent directional grants for picture, banner, display name, about-me text, status, and profile colors. Open Settings → Notification/privacy → Edit profile to customize them. Add, Accept, and each friend’s Profile sharing controls expose six initially unchecked choices. Only authorized fields travel through authenticated encrypted delivery; a shared community or friendship alone grants no profile access. Per-friend versions prevent stale edits from reviving revoked grants. Grants last six days and require explicit renewal; ordinary profile edits and device synchronization never renew them. Expired or uncertain permission state disables disclosure. Blocking/removing a friend revokes grants, and re-adding starts unchecked. Previously downloaded copies cannot be recalled. Optional profile delivery pauses for Force P2P contacts without blocking other contacts.
 
 ## Summary
 

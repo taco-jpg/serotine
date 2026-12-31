@@ -4,7 +4,7 @@ title: Voice and video calling
 author: sodium-qed
 status: Accepted
 created: 2026-09-12
-updated: 2026-09-14
+updated: 2026-12-30
 ---
 
 # SIP-3: Voice and video calling
@@ -15,7 +15,7 @@ Serotine's live voice/video calling implementation now includes one-to-one calls
 
 ## Implementation status
 
-[PR #58](https://github.com/taco-jpg/serotine/pull/58) implemented direct calling; [PR #59](https://github.com/taco-jpg/serotine/pull/59) added routing recovery, Cloudflare TURN credential support, group calls, and community voice channels. Automated checks and browser signaling/capture/UI checks are documented in those PRs. The restricted browser runner did not establish RTP media connectivity, so these results do not establish reliable live calling. The [calling implementation notes](https://github.com/taco-jpg/serotine/blob/main/docs/SIP-3-calling.md) retain the production rollout requirements. Status reviewed on 2026-09-14.
+[PR #58](https://github.com/taco-jpg/serotine/pull/58) implemented direct calling; [PR #59](https://github.com/taco-jpg/serotine/pull/59) added routing recovery, Cloudflare TURN credential support, group calls, and community voice channels. Automated checks and browser signaling/capture/UI checks are documented in those PRs. The restricted browser runner did not establish RTP media connectivity, so these results do not establish reliable live calling. The [calling implementation notes](https://github.com/taco-jpg/serotine/blob/main/docs/SIP-3-calling.md) retain the production rollout requirements. Screen sharing, recording, device handoff, and closed-app push remain follow-up work in the [current implementation guide](https://github.com/taco-jpg/serotine/blob/be0ba9057b17384bce6029a4f363836855dd6c44/docs/SIP-3-calling.md). The SIP remains Accepted; no live calls or production TURN were verified by this review. Status reviewed on 2026-12-30.
 
 ## Motivation
 

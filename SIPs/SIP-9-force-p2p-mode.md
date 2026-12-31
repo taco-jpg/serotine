@@ -4,14 +4,14 @@ title: Force P2P mode
 author: louisliu
 status: Accepted
 created: 2026-09-12
-updated: 2026-09-19
+updated: 2026-12-30
 ---
 
 # SIP-9: Force P2P mode
 
-## Implementation status — 2026-09-19
+## Implementation status — 2026-12-30
 
-Implemented in [PR #67](https://github.com/taco-jpg/serotine/pull/67); awaiting merge and deployment validation. Force P2P supports accepted one-to-one contacts who both enable it and keep Serotine open. Sending requires an authenticated direct connection; conversation payloads never fall back to the message relay, attachment storage, or TURN. Signed setup records expire after 60 seconds; STUN and setup metadata remain permitted. Direct files have a 2 MiB cap, bounded chunks, progress, cancellation, integrity checks, and authenticated acknowledgement. Routing restrictions survive retries, mode changes, and backup restore. Direct-only history stays excluded from AI summaries. Local unit/browser checks cover routing and failure behavior; physical devices on different networks must still demonstrate actual P2P connectivity before rollout.
+Merged into main on 2026-09-19 in [PR #67](https://github.com/taco-jpg/serotine/pull/67). Accepted pending the qualification checks below. Force P2P supports accepted one-to-one contacts who both enable it and keep Serotine open. Sending requires an authenticated direct connection; conversation payloads never fall back to the message relay, attachment storage, or TURN. Signed setup records expire after 60 seconds; STUN and setup metadata remain permitted. Direct files have a 2 MiB cap, bounded chunks, progress, cancellation, integrity checks, and authenticated acknowledgement. Routing restrictions survive retries, mode changes, and backup restore. Direct-only history stays excluded from AI summaries. Local unit/browser checks cover routing and failure behavior; physical devices on different networks must still demonstrate actual P2P connectivity before rollout.
 
 ## Summary
 
@@ -121,4 +121,4 @@ Before implementation is accepted, verify:
 - Duplicate retries, acknowledgements, file integrity, cancellation, and advertised limits behave correctly.
 - A local or same-network test is not presented as proof of universal direct connectivity.
 
-Measure the reduction in relay payload bytes and storage separately from remaining signaling traffic. The feature is implemented on the branch linked above and remains **Accepted** pending merge and deployment validation. Keep the real-device, distinct-network acceptance check separate from local browser results.
+Measure the reduction in relay payload bytes and storage separately from remaining signaling traffic. The feature is merged into main and remains **Accepted** pending real-device, distinct-network and deployment validation. Keep the real-device, distinct-network acceptance check separate from local browser results.

@@ -60,3 +60,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node managed-worker/tests/workerd-probe.mjs
+      - name: Qualify opt-in native primitives on separate modern local runtime
+        run: |
+          npm install --prefix "$RUNNER_TEMP/managed-workerd" --no-save --no-audit --no-fund miniflare@5.20261217.1
+          MANAGED_MINIFLARE_ROOT="$RUNNER_TEMP/managed-workerd" node managed-worker/tests/workerd-probe.mjs --native-only

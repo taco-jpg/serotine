@@ -44,6 +44,8 @@ export function makeResourceHandler(config,introspect,controller){
       const recheck=async()=>{try{return authorizeClaims(await introspect(token),config,role);}catch{return false;}};
       if(!await recheck())return denied(role);
       if(request.method!=='POST')return json(405,{error:'Method unavailable'},{Allow:'POST'});
+      const protocol=request.headers.get('MCP-Protocol-Version');
+      if(role==='agent'&&protocol&&!versions.includes(protocol))return json(400,{error:'Unsupported MCP protocol version'});
       let body;try{body=await boundedJson(new Response(request.body,{headers:request.headers}),32768);}catch{return json(400,{error:'Invalid request'});}
       let name,arguments_,id;
       if(role==='owner'){
@@ -58,15 +60,34 @@ export function makeResourceHandler(config,introspect,controller){
         if(body.method==='ping')return ok(id,{});
         if(body.method==='tools/list')return ok(id,{tools:agent});
         if(body.method!=='tools/call')return err(id,-32601,'Unknown method');
-        if(!exact(body.params,['name','arguments']))return err(id,-32602,'Invalid parameters');name=body.params.name;arguments_=body.params.arguments;
+        if(!object(body.params)||!own(body.params,'name')||!Object.keys(body.params).every(k=>['name','arguments','_meta'].includes(k)))return err(id,-32602,'Invalid parameters');name=body.params.name;arguments_=own(body.params,'arguments')?body.params.arguments:{};
       }
       const def=(role==='agent'?agent:owner).find(t=>t.name===name);
       if(!def||!args(def,arguments_))return role==='agent'?err(id,-32602,'Invalid operation'):json(400,{error:'Invalid operation'});
       if(!await recheck())return denied(role);
       // No generic send, destination, storage, raw-event or credential operation.
-      let result=await controller.invoke(role,name,arguments_,recheck);
-      if(name==='pending')result={pending:result?.pending===true};
-      if(name==='owner_read_dm'&&result?.kind!=='direct')throw Error('Review unavailable');
+      let result;
+      try{
+        result=await controller.invoke(role,name,arguments_,recheck);
+        if(name==='pending')result={pending:result?.pending===true};
+        if(name==='owner_read_dm'||name==='read'){
+          if(result?.kind!=='direct'||typeof result.text!=='string'||result.text.length>8000)throw Error('Review unavailable');
+          result={kind:'direct',text:result.text};
+        }
+        if(name==='list'){
+          if(!Array.isArray(result?.tickets)||result.tickets.length>20||result.tickets.some(x=>x?.kind!=='direct'||typeof x.ticket!=='string'||!/^[0-9a-f]{64}$/.test(x.ticket)))throw Error('List unavailable');
+          result={tickets:result.tickets.map(({ticket,kind})=>({ticket,kind}))};
+        }
+        if(name==='identity'){
+          if(!/^04[0-9a-f]{128}$/.test(result?.address)||typeof result.disclosure!=='string'||result.disclosure.length>512)throw Error('Identity unavailable');
+          result={address:result.address,disclosure:result.disclosure};
+        }
+        if(name==='reply'){
+          if(typeof result?.id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(result.id))throw Error('Reply unavailable');
+          result={id:result.id};
+        }
+        if(name==='dismiss'){if(result?.dismissed!==true)throw Error('Dismiss unavailable');result={dismissed:true};}
+      }catch{return role==='owner'?json(409,{error:'Operation unavailable'}):ok(id,{content:[{type:'text',text:'Operation unavailable'}],isError:true});}
       return role==='owner'?json(200,result):ok(id,{content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result});
     }catch{return json(409,{error:'Operation unavailable'});}finally{busy=false;}
   };

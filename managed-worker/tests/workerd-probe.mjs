@@ -5,8 +5,11 @@ import {createRequire} from 'node:module';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {performance} from 'node:perf_hooks';
+import {spawnSync} from 'node:child_process';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'../..'),req=createRequire(resolve(root,'package.json'));
-const {Miniflare}=req(req.resolve('miniflare',{paths:[dirname(req.resolve('wrangler/package.json'))]}));
+const modernRoot=process.env.MANAGED_MINIFLARE_ROOT;
+const mfRequire=modernRoot?createRequire(resolve(modernRoot,'package.json')):req;
+const {Miniflare}=modernRoot?mfRequire('miniflare'):req(req.resolve('miniflare',{paths:[dirname(req.resolve('wrangler/package.json'))]}));
 const esbuild=req('esbuild');
 const source=[
 "import {generateEncryptionKeyPair,exportPublicKeyToHex,encryptForPeer,decryptFromPeer} from './lib/crypto';",
@@ -34,12 +37,18 @@ const source=[
 ].join('\n');
 const built=await esbuild.build({stdin:{contents:source,resolveDir:root,loader:'ts',sourcefile:'managed-local-do.ts'},bundle:true,format:'esm',platform:'browser',target:'es2022',write:false});
 const script=built.outputFiles[0].text;
-async function run(flag){const mf=new Miniflare({modules:true,script,compatibilityDate:'2026-04-30',compatibilityFlags:flag?['webcrypto_modern_algorithms']:[],durableObjects:{PROBE:{className:'Probe',useSQLite:true}}});
+async function run(flag){const mf=new Miniflare({modules:true,script,compatibilityDate:modernRoot?'2026-12-17':'2026-04-30',compatibilityFlags:flag?['webcrypto_modern_algorithms']:[],durableObjects:{PROBE:{className:'Probe',useSQLite:true}}});
  try{
   const t=performance.now(),r=await mf.dispatchFetch('http://localhost/v4');assert.equal(r.status,200);const v=await r.json();assert.equal(v.v4,true);console.log(JSON.stringify({localDO:v,wallMs:performance.now()-t,flag}));
   if(flag){const n=performance.now(),p=await mf.dispatchFetch('http://localhost/native');assert.equal(p.status,200);const result=await p.json();console.log(JSON.stringify({nativePrimitiveProbe:result,wallMs:performance.now()-n}));return result;}
  }finally{await mf.dispose();}
 }
-await run(false);
-try{await run(true);}catch(e){if(/(unknown|unrecognized|invalid|unsupported).{0,100}webcrypto_modern_algorithms|webcrypto_modern_algorithms.{0,100}(unknown|unrecognized|invalid|unsupported)/is.test(String(e)))console.log('Native probe unavailable: pinned workerd rejects modern compatibility flag');else throw e;}
+if(process.argv.includes('--native-only')){const result=await run(true);if(modernRoot)assert.equal(result?.supported,true,'Modern runtime primitive qualification unavailable');}
+else{
+ await run(false);
+ const child=spawnSync(process.execPath,[fileURLToPath(import.meta.url),'--native-only'],{encoding:'utf8',timeout:60000,maxBuffer:1024*1024,env:process.env});
+ process.stdout.write(child.stdout??'');process.stderr.write(child.stderr??'');
+ if(child.error)throw child.error;
+ if(child.status!==0){if(!modernRoot&&/No such compatibility flag: webcrypto_modern_algorithms/.test(child.stderr??''))console.log('Native primitive probe unsupported by pinned April workerd; exact flag rejection verified');else throw Error('Native probe failed');}
+}
 console.log('External wall time only; not CPU, peak isolate memory, full hybrid-native compatibility, or production free-tier qualification.');

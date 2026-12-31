@@ -96,18 +96,12 @@ try {
   assert.ok(!JSON.stringify([...storage.rows]).includes(managedIncoming.payload.content));
   const resources={agent:'https://bot.invalid/mcp',owner:'https://bot.invalid/owner/api'};
   const cfg={resources,issuer:'https://issuer.invalid',subject:'synthetic-owner',clients:{agent:'synthetic-agent',owner:'synthetic-owner'}};
-  const handler=makeResourceHandler(cfg,async role=>({active:true,iss:cfg.issuer,sub:cfg.subject,client_id:cfg.clients[role],aud:resources[role],scope:'serotine.'+role,exp:Date.now()/1000+600}),{
-    async invoke(role,name,args,recheck){
-      if(!await recheck())throw Error('Revoked');
-      if(name==='pending'){try{await managed.read(ticket);return {pending:true};}catch{return {pending:false};}}
-      if(name==='read')return managed.read(args.ticket);
-      if(name==='owner_read_dm')return managed.read(args.ticket,'owner');
-      if(name==='reply'){const e=await managed.reply(args.ticket,args.text,recheck);return {id:e.id};}
-      throw Error('Not supported in qualification');
-    }
-  });
+  const handler=makeResourceHandler(cfg,async role=>({active:true,iss:cfg.issuer,sub:cfg.subject,client_id:cfg.clients[role],aud:resources[role],scope:'serotine.'+role,exp:Date.now()/1000+600}),managed);
   const rpc=(name,args={})=>handler(new Request(resources.agent,{method:'POST',headers:{Authorization:'Bearer agent','Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}));
   assert.deepEqual((await (await rpc('pending')).json()).result.structuredContent,{pending:true});
+  assert.deepEqual((await (await rpc('list')).json()).result.structuredContent,{tickets:[{ticket,kind:'direct'}]});
+  assert.equal((await (await rpc('identity')).json()).result.structuredContent.address,managedAddress);
+  assert.equal((await (await rpc('read',{ticket})).json()).result.structuredContent.text,managedIncoming.payload.content);
   const answered=await rpc('reply',{ticket,text:'Synthetic managed response'});
   assert.equal(answered.status,200);
   const answeredId=(await answered.json()).result.structuredContent.id;
@@ -118,10 +112,17 @@ try {
   assert.ok(await B.validateMessagingEvent(replyEvent,replyRow));
   assert.equal(replyEvent.payload.replyTo,managedIncoming.id);
   assert.match(replyEvent.payload.content,/Moshenic \(Bowen’s managed assistant\): Synthetic managed response/);
-  assert.equal((await rpc('reply',{ticket,text:'duplicate'})).status,409);
+  assert.equal((await (await rpc('reply',{ticket,text:'duplicate'})).json()).result.isError,true);
   assert.deepEqual((await (await rpc('pending')).json()).result.structuredContent,{pending:false});
   const ownerReview=await handler(new Request(resources.owner,{method:'POST',headers:{Origin:'https://bot.invalid',Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify({name:'owner_read_dm',args:{ticket}})}));
   assert.equal(ownerReview.status,200);assert.equal((await ownerReview.json()).text,managedIncoming.payload.content);
-  console.log('PASS: persisted managed profile + actual v4 disclosure/DM + compiled Rust gate + scoped MCP same-event reply and duplicate refusal');
+  await new Promise(r=>setTimeout(r,5));
+  await send(bot,publicManaged,'SYNTHETIC-DISMISS-'+crypto.randomUUID());
+  let nextTicket;
+  for(let i=0;i<55;i++){const result=await managed.step();nextTicket=result.ticket??nextTicket;if(result.done)break;if(i===54)throw Error('Managed sync incomplete');}
+  assert.ok(nextTicket);assert.notEqual(nextTicket,ticket);
+  assert.deepEqual((await (await rpc('dismiss',{ticket:nextTicket})).json()).result.structuredContent,{dismissed:true});
+  assert.deepEqual((await (await rpc('pending')).json()).result.structuredContent,{pending:false});
+  console.log('PASS: persisted managed profile + actual v4 disclosure/DM + compiled Rust gate + scoped MCP same-event reply, duplicate refusal and dismissal');
   console.table(timing);console.log('Node process timing only; not Cloudflare/WASM qualification.');
 } finally {if(child.exitCode===null){child.kill();await once(child,'exit').catch(()=>{});}await rm(dir,{recursive:true,force:true});}

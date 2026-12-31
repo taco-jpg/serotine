@@ -5,7 +5,8 @@ import {PageStore,Vault} from './page-store.mjs';
 const DISCLOSURE='Moshenic is Bowen’s managed assistant; messages are end-to-end encrypted and the owner may review DMs.';
 const peer=x=>typeof x==='string'&&/^04[0-9a-f]{128}$/.test(x);
 const hash=async x=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(x)))),b=>b.toString(16).padStart(2,'0')).join('');
-const refuse=()=>{throw Error('Managed direct operation unavailable');};
+class Refused extends Error {}
+const refuse=()=>{throw new Refused('Managed direct operation unavailable');};
 const wait=()=>new Promise(r=>setTimeout(r,2));
 export class QualificationDirect {
   // Provisioning is a test/operator-only operation. Persist independent private
@@ -50,7 +51,7 @@ export class QualificationDirect {
     if(!result.success||!result.bundle||!await this.#wire.verifyBundle(result.bundle,address))refuse();
     const id=await this.#wire.bundleId(result.bundle);await this.#assertPin(address,id);return id;
   }
-  async #send(recipient,content,id,replyTo){
+  async #send(recipient,content,id,replyTo,guard){
     if(!peer(recipient)||recipient===this.address)refuse();
     const idOfPeer=await this.#directory(recipient);
     await this.#persist([['pin:'+await hash(recipient),idOfPeer]]);
@@ -60,7 +61,9 @@ export class QualificationDirect {
     const packet=JSON.parse(encryptedData);
     if(packet.version!==4||packet.recipient!==recipient||packet.recipientId!==idOfPeer)refuse();
     const data={id,recipientPubKey:recipient,encryptedData,retention:w.retentionDescriptor(recipient,author,timestamp)};
-    const result=await w.storeEncryptedEvent(data,await this.#proof('event:send',data));
+    const proof=await this.#proof('event:send',data);
+    if(guard)await guard();
+    const result=await w.storeEncryptedEvent(data,proof);
     if(!result.success)refuse();return event;
   }
   // Internal synthetic owner approval; not exported as an HTTP/MCP operation.
@@ -110,7 +113,10 @@ export class QualificationDirect {
     let ticket;
     if(!outgoing){
       ticket=await hash([this.#profile.salt,event.author,event.id,g.revision]);
-      updates.push(['event:'+ticket,{event,received_at:row.createdAt,sequence:row.sequence,revision:g.revision}]);
+      const indexKey='control:'+await hash('ticket-index'),index=await this.#read(indexKey)??[];
+      if(!Array.isArray(index)||index.length>20||index.some(t=>typeof t!=='string'||!/^[0-9a-f]{64}$/.test(t)))refuse();
+      if(!index.includes(ticket)){if(index.length===20)refuse();index.push(ticket);}
+      updates.push(['event:'+ticket,{event,received_at:row.createdAt,sequence:row.sequence,revision:g.revision}],[indexKey,index]);
     }
     await this.#store.commitOne(row.sequence,updates);
     return {done:false,...(ticket?{ticket}:{})};
@@ -141,6 +147,51 @@ export class QualificationDirect {
     if(!await recheck())refuse();
     const verified=await this.#route(ticket,'agent','reply',true);
     if(JSON.stringify(route)!==JSON.stringify(verified.route))refuse();
-    return this.#send(route.conversation,'Moshenic (Bowen’s managed assistant): '+text,outgoingId,route.reply_to);
+    return this.#send(route.conversation,'Moshenic (Bowen’s managed assistant): '+text,outgoingId,route.reply_to,async()=>{
+      if(!await recheck())refuse();
+      const current=await this.#route(ticket,'agent','reply',true);
+      if(JSON.stringify(route)!==JSON.stringify(current.route))refuse();
+    });
+  }
+  async #list(){
+    const state=await this.#store.state();
+    if(state.backlog||!state.completeSyncAt||Date.now()-state.completeSyncAt>30_000)refuse();
+    const index=await this.#read('control:'+await hash('ticket-index'))??[];
+    if(!Array.isArray(index)||index.length>20)refuse();
+    const tickets=[];
+    for(const ticket of index){
+      try{await this.#route(ticket,'agent','read');tickets.push({ticket,kind:'direct'});}
+      catch(e){if(!(e instanceof Refused))throw e;}
+    }
+    return tickets;
+  }
+  async #dismiss(ticket,recheck){
+    await this.#route(ticket,'agent','read');
+    if(!await recheck())refuse();
+    return this.#store.s.transaction(async tx=>{
+      const m=await this.#store.meta(tx),now=Date.now();
+      if(m.page||!m.completeSyncAt||now-m.completeSyncAt>30_000||m.journalCount>=5000||await tx.get('ticket:'+ticket)!==undefined)refuse();
+      await this.#store.write(tx,'ticket:'+ticket,{status:'dismissed',at:now});
+      m.journalCount++;await this.#store.write(tx,'meta',m);return {dismissed:true};
+    });
+  }
+  // Resource handler calls this inside its serialized boundary. No raw relay
+  // send, recipient input, profile export or management operation is exposed.
+  async invoke(role,name,args,recheck){
+    if(typeof recheck!=='function'||!await recheck())refuse();
+    if(role==='owner'){
+      if(name!=='owner_read_dm')refuse();
+      const result=await this.read(args.ticket,'owner');if(!await recheck())refuse();return result;
+    }
+    if(role!=='agent')refuse();
+    let result;
+    if(name==='identity')result={address:this.address,disclosure:DISCLOSURE};
+    else if(name==='pending')result={pending:(await this.#list()).length>0};
+    else if(name==='list')result={tickets:await this.#list()};
+    else if(name==='read')result=await this.read(args.ticket);
+    else if(name==='reply'){const event=await this.reply(args.ticket,args.text,recheck);return {id:event.id};}
+    else if(name==='dismiss')return this.#dismiss(args.ticket,recheck);
+    else refuse();
+    if(!await recheck())refuse();return result;
   }
 }

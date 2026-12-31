@@ -11,6 +11,11 @@ import { fileURLToPath } from "node:url"
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const destination = path.join(root, "dist", "client")
 const globals = path.join(root, "app", "globals.css")
+// Explicitly opt in to the isolated Rust navigation slice. Default and legacy
+// builds retain the existing toolchain and route behavior.
+const routeWasm = process.env.SEROTINE_RUST_UI === "1"
+  ? (await (await import("./build-route-wasm.mjs")).buildRouteWasm()).toString("base64")
+  : undefined
 await rm(destination, { recursive: true, force: true })
 await mkdir(destination, { recursive: true })
 const result = await build({
@@ -36,6 +41,7 @@ const result = await build({
     "next/navigation": path.join(root, "browser", "navigation.ts"),
   },
   define: {
+    "__SEROTINE_ROUTE_WASM__": JSON.stringify(routeWasm) ?? "undefined",
     "process.env.NODE_ENV": '"production"',
     // This is the existing intentionally public browser key. No other build
     // environment values are copied into the application bundle.
@@ -100,3 +106,4 @@ for (const output of Object.keys(result.metafile.outputs)) {
 }
 await writeFile(path.join(destination, "asset-manifest.json"), JSON.stringify({ version: 1, javascript, css, artifacts }, null, 2) + "\n")
 console.log(`Static browser built: ${path.relative(root, destination)} (${Object.keys(artifacts).length} assets)`)
+

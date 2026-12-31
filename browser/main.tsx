@@ -14,6 +14,12 @@ import { MobileViewport } from "../components/mobile-viewport"
 import { CHAT_TAB_TITLE } from "../components/chat/tab-indicator"
 import { parseConversationAddress } from "../lib/conversation-route"
 import { RouteNotFound, useLocation, usePathname } from "./navigation"
+import { createRouteSelector, resolveRoute, RouteKind } from "./route-selection"
+
+// Defined only by the optional static-browser build. Legacy/native entrypoints
+// need neither a Rust compiler nor a change to their security policies.
+declare const __SEROTINE_ROUTE_WASM__: string | undefined
+const routeSelector = createRouteSelector(typeof __SEROTINE_ROUTE_WASM__ === "string" ? __SEROTINE_ROUTE_WASM__ : undefined)
 
 class PageBoundary extends Component<{ children: ReactNode; location: string }, { error: Error | null }> {
   state: { error: Error | null } = { error: null }
@@ -30,20 +36,22 @@ class PageBoundary extends Component<{ children: ReactNode; location: string }, 
 
 function Routes() {
   const pathname = usePathname()
-  const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname
-  const match = /^\/chat\/([^/]+)$/.exec(path)
-  const address = match ? parseConversationAddress(match[1]) : null
-  const chatRoute = path === "/chat" || path === "/chat/communities" || !!address
+  const { path, kind, address, chatRoute } = resolveRoute(pathname, routeSelector, parseConversationAddress)
+  const routeEngine = routeSelector.engine
+  useEffect(() => {
+    // Local, non-identifying diagnostic; allows tests to distinguish Wasm from fallback.
+    document.documentElement.dataset.serotineRouteEngine = routeEngine
+  }, [routeEngine])
   useEffect(() => {
     // The mounted chat layout owns its generic unread title across chat routes.
     if (chatRoute) return
     document.title = path === "/" ? "Serotine — Private messaging for the people you choose" : CHAT_TAB_TITLE
   }, [path, chatRoute])
-  if (path === "/") return <LandingPage />
-  if (path === "/login") return <LoginPage />
+  if (kind === RouteKind.Landing) return <LandingPage />
+  if (kind === RouteKind.Login) return <LoginPage />
   let page: ReactNode
-  if (path === "/chat") page = <ChatIndexPage />
-  else if (path === "/chat/communities") page = <CommunitiesPage />
+  if (kind === RouteKind.Inbox) page = <ChatIndexPage />
+  else if (kind === RouteKind.Communities) page = <CommunitiesPage />
   else {
     if (!address) return <NotFound />
     page = <ChatClient key={address} params={{ pubkey: address }} />
@@ -63,3 +71,4 @@ function Application() {
 const root = document.getElementById("root")
 if (!root) throw new Error("The Serotine application root is missing.")
 createRoot(root).render(<Application />)
+

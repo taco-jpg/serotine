@@ -31,19 +31,20 @@ class PageBoundary extends Component<{ children: ReactNode; location: string }, 
 function Routes() {
   const pathname = usePathname()
   const path = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname
+  const match = /^\/chat\/([^/]+)$/.exec(path)
+  const address = match ? parseConversationAddress(match[1]) : null
+  const chatRoute = path === "/chat" || path === "/chat/communities" || !!address
   useEffect(() => {
     // The mounted chat layout owns its generic unread title across chat routes.
-    if (path === "/chat" || path.startsWith("/chat/")) return
+    if (chatRoute) return
     document.title = path === "/" ? "Serotine — Private messaging for the people you choose" : CHAT_TAB_TITLE
-  }, [path])
+  }, [path, chatRoute])
   if (path === "/") return <LandingPage />
   if (path === "/login") return <LoginPage />
   let page: ReactNode
   if (path === "/chat") page = <ChatIndexPage />
   else if (path === "/chat/communities") page = <CommunitiesPage />
   else {
-    const match = /^\/chat\/([^/]+)$/.exec(path)
-    const address = match ? parseConversationAddress(match[1]) : null
     if (!address) return <NotFound />
     page = <ChatClient key={address} params={{ pubkey: address }} />
   }

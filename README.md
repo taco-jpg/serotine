@@ -6,6 +6,10 @@ Browser-based, end-to-end encrypted messaging with device-local identities and a
 
 Direct voice/video calls, group calls, and community voice channels are described in [SIP 3 calling](docs/SIP-3-calling.md), including call privacy, WSS signaling, direct WebRTC/STUN routing, and browser support checks.
 
+## V5 test build
+
+The [v5 preview guide](docs/v5-preview.md) covers the Rust session engine, local D1 tests, device recovery and directory witnesses. Use disposable identities. The default build stays on v4.
+
 ## Rust runtime
 
 The regular messenger now has a Rust server, with a native executable and a Cloudflare Worker compiled to WebAssembly. The relay, request authentication, key directory, group admission, retention, files, call and room coordination, direct signaling, WebSocket state, and storage maintenance live in `crates/serotine-core`.

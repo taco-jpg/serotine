@@ -19,7 +19,7 @@ const root = path.resolve(__dirname, '..')
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const artifacts = process.env.SEROTINE_RUST_BROWSER_ARTIFACTS || fs.mkdtempSync(path.join(os.tmpdir(), 'serotine-rust-browser-'))
 fs.mkdirSync(artifacts, { recursive: true })
-let server, browser, origin, serverLog
+let server, browser, origin, serverLog, observerTimer
 const errors = [], apiFailures = [], stages = []
 const transferred = { encryptedEvents: 0, fileChunks: 0 }
 
@@ -201,10 +201,21 @@ async function exercisePreview() {
   const [alice,bob] = await Promise.all([createIdentity(a), createIdentity(b)])
   const [,backup] = await Promise.all([linkPreview(a), linkPreview(b)])
   const observers = JSON.parse(process.env.SEROTINE_TEST_WITNESSES || '[]')
-  async function witness(addresses) {
-    if (!observers.length) return
-    const { observe } = await import('./v5-witness.mjs')
-    await Promise.all(observers.map(dir => observe(dir, origin, addresses)))
+  let previous = Promise.resolve()
+  function witness(addresses) {
+    // A slow CI host can exceed the one-minute proof lifetime. Keep the
+    // observers running while testing, using the actual freshness policy.
+    clearTimeout(observerTimer)
+    if (!observers.length) return previous
+    const next = previous.catch(() => {}).then(async () => {
+      const { observe } = await import('./v5-witness.mjs')
+      await Promise.all(observers.map(dir => observe(dir, origin, addresses)))
+    })
+    previous = next
+    observerTimer = setTimeout(() => {
+      witness(addresses).catch(error => errors.push('Witness update: ' + error.message))
+    }, 20000)
+    return next
   }
   await witness([alice,bob])
   if (observers.length) passed('Independent observers validated and persisted both signed directory histories')
@@ -213,7 +224,8 @@ async function exercisePreview() {
   const message = 'Rust browser smoke plaintext ' + Date.now()
   await send(a, message + ' initial')
   await waitMessage(b, message + ' initial')
-  await a.getByText('Read', { exact: true }).last().waitFor()
+  // Keep the first receipt separate from the deliberately interrupted send.
+  await a.getByText(/^(Delivered|Read)$/).last().waitFor()
   await b.context().setOffline(true)
   await witness([alice,bob])
   // Simulate an accepted send whose acknowledgement never reaches the UI.
@@ -345,6 +357,7 @@ async function exercisePreview() {
 async function main() {
   origin = await startServer()
   await waitForServer()
+  if (v5 && process.env.SEROTINE_V5_RELAY_ONLY === '1') return require('./v5-relay-check.cjs')(origin)
   if (v5 && process.env.SEROTINE_TEST_INSTALLED === '1') {
     const child = spawn(process.execPath, [path.join(root,'scripts/native-smoke.cjs')], { cwd: root, stdio: 'inherit',
       env: { ...process.env, SEROTINE_NATIVE_TEST_URL: origin } })
@@ -557,6 +570,7 @@ main().catch(async error => {
   console.error(`Debug artifacts: ${artifacts}`)
   process.exitCode = 1
 }).finally(async () => {
+  clearTimeout(observerTimer)
   if (browser) await browser.close()
   if (server && server.exitCode === null) {
     server.kill('SIGINT')

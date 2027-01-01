@@ -127,5 +127,5 @@ for (const output of Object.keys(result.metafile.outputs)) {
   artifacts[browserPath(output)] = { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") }
 }
 await writeFile(path.join(destination, "asset-manifest.json"), JSON.stringify({ version: 1, javascript, css, artifacts }, null, 2) + "\n")
-console.log(`Static browser built: ${path.relative(root, destination)} (${Object.keys(artifacts).length} assets)`)
+process.stdout.write(`Static browser built: ${path.relative(root, destination)} (${Object.keys(artifacts).length} assets)\n`)
 

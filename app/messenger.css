@@ -277,7 +277,7 @@ button.inbox-state svg { width: 15px; height: 15px; }
 /* The list reaches to the middle of the panels above and below it, so messages pass behind them. */
 .thread-scroll { --under: 26px; position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; margin-block: calc(-1 * var(--under)); }
 /* A note above the field has no panel of its own to hide anything. */
-.thread:has(.composer > .composer-note ~ form) .thread-scroll { margin-bottom: 0; }
+.thread:has(.composer > .composer-note:not([data-below])):has(.composer > form) .thread-scroll { margin-bottom: 0; }
 .thread-list { flex: 1; min-width: 0; min-height: 0; outline: none; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; scroll-padding-block: calc(var(--under) + 12px); }
 /* Until the list has found its place at the newest message, its introduction would show at the
  * bottom and then jump. Show everything at once instead. */
@@ -392,7 +392,7 @@ button.inbox-state svg { width: 15px; height: 15px; }
 .bubble[data-kind="media"] > .bubble-quote { min-width: calc(100% - 8px); margin: 4px; }
 .bubble[data-kind="media"] > .bubble-text { padding: 8px 0; }
 .media { position: relative; max-width: 400px; overflow: hidden; border-radius: inherit; }
-.media:not(:last-child):has(~ .bubble-text) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.bubble:has(> .bubble-text) > .media { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .bubble[data-kind="media"] > :is(.bubble-sender, .bubble-quote):not(.sr-only) ~ .media { border-top-left-radius: 0; border-top-right-radius: 0; }
 .media::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 .5px color-mix(in oklab, var(--foreground) 14%, transparent); pointer-events: none; }
 /* The picture is clipped to its bubble, so the ring goes around the bubble. */

@@ -11,12 +11,15 @@ pub struct ApiResponse {
     pub status: u16,
     pub headers: BTreeMap<String, String>,
     pub body: Vec<u8>,
+    /// Why the server itself failed, for its log. The caller is never told.
+    pub failure: Option<String>,
 }
 impl ApiResponse {
     pub fn bytes(body: Vec<u8>, status: u16, content_type: &str) -> Self {
         Self {
             status,
             body,
+            failure: None,
             headers: BTreeMap::from([
                 ("content-type".into(), content_type.into()),
                 ("cache-control".into(), "no-store, max-age=0".into()),
@@ -124,6 +127,7 @@ pub fn validate(meta: &RequestMeta) -> Result<BodyPolicy> {
     Ok(BodyPolicy { limit, timeout_ms })
 }
 pub fn error_response(path: &str, error: Error) -> ApiResponse {
+    let failure = (error.status >= 500).then(|| crate::storage::loggable(&error.message));
     let error = if error.status >= 500 && error.code.is_none() {
         Error::unavailable(match path {
             "/api/relay" => {
@@ -141,7 +145,10 @@ pub fn error_response(path: &str, error: Error) -> ApiResponse {
     } else {
         error
     };
-    ApiResponse::json(error.body(), error.status)
+    ApiResponse {
+        failure,
+        ..ApiResponse::json(error.body(), error.status)
+    }
 }
 fn envelope(bytes: &[u8], path: &str) -> Result<(String, Value, RequestProof)> {
     let value: Value = serde_json::from_slice(bytes).map_err(|_| Error::bad(invalid(path)))?;

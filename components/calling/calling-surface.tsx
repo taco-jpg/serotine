@@ -96,15 +96,15 @@ export function CallingSurface() {
     const dispose = () => next.dispose()
     sync()
     // Unlock on ordinary page interactions, without prompting for media access.
-    window.addEventListener("click", next.unlock, true)
-    window.addEventListener("keydown", next.unlock, true)
+    window.addEventListener("click", next.unlockSoon, true)
+    window.addEventListener("keydown", next.unlockSoon, true)
     window.addEventListener("pagehide", dispose)
     window.addEventListener("serotine:identity-changing", dispose)
     return () => {
       unsubscribe(); next.dispose()
       if (ringer.current === next) ringer.current = null
-      window.removeEventListener("click", next.unlock, true)
-      window.removeEventListener("keydown", next.unlock, true)
+      window.removeEventListener("click", next.unlockSoon, true)
+      window.removeEventListener("keydown", next.unlockSoon, true)
       window.removeEventListener("pagehide", dispose)
       window.removeEventListener("serotine:identity-changing", dispose)
     }

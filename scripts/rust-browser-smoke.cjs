@@ -22,7 +22,8 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const artifacts = process.env.SEROTINE_RUST_BROWSER_ARTIFACTS || fs.mkdtempSync(path.join(os.tmpdir(), 'serotine-rust-browser-'))
 fs.mkdirSync(artifacts, { recursive: true })
 let server, browser, origin, serverLog, observerTimer
-const errors = [], apiFailures = [], stages = []
+const errors = [], apiFailures = [], proxyDrops = [], stages = []
+const rustRuntime = process.env.SEROTINE_RUST_BROWSER_RUNTIME || 'native'
 const transferred = { encryptedEvents: 0, fileChunks: 0 }
 
 function localOrigin(value) {
@@ -100,7 +101,13 @@ async function newPage() {
   })
   page.on('response', async response => {
     if (new URL(response.url()).origin === origin && response.url().includes('/api/') && response.status() >= 500) {
-      apiFailures.push(`${new URL(response.url()).pathname}: ${response.status()}`)
+      // `wrangler dev` puts its own proxy before the Worker. When their local connection drops, the
+      // proxy answers 503 in the Worker's place, without the security headers Serotine puts on every
+      // reply. A deployed Worker has no such proxy, and the app retries, so that is only reported.
+      const failure = `${new URL(response.url()).pathname}: ${response.status()}`
+      const headers = response.headers()
+      if (rustRuntime === 'worker' && response.status() === 503 && headers['retry-after'] === '0' && !headers['x-content-type-options']) proxyDrops.push(failure)
+      else apiFailures.push(failure)
     }
   })
   return page
@@ -435,7 +442,7 @@ async function exerciseMigration() {
     await waitMessage(a,prior + ' reply')
     passed('Bidirectional v5 messages and durable enrollment across reload with automatic witness polling')
     assert.deepEqual(errors, [])
-    assert.deepEqual(apiFailures, [])
+      assert.deepEqual(apiFailures, [])
   } finally { observing = false; clearTimeout(observerTimer) }
 }
 
@@ -451,7 +458,7 @@ async function main() {
     assert.equal(status, 0, 'Installed preview smoke test failed')
     return
   }
-  const runtime = process.env.SEROTINE_RUST_BROWSER_RUNTIME || 'native'
+  const runtime = rustRuntime
   assert.ok(['native', 'worker'].includes(runtime))
   if (runtime === 'worker') assert.ok(process.env.SEROTINE_TEST_URL || process.env.SEROTINE_RUST_TEST_ORIGIN, 'Supply an isolated local Worker origin')
   const runtimePerf = await runRuntimeProbes({ origin, runtime, assetRoot: path.join(root, 'dist/client') })
@@ -659,7 +666,8 @@ async function main() {
 
   assert.deepEqual(errors, [], 'no unhandled browser exceptions')
   assert.deepEqual(apiFailures, [], 'no server-side API failures')
-  fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify({ success: true, stages, transferred, browserErrors: errors, apiFailures }, null, 2) + '\n')
+  fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify({ success: true, stages, transferred, browserErrors: errors, apiFailures, proxyDrops }, null, 2) + '\n')
+  if (proxyDrops.length) console.log(`INFO the local wrangler proxy dropped ${proxyDrops.length} request(s) before the Worker answered: ${proxyDrops.join(', ')}`)
   console.log(`PASS ${stages.length} browser integration stages; result: ${path.join(artifacts, 'result.json')}`)
 }
 main().catch(async error => {

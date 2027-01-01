@@ -277,7 +277,15 @@
 
 /* An open menu or dialog turns the pointer off on <body>, which every element inherits: the browser
    restyled the whole conversation for it. The page keeps its pointer and a clear sheet takes the presses. */
-#root { pointer-events: auto; }
+#root, .serotine-dialog { pointer-events: auto; }
+/* Radix puts a menu's position and the room around it in variables on the element around the menu.
+   Only the menu itself reads them; without this every item is restyled each time one is set. */
+[data-radix-popper-content-wrapper] > * > * {
+  --radix-popper-transform-origin: initial; --radix-popper-available-width: initial; --radix-popper-available-height: initial;
+  --radix-popper-anchor-width: initial; --radix-popper-anchor-height: initial;
+  --radix-dropdown-menu-content-transform-origin: initial; --radix-dropdown-menu-content-available-width: initial; --radix-dropdown-menu-content-available-height: initial;
+  --radix-dropdown-menu-trigger-width: initial; --radix-dropdown-menu-trigger-height: initial;
+}
 body[style*="pointer-events: none"]::before { content: ""; position: fixed; z-index: 49; inset: 0; pointer-events: auto; }
 
 .chat-shell {

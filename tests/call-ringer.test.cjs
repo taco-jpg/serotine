@@ -24,7 +24,7 @@ class AudioContext {
 function fixture(t, state = 'running', options = {}) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000 })
   const context = new AudioContext(state), statuses = []
-  const ringer = new CallRinger({ createContext: () => context, onStatusChange: status => statuses.push(status), ...options })
+  const ringer = new CallRinger({ createContext: () => { options.onOpen?.(); return context }, onStatusChange: status => statuses.push(status), ...options })
   t.after(() => ringer.dispose())
   return { context, statuses, ringer }
 }
@@ -119,4 +119,31 @@ test('browser sound failure is reported without breaking the calling state subsc
   ringer.dispose()
   ringer.unlock(); ringer.setCall(incoming('after-dispose'))
   assert.equal(context.closed, true)
+})
+
+test('the first press opens the audio device only after the press itself is done', t => {
+  let opened = 0
+  const { ringer, context } = fixture(t, 'running', { onOpen: () => { opened++ } })
+  ringer.unlockSoon(); ringer.unlockSoon()
+  assert.equal(opened, 0)
+  t.mock.timers.tick(300)
+  assert.equal(opened, 1); assert.equal(ringer.getStatus(), 'ready')
+  context.state = 'suspended'; context.onstatechange()
+  ringer.unlockSoon()
+  assert.equal(context.state, 'running', 'later presses resume at once, inside the gesture')
+  ringer.unlockSoon(); t.mock.timers.tick(1_000)
+  assert.equal(opened, 1)
+})
+
+test('a call that rings before the delayed audio setup still rings, and disposal cancels the setup', t => {
+  let opened = 0
+  const first = fixture(t, 'running', { onOpen: () => { opened++ } })
+  first.ringer.unlockSoon(); first.ringer.setCall(incoming())
+  assert.equal(opened, 1); assert.equal(first.context.tones.length, 2)
+  t.mock.timers.tick(300)
+  assert.equal(opened, 1)
+  first.ringer.dispose()
+  const second = new CallRinger({ createContext: () => { opened++; return new AudioContext() } })
+  second.unlockSoon(); second.dispose(); t.mock.timers.tick(1_000)
+  assert.equal(opened, 1)
 })

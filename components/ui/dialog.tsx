@@ -64,9 +64,11 @@ function DialogContent({
   children,
   showCloseButton = true,
   onCloseAutoFocus,
+  container,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  container?: HTMLElement
 }) {
   const openedFrom = React.useRef<Element | null>(null)
   // Most dialogs open from a menu or a row and have no trigger of their own to go back to.
@@ -81,7 +83,7 @@ function DialogContent({
     requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) focusMessageField() })
   }
   return (
-    <DialogPortal data-slot="dialog-portal">
+    <DialogPortal data-slot="dialog-portal" container={container}>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"

@@ -92,7 +92,13 @@ impl DurableObject for RelayRealtimeStore {
             .await?;
         match result {
             Ok(value) => Response::from_json(&value),
-            Err(_) => Response::error("Realtime storage unavailable", 503),
+            Err(reason) => {
+                console_error!(
+                    "Realtime storage failed: {}",
+                    serotine_core::storage::loggable(&reason.to_string())
+                );
+                Response::error("Realtime storage unavailable", 503)
+            }
         }
     }
 }

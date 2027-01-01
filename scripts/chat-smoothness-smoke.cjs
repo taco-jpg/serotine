@@ -145,6 +145,43 @@ async function main() {
     await page.waitForTimeout(300); await page.reload(); await page.waitForTimeout(1000)
     assert.equal(await page.evaluate(() => document.documentElement.classList.contains("dark")), false, "Light must survive a reload")
     console.log("PASS A chosen theme survives a reload with full storage")
+
+    // Menus and dialogs are opened once out of sight while nothing happens. Nobody may ever notice.
+    await page.addInitScript(() => {
+      window.warmUp = { places: 0, noticed: [] }
+      const look = () => {
+        for (const layer of document.querySelectorAll('[role="menu"], [data-slot="dialog-content"]')) if (getComputedStyle(layer).visibility !== "hidden" || !layer.closest("[inert]")) window.warmUp.noticed.push("shown")
+        if (document.activeElement?.closest("[inert]")) window.warmUp.noticed.push("focused")
+      }
+      new MutationObserver(changes => {
+        for (const change of changes) for (const node of change.addedNodes) if (node.nodeType === 1 && node.inert && node.parentElement === document.body) window.warmUp.places++
+        look()
+      }).observe(document, { childList: true, subtree: true })
+      document.addEventListener("focusin", look, true)
+    })
+    await page.goto(`${origin}/chat/${peer}`)
+    const field = page.getByRole("textbox", { name: "Message", exact: true })
+    await field.fill("half a thought")
+    await page.waitForFunction(() => window.warmUp.places >= 4, null, { timeout: 15000 })
+    await page.waitForTimeout(600)
+    assert.deepEqual(await page.evaluate(() => ({ ...window.warmUp, left: document.querySelectorAll("body > [inert], [role='menu'], [data-radix-focus-guard]").length })), { places: 4, noticed: [], left: 0 })
+    assert.equal(await field.evaluate(element => element === document.activeElement && element.selectionStart === element.value.length && element.value === "half a thought"), true, "typing goes on where it was")
+    await field.fill("")
+
+    // A key pressed in the very moment one of them is there still does its own job.
+    await page.addInitScript(() => {
+      window.escapes = []
+      addEventListener("keydown", event => { if (event.key === "Escape") window.escapes.push(event.defaultPrevented) })
+      new MutationObserver(() => {
+        if (document.querySelector("body > [inert] [role='menu'], body > [inert] [role='dialog']")) document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+      }).observe(document, { childList: true, subtree: true })
+    })
+    await page.reload()
+    await page.waitForFunction(() => window.warmUp.places >= 4, null, { timeout: 15000 })
+    await page.waitForTimeout(600)
+    const escapes = await page.evaluate(() => window.escapes)
+    assert.ok(escapes.length >= 4 && escapes.every(taken => !taken), `Escape was taken by something nobody can see: ${escapes}`)
+    console.log("PASS Menus and dialogs are made ready without showing, taking the focus or staying behind")
     assert.deepEqual(errors, [])
   } finally { await browser.close(); server.close() }
 }

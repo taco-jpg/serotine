@@ -59,3 +59,21 @@ export function loadProfileState(owner: string): ProfileState {
   try { const value = JSON.parse(localStorage.getItem(profileStorageKey(owner)) || "null"); if (validProfileState(value)) return value } catch { /* Storage failure never grants field access. */ }
   return emptyProfile()
 }
+/** Saves something small the person chose when browser storage is full. Friends' pictures are only
+ * copies, which their apps send again, so the oldest ones give way. Their versions stay, as in any
+ * other eviction. Returns whether the write succeeded. */
+export function writeMakingRoom(write: () => void): boolean {
+  const attempt = () => { try { write(); return true } catch { return false } }
+  if (attempt()) return true
+  try {
+    for (const key of Object.keys(localStorage).filter(name => name.startsWith(profileCacheKey("")))) {
+      const cache = JSON.parse(localStorage.getItem(key) || "{}") as Record<string, ReceivedProfile>
+      for (const peer of Object.keys(cache).filter(name => cache[name]?.values?.avatar || cache[name]?.values?.banner).sort((a, b) => cache[a].receivedAt - cache[b].receivedAt)) {
+        cache[peer] = { ...cache[peer], values: {} }
+        localStorage.setItem(key, JSON.stringify(cache))
+        if (attempt()) return true
+      }
+    }
+  } catch { /* Storage that cannot be read cannot be cleared either. */ }
+  return false
+}

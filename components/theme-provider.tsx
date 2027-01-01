@@ -19,6 +19,7 @@ import {
   type ColorTheme,
   type ThemePreferences,
 } from '@/lib/themes'
+import { writeMakingRoom } from '@/lib/profiles'
 import { FIRST_PAINT_KEY } from '@/lib/first-paint.mjs'
 
 type PaletteContextValue = {
@@ -172,10 +173,23 @@ function BrowserThemeColor() {
   return null
 }
 
+/** The theme library ignores a failed save, so with full storage the old theme came back on reload. */
+function SavedTheme() {
+  const { theme } = useTheme()
+  const shown = React.useRef(theme)
+  React.useEffect(() => {
+    if (!theme || theme === shown.current) return
+    shown.current = theme
+    writeMakingRoom(() => { if (window.localStorage.getItem('theme') !== theme) window.localStorage.setItem('theme', theme) })
+  }, [theme])
+  return null
+}
+
 export function ThemeProvider({ children, ...props }: ThemeProviderProps) {
   return (
     <NextThemesProvider {...props}>
       <PaletteProvider>
+        <SavedTheme />
         <BrowserThemeColor />
         {children}
       </PaletteProvider>

@@ -19,7 +19,7 @@ function load(file) {
   return module.exports
 }
 const { ProfileService } = load('lib/profile-service')
-const { emptyProfile, profileStorageKey, profileCacheKey } = load('lib/profiles')
+const { emptyProfile, profileStorageKey, profileCacheKey, writeMakingRoom } = load('lib/profiles')
 const A = '04' + 'a'.repeat(128), B = '04' + 'b'.repeat(128), C = '04' + 'c'.repeat(128)
 const device = '00000000-0000-4000-8000-000000000001'
 const version = revision => ({ revision, device })
@@ -125,4 +125,43 @@ test('storage reset fence exceeds component versions from an ahead-of-clock link
   storage.delete(profileStorageKey(A)); value.reload()
   assert.ok(value.state.grantVersions[B].revision > ahead)
   assert.deepEqual(value.getSharing(B), [])
+})
+
+test('pictures that have not changed are not decoded again for every outgoing piece', () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  const avatar = { mime: 'image/png', data: png, still: png, width: 1, height: 1, animated: false }
+  storage.set(profileStorageKey(A), JSON.stringify({ ...emptyProfile(), ...version(10), values: { avatar }, valuesVersion: version(10) }))
+  storage.set(profileCacheKey(A), JSON.stringify({ [B]: cached(10, { avatar }) }))
+  const { value } = service()
+  value.reload()
+  assert.ok(value.getProfile(A).avatar && value.getProfile(B).avatar, 'both pictures are valid')
+  const decode = global.atob
+  let decoded = 0
+  global.atob = text => { decoded++; return decode(text) }
+  try {
+    for (let i = 0; i < 50; i++) value.canDeliver(B, { version: 1, type: 'data', token: '', transfer: '', index: 0, total: 1, data: '', ...version(5) })
+    assert.equal(decoded, 0)
+    storage.set(profileCacheKey(A), JSON.stringify({ [B]: cached(11, { avatar, bio: 'new' }) }))
+    value.reload()
+    assert.ok(decoded > 0, 'a changed copy is still checked')
+    assert.equal(value.getProfile(B).bio, 'new')
+  } finally { global.atob = decode }
+})
+
+test('a small choice is saved in full storage by giving up the oldest friend picture, never its version', () => {
+  const real = global.localStorage, kept = new Map()
+  const old = { ...cached(10, { avatar: { data: 'x'.repeat(500) } }), receivedAt: 1 }, recent = { ...cached(20, { avatar: { data: 'y'.repeat(500) } }), receivedAt: 2 }
+  kept.set(profileCacheKey(A), JSON.stringify({ [C]: recent, [B]: old })); kept.set('theme', 'dark')
+  const size = () => [...kept].reduce((sum, [key, value]) => sum + key.length + value.length, 0), limit = size()
+  global.localStorage = new Proxy({
+    getItem: key => kept.get(key) ?? null,
+    setItem(key, value) { const before = kept.get(key); kept.set(key, value); if (size() > limit) { kept.set(key, before); throw new Error('quota') } },
+  }, { ownKeys: () => [...kept.keys()], getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }) })
+  try {
+    assert.equal(writeMakingRoom(() => global.localStorage.setItem('theme', 'light')), true)
+    const after = JSON.parse(kept.get(profileCacheKey(A)))
+    assert.equal(kept.get('theme'), 'light')
+    assert.deepEqual([after[B].values, after[B].revision], [{}, 10])
+    assert.deepEqual(after[C], recent)
+  } finally { global.localStorage = real }
 })

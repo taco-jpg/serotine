@@ -18,6 +18,23 @@ export function clockTime(timestamp: number): string {
   return clock.format(timestamp)
 }
 
+export type MessageTime = { time: string; full: string; iso: string; dayKey: string }
+let times = new Map<number, MessageTime>(), timesZone: number | undefined, fullTime: Intl.DateTimeFormat | undefined
+/** When one message was sent, in words. Worked out once, as conversations are drawn again on every change. */
+export function messageTime(timestamp: number): MessageTime {
+  const zone = new Date().getTimezoneOffset()
+  if (!fullTime || zone !== timesZone || times.size > 20_000) {
+    timesZone = zone; times = new Map()
+    fullTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
+  }
+  const known = times.get(timestamp)
+  if (known) return known
+  const date = new Date(timestamp)
+  const value = { time: clockTime(timestamp), full: fullTime.format(timestamp), iso: date.toISOString(), dayKey: date.toDateString() }
+  times.set(timestamp, value)
+  return value
+}
+
 /** Heading above a day of messages: Today, Yesterday, Monday, then the date. */
 export function dayLabel(timestamp: number, now = Date.now()): string {
   const days = daysBefore(timestamp, now)

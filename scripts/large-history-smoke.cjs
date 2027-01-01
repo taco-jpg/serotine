@@ -33,6 +33,8 @@ async function run() {
     browser = await chromium.launch({ executablePath, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] })
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
     const errors = []
+    // Sending in a group first asks whether the group still exists.
+    await context.route('**/api/groups**', route => route.fulfill({ json: { success: true, state: { terminal: false, invitations: [] } } }))
     await context.route('**/api/relay**', async route => {
       const request = route.request(), data = request.postDataJSON() || {}
       if (data.action === 'event:send') await pause(150)

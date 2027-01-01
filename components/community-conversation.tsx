@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { clockTime, dayLabel } from "@/lib/message-dates"
+import { dayLabel, messageTime } from "@/lib/message-dates"
 import { useToday } from "@/hooks/use-today"
 import { useChatDraft } from "@/hooks/use-chat-draft"
 import { useMentionDraft } from "@/hooks/use-mention-draft"
@@ -125,10 +125,6 @@ function CommunityTextConversation({ api, community, channel, notices, listOpen,
   const messages = useMemo(() => api.model.messages.filter(message => message.conversationId === community.id && message.channelId === channel.id), [api.model.messages, community.id, channel.id])
   const byId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
   useToday() // Renders again at midnight, so Today and Yesterday stay true.
-  const times = useMemo(() => new Map(messages.map(message => {
-    const date = new Date(message.timestamp)
-    return [message.id, { time: clockTime(message.timestamp), full: date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }), iso: date.toISOString(), dayKey: date.toDateString() }] as const
-  })), [messages])
   const [openedWith] = useState(() => new Set(messages.map(message => message.id)))
   const pinned = useMemo(() => messages.filter(message => message.pinned && !message.hidden), [messages])
   const files = useMemo(() => messages.filter(message => message.attachment && !message.hidden), [messages])
@@ -386,7 +382,7 @@ function CommunityTextConversation({ api, community, channel, notices, listOpen,
   const closeSearch = () => { setSearchOpen(false); setQuery(""); input.current?.focus() }
   const openSummary = () => { setError(""); setSummaryOpen(true) }
   const roleOf = (pub: string) => community.owner === pub ? "Owner" : community.coOwners?.includes(pub) ? "Co-owner" : community.moderators.includes(pub) ? "Moderator" : ""
-  const inRun = (a?: CommunityMessage, b?: CommunityMessage) => !!a && !!b && !a.hidden && !b.hidden && a.senderPubKey === b.senderPubKey && !b.replyTo && a.delivery !== "failed" && b.delivery !== "failed" && b.timestamp >= a.timestamp && b.timestamp - a.timestamp < 300_000 && times.get(a.id)!.dayKey === times.get(b.id)!.dayKey
+  const inRun = (a?: CommunityMessage, b?: CommunityMessage) => !!a && !!b && !a.hidden && !b.hidden && a.senderPubKey === b.senderPubKey && !b.replyTo && a.delivery !== "failed" && b.delivery !== "failed" && b.timestamp >= a.timestamp && b.timestamp - a.timestamp < 300_000 && messageTime(a.timestamp).dayKey === messageTime(b.timestamp).dayKey
 
   return <div ref={chatRoot} className="thread" data-selecting={selectedMessages !== null || undefined}>
     <ChannelHeader community={community} channel={channel} listOpen={listOpen} onToggleList={onToggleList} onDetails={() => openInfo("settings")}>
@@ -430,7 +426,7 @@ function CommunityTextConversation({ api, community, channel, notices, listOpen,
           <p>Messages are visible to community members. Your history starts when you join.</p>
         </div></div>
         {messages.map((message, index) => {
-          const mine = message.senderPubKey === myPub, previous = messages[index - 1], next = messages[index + 1], time = times.get(message.id)!
+          const mine = message.senderPubKey === myPub, previous = messages[index - 1], next = messages[index + 1], time = messageTime(message.timestamp)
           const continuation = inRun(previous, message), joinedNext = inRun(message, next)
           const showMetadata = !joinedNext || !!message.editedAt || message.pinned || message.delivery === "pending" || message.delivery !== next?.delivery
           const quoted = message.replyTo ? byId.get(message.replyTo) : undefined, quotable = !!quoted && !quoted.hidden
@@ -440,7 +436,7 @@ function CommunityTextConversation({ api, community, channel, notices, listOpen,
           const shownAs = { ...message, delivery: message.delivery === "delivered" || message.delivery === "read" ? "sent" as const : message.delivery, ...(message.hidden ? { pinned: false, editedAt: undefined } : {}) }
           const meta = <MessageMeta message={shownAs} mine={mine} self={false} group shown={!!showMetadata} time={time} />
           return <div key={message.id} id={`community-message-${message.id}`} ref={node => { if (node) messageNodes.current.set(message.id, node); else messageNodes.current.delete(message.id) }} data-message-run={continuation ? "continuation" : "start"} data-mine={mine || undefined} data-last={index === messages.length - 1 || undefined} className="message">
-            {(!previous || times.get(previous.id)!.dayKey !== time.dayKey) && <p className="message-day">{dayLabel(message.timestamp)}</p>}
+            {(!previous || messageTime(previous.timestamp).dayKey !== time.dayKey) && <p className="message-day">{dayLabel(message.timestamp)}</p>}
             <div className={`message-line ${openedWith.has(message.id) ? "" : `message-enter ${mine ? "origin-bottom-right" : "origin-bottom-left"}`}`}>
               {selectedMessages !== null && canShareMessage(message) && <label className="message-check"><input type="checkbox" aria-label={`Select message ${message.id}`} checked={selectedMessages.includes(message.id)} disabled={!selectedMessages.includes(message.id) && selectedMessages.length >= MAX_SHARED_MESSAGES} onChange={() => setSelectedMessages(current => toggleSharedSelection(current || [], message.id))} /></label>}
               {!mine && <span aria-hidden="true" className="message-avatar">{!joinedNext && <IdentityIcon pubKey={message.senderPubKey} name={displayName(message.senderPubKey)} size={32} />}</span>}

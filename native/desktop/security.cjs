@@ -37,7 +37,8 @@ function validateConfig(value) {
     || url.hostname === 'localhost' || /^(?:127\.|0\.|169\.254\.|\[)/.test(url.hostname)) {
     throw new Error('The native relay must be an explicitly configured HTTPS origin.')
   }
-  return Object.freeze({ relayOrigin: url.origin, version: value.version, development: value.development })
+  return Object.freeze({ relayOrigin: url.origin, version: value.version, development: value.development,
+    ...(value.development && value.v5Preview === true ? { v5Preview: true } : {}) })
 }
 function decodeBase64(value, limit) {
   if (typeof value !== 'string' || value.length > Math.ceil(limit / 3) * 4

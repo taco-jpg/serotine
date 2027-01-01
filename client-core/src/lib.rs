@@ -201,3 +201,8 @@ pub mod host_policy;
 mod ui;
 pub mod signaling;
 pub mod media;
+#[cfg(feature = "v5-preview")]
+pub mod v5;
+
+#[cfg(feature = "v5-preview")]
+pub mod recovery;

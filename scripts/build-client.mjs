@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Build the unchanged browser UI for the Rust service; no Next server runtime. */
+import { preview, previewDefines } from "./v5-build-config.mjs"
 import { runRustBuild } from "./rust-tools.mjs"
 import { build } from "esbuild"
 import postcss from "postcss"
@@ -26,7 +27,8 @@ async function bundle() {
     : undefined
   const result = await build({
     absWorkingDir: root,
-    entryPoints: { app: path.join(root, "browser", "main.tsx") },
+    entryPoints: { app: path.join(root, "browser", "main.tsx"),
+      ...(preview ? { recovery: path.join(root, "browser", "v5-recovery.ts") } : {}) },
     outdir: destination,
     bundle: true,
     format: "esm",
@@ -47,6 +49,7 @@ async function bundle() {
       "next/navigation": path.join(root, "browser", "navigation.ts"),
     },
     define: {
+      ...previewDefines,
       "__SEROTINE_ROUTE_WASM__": JSON.stringify(routeWasm) ?? "undefined",
       "process.env.NODE_ENV": '"production"',
       // This is the existing intentionally public browser key. No other build

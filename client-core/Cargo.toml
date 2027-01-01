@@ -30,3 +30,33 @@ getrandom = { version = "0.2", features = ["js"] }
 js-sys = "=0.3.108"
 wasm-bindgen-futures = "=0.4.81"
 web-sys = { version = "=0.3.108", features = ["CryptoKey", "Crypto", "SubtleCrypto"] }
+
+[features]
+v5-preview = ["dep:argon2", "dep:aes-gcm-siv", "dep:rusty-ratchet", "dep:rand", "dep:browser-entropy", "dep:zeroize"]
+
+[dependencies.rusty-ratchet]
+version = "=0.2.0"
+optional = true
+
+[dependencies.rand]
+version = "0.10"
+optional = true
+
+[dependencies.zeroize]
+version = "1.9"
+optional = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies.browser-entropy]
+package = "getrandom"
+version = "0.4"
+features = ["wasm_js"]
+optional = true
+
+[dependencies.argon2]
+version = "=0.5.3"
+features = ["zeroize"]
+optional = true
+
+[dependencies.aes-gcm-siv]
+version = "=0.11.1"
+optional = true

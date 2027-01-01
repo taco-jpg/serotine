@@ -25,6 +25,10 @@ interface RustClient {
   validRelayResult(action: string, result: string, request: string, owner: string): boolean
   validRetentionDescriptor(data: string, now: number): boolean
   messagingModel(input: string, now: number, includeDeleted: boolean): string
+  sealV5Header?: RustClient["sealV4"]
+  openV5Header?(providers: object, device: object, peer: string, packed: string, direction: "incoming" | "outgoing"): Promise<string>
+  v5Backup?(open: boolean, password: Uint8Array, salt: Uint8Array, nonce: Uint8Array, input: Uint8Array): Uint8Array
+  v5Transition?(input: string): string
   eventText(json: string): string
   groupText(json: string): string
   retentionScope(json: string): string

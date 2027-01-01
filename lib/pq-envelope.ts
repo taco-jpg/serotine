@@ -124,3 +124,16 @@ export async function openPacket(packed: string, key: CryptoKey, peer: string, d
   if (owner !== peer) await pinKey(owner, peer, peerId)
   return new TextDecoder("utf-8", { fatal: true }).decode(plain)
 }
+
+
+// V5 only wraps per-device ratchet frames. A client lacking the selected
+// Wasm exports may never route these through the message packet codec.
+export async function protectV5Header(message: string, key: CryptoKey, peer: string) {
+  if (!rustClient?.sealV5Header) throw invalid()
+  return rustClient.sealV5Header(providers, await deviceFor(key), peer, await recipientKeys(key, peer), encoder.encode(message))
+}
+
+export async function unprotectV5Header(packed: string, key: CryptoKey, peer: string, direction: "incoming" | "outgoing") {
+  if (!rustClient?.openV5Header || typeof packed !== "string" || packed.length > MAX_PACKET_LENGTH) throw invalid()
+  return rustClient.openV5Header(providers, await deviceFor(key), peer, packed, direction)
+}

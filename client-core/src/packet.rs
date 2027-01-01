@@ -1,4 +1,4 @@
-//! V4 packet framing and public cryptographic transcript construction.
+//! V4 message and v5 protected header framing and public cryptographic transcript construction.
 //! This module never receives private keys, a content key, or plaintext.
 //! A successful classical inspection is NOT sufficient to release plaintext:
 //! the host must verify ML-DSA, decapsulate the exact hybrid KEM, unwrap and
@@ -9,20 +9,68 @@ use serde_json::{Value, json};
 use serotine_core::protocol::{self, MAX_PACKET_LENGTH, SUITE};
 use sha2::{Digest, Sha512};
 
-const INVALID: &str = "invalid v4 packet";
+const INVALID: &str = "invalid packet";
+
+/// The calling operation chooses the expected transcript domain. Never
+/// negotiate it based on an incoming version field.
+#[derive(Clone, Copy)]
+pub(crate) enum Domain {
+    Message,
+    #[cfg(feature = "v5-preview")]
+    RatchetHeader,
+}
+impl Domain {
+    pub(crate) fn suite(self) -> &'static str {
+        match self {
+            Self::Message => SUITE,
+            #[cfg(feature = "v5-preview")]
+            Self::RatchetHeader => "Serotine-v5/protected-ratchet-header/1",
+        }
+    }
+    pub(crate) fn version(self) -> u8 {
+        match self {
+            Self::Message => 4,
+            #[cfg(feature = "v5-preview")]
+            Self::RatchetHeader => 5,
+        }
+    }
+}
 const HEADER: &[&str] = &[
-    "version", "suite", "sender", "recipient", "recipientId", "iv", "to", "sent",
+    "version",
+    "suite",
+    "sender",
+    "recipient",
+    "recipientId",
+    "iv",
+    "to",
+    "sent",
 ];
 const PACKET: &[&str] = &[
-    "version", "suite", "sender", "recipient", "recipientId", "iv", "to", "sent",
-    "ciphertext", "signature", "pqSignature",
+    "version",
+    "suite",
+    "sender",
+    "recipient",
+    "recipientId",
+    "iv",
+    "to",
+    "sent",
+    "ciphertext",
+    "signature",
+    "pqSignature",
 ];
 
 fn field<'a>(object: &'a Value, key: &str) -> Result<&'a str> {
     object.get(key).and_then(Value::as_str).ok_or(INVALID)
 }
 
-fn context(sender: &str, recipient: &str, sender_id: &str, recipient_id: &str, iv: &str) -> Result<Vec<Value>> {
+fn context(
+    domain: Domain,
+    sender: &str,
+    recipient: &str,
+    sender_id: &str,
+    recipient_id: &str,
+    iv: &str,
+) -> Result<Vec<Value>> {
     if !protocol::public_key(sender)
         || !protocol::public_key(recipient)
         || !protocol::lower_hex(sender_id, 128)
@@ -31,7 +79,15 @@ fn context(sender: &str, recipient: &str, sender_id: &str, recipient_id: &str, i
     {
         return Err(INVALID);
     }
-    Ok(vec![json!(SUITE), json!(4), json!(sender), json!(recipient), json!(sender_id), json!(recipient_id), json!(iv)])
+    Ok(vec![
+        json!(domain.suite()),
+        json!(domain.version()),
+        json!(sender),
+        json!(recipient),
+        json!(sender_id),
+        json!(recipient_id),
+        json!(iv),
+    ])
 }
 
 fn transcript(mut prefix: Vec<Value>, ctx: &[Value], tail: &[Value]) -> String {
@@ -42,22 +98,73 @@ fn transcript(mut prefix: Vec<Value>, ctx: &[Value], tail: &[Value]) -> String {
 
 /// HKDF info is SHA-512 of the original v4 role-bound transcript.
 /// The host supplies the original hybrid KEM shared secret and nonce salt.
-pub fn wrap_info(sender: &str, recipient: &str, sender_id: &str, recipient_id: &str, iv: &str, role: &str, encapsulation: &str) -> Result<String> {
+pub fn wrap_info(
+    sender: &str,
+    recipient: &str,
+    sender_id: &str,
+    recipient_id: &str,
+    iv: &str,
+    role: &str,
+    encapsulation: &str,
+) -> Result<String> {
+    let ctx = context(
+        Domain::Message,
+        sender,
+        recipient,
+        sender_id,
+        recipient_id,
+        iv,
+    )?;
+    info(ctx, role, encapsulation)
+}
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn header_wrap_info(
+    domain: Domain,
+    header: &Value,
+    sender_id: &str,
+    role: &str,
+    encapsulation: &str,
+) -> Result<String> {
+    let ctx = context(
+        domain,
+        field(&header["sender"], "address")?,
+        field(header, "recipient")?,
+        sender_id,
+        field(header, "recipientId")?,
+        field(header, "iv")?,
+    )?;
+    info(ctx, role, encapsulation)
+}
+fn info(ctx: Vec<Value>, role: &str, encapsulation: &str) -> Result<String> {
     if !matches!(role, "to" | "sent") || protocol::decode_base64(encapsulation, 1665).is_none() {
         return Err(INVALID);
     }
-    let ctx = context(sender, recipient, sender_id, recipient_id, iv)?;
-    let text = transcript(vec![json!("key wrap"), json!(role)], &ctx, &[json!(encapsulation)]);
+
+    let text = transcript(
+        vec![json!("key wrap"), json!(role)],
+        &ctx,
+        &[json!(encapsulation)],
+    );
     Ok(STANDARD.encode(Sha512::digest(text.as_bytes())))
 }
 
-fn validated_header(header: &Value) -> Result<(String, Vec<Value>)> {
-    if !protocol::exact(header, HEADER, &[]) || header["version"] != json!(4) || header["suite"] != SUITE {
+fn validated_header(domain: Domain, header: &Value) -> Result<(String, Vec<Value>)> {
+    if !protocol::exact(header, HEADER, &[])
+        || header["version"] != json!(domain.version())
+        || header["suite"] != domain.suite()
+    {
         return Err(INVALID);
     }
     let sender = field(&header["sender"], "address")?;
     let sender_id = authenticated_bundle_id(&header["sender"], sender)?;
-    let ctx = context(sender, field(header, "recipient")?, &sender_id, field(header, "recipientId")?, field(header, "iv")?)?;
+    let ctx = context(
+        domain,
+        sender,
+        field(header, "recipient")?,
+        &sender_id,
+        field(header, "recipientId")?,
+        field(header, "iv")?,
+    )?;
     for role in ["to", "sent"] {
         let slot = &header[role];
         if !protocol::exact(slot, &["encapsulation", "wrapped"], &[])
@@ -72,7 +179,10 @@ fn validated_header(header: &Value) -> Result<(String, Vec<Value>)> {
 
 /// Exact UTF-8 JSON AAD, encoded as canonical padded base64 for the host.
 pub fn header_aad(header: &Value) -> Result<String> {
-    let (_, ctx) = validated_header(header)?;
+    aad_for(Domain::Message, header)
+}
+pub(crate) fn aad_for(domain: Domain, header: &Value) -> Result<String> {
+    let (_, ctx) = validated_header(domain, header)?;
     let text = transcript(
         vec![json!("payload")],
         &ctx,
@@ -98,20 +208,41 @@ fn check_ciphertext(ciphertext: &str) -> Result<()> {
     Ok(())
 }
 
-fn signing_text(aad: &str, ciphertext: &str) -> Result<String> {
+pub(crate) fn signing_text(domain: Domain, aad: &str, ciphertext: &str) -> Result<String> {
     check_ciphertext(ciphertext)?;
-    Ok(protocol::js_json(&json!([SUITE, "signed packet", aad, ciphertext])))
+    Ok(protocol::js_json(&json!([
+        domain.suite(),
+        "signed packet",
+        aad,
+        ciphertext
+    ])))
 }
 
 /// Both ECDSA and ML-DSA must sign this exact UTF-8 text.
 pub fn packet_signing_text(header: &Value, ciphertext: &str) -> Result<String> {
-    signing_text(&header_aad(header)?, ciphertext)
+    signing_text(Domain::Message, &header_aad(header)?, ciphertext)
 }
 
 /// Strict canonical v4 parsing, direction/identity binding and ECDSA validation.
 /// The returned public metadata is for the trusted host's mandatory ML-DSA,
 /// KEM, AES-KW and AES-GCM operations. Never treat this as a verified message.
-pub fn inspect_classical_packet(packed: &str, owner: &str, local_id: &str, peer: &str, direction: Option<&str>) -> Result<Value> {
+pub fn inspect_classical_packet(
+    packed: &str,
+    owner: &str,
+    local_id: &str,
+    peer: &str,
+    direction: Option<&str>,
+) -> Result<Value> {
+    inspect(Domain::Message, packed, owner, local_id, peer, direction)
+}
+pub(crate) fn inspect(
+    domain: Domain,
+    packed: &str,
+    owner: &str,
+    local_id: &str,
+    peer: &str,
+    direction: Option<&str>,
+) -> Result<Value> {
     if packed.len() > MAX_PACKET_LENGTH
         || !protocol::public_key(owner)
         || !protocol::public_key(peer)
@@ -129,17 +260,20 @@ pub fn inspect_classical_packet(packed: &str, owner: &str, local_id: &str, peer:
     for key in ["ciphertext", "signature", "pqSignature"] {
         fields.remove(key);
     }
-    let (sender_id, _) = validated_header(&header)?;
+    let (sender_id, _) = validated_header(domain, &header)?;
     let sender = field(&header["sender"], "address")?;
     let recipient = field(&header, "recipient")?;
     let recipient_id = field(&header, "recipientId")?;
     let incoming = direction != Some("outgoing") && recipient == owner && sender == peer;
     let outgoing = direction != Some("incoming") && recipient == peer && sender == owner;
-    if (!incoming && !outgoing) || (incoming && recipient_id != local_id) || (outgoing && sender_id != local_id) {
+    if (!incoming && !outgoing)
+        || (incoming && recipient_id != local_id)
+        || (outgoing && sender_id != local_id)
+    {
         return Err(INVALID);
     }
-    let aad = header_aad(&header)?;
-    let signed = signing_text(&aad, field(&packet, "ciphertext")?)?;
+    let aad = aad_for(domain, &header)?;
+    let signed = signing_text(domain, &aad, field(&packet, "ciphertext")?)?;
     let signature = protocol::decode_base64(field(&packet, "signature")?, 64).ok_or(INVALID)?;
     if !protocol::verify_ecdsa(sender, &signature, &signed)
         || protocol::decode_base64(field(&packet, "pqSignature")?, 4627).is_none()

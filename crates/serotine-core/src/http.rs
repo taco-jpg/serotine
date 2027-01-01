@@ -323,6 +323,12 @@ async fn dispatch(ctx: &Context<'_>, meta: &RequestMeta, body: &[u8]) -> Result<
                     "This messaging request is too large. Use smaller files or shorten your message and try again.",
                 ));
             }
+            if action.starts_with("v5:") {
+                return Ok(ApiResponse::json(
+                    crate::v5::handle(ctx, &action, &data, &proof).await?,
+                    200,
+                ));
+            }
             if !relay_shape(&action, &data, &proof) {
                 return Err(Error::bad(INVALID_RELAY));
             }

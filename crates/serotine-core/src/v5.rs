@@ -1,0 +1,347 @@
+//! Opt-in device directory and one-use keys. Both adapters use the same SQL.
+//! Relay signatures authorize changes. Clients also require ML-DSA signatures.
+use crate::{
+    Context, Error, Result, auth,
+    protocol::{self, RequestProof, exact, n, s},
+    storage::{Query, execute, first, rows},
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+const EMPTY: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+const ACTIVE: &str = "EXISTS (SELECT 1 FROM V5Change WHERE owner=? AND device=? AND op='add')
+ AND NOT EXISTS (SELECT 1 FROM V5Change WHERE owner=? AND device=? AND op='revoke')";
+fn invalid() -> Error {
+    Error::bad("Invalid v5 request.")
+}
+fn conflict() -> Error {
+    Error::new(
+        409,
+        "Device state changed. Recheck the v5 directory and local device.",
+    )
+}
+fn digest(bytes: impl AsRef<[u8]>) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+fn signed(data: &Value, owner: &str, fields: Value) -> bool {
+    protocol::decode_base64(s(data, "pqSignature"), 4627).is_some()
+        && protocol::verify_signature(&protocol::js_json(&fields), s(data, "signature"), owner)
+}
+fn binding(owner: &str, device: &str) -> Vec<Value> {
+    vec![json!(owner), json!(device), json!(owner), json!(device)]
+}
+async fn active(ctx: &Context<'_>, owner: &str, device: &str) -> Result<()> {
+    if !protocol::hash(device)
+        || first(
+            ctx.db,
+            &format!("SELECT 1 WHERE {ACTIVE}"),
+            binding(owner, device),
+        )
+        .await?
+        .is_none()
+    {
+        return Err(conflict());
+    }
+    Ok(())
+}
+async fn change(ctx: &Context<'_>, owner: &str, d: &Value) -> Result<Value> {
+    let (op, device, identity, previous, rev) = (
+        s(d, "op"),
+        s(d, "device"),
+        s(d, "identity"),
+        s(d, "previous"),
+        n(d, "revision"),
+    );
+    if !exact(
+        d,
+        &[
+            "op",
+            "device",
+            "identity",
+            "previous",
+            "revision",
+            "signature",
+            "pqSignature",
+        ],
+        &[],
+    ) || !matches!(op, "add" | "revoke")
+        || !protocol::hash(previous)
+        || !(1..=64).contains(&rev)
+        || digest(protocol::decode_base64(identity, 33).ok_or_else(invalid)?) != device
+    {
+        return Err(invalid());
+    }
+    let fields = json!([
+        "Serotine-V5-Directory",
+        owner,
+        rev,
+        previous,
+        op,
+        device,
+        identity
+    ]);
+    if !signed(d, owner, fields.clone()) {
+        return Err(invalid());
+    }
+    let head = digest(protocol::js_json(&fields));
+    let edits=execute(ctx.db,"INSERT OR IGNORE INTO V5Change(owner,revision,head,device,op,entry)
+        SELECT ?1,?2,?3,?4,?5,?6 WHERE EXISTS (SELECT 1 FROM PeerEncryptionKey WHERE address=?1)
+        AND NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey=?1)
+        AND ?2=COALESCE((SELECT MAX(revision) FROM V5Change WHERE owner=?1),0)+1
+        AND ?7=COALESCE((SELECT head FROM V5Change WHERE owner=?1 ORDER BY revision DESC LIMIT 1),?8)
+        AND ((?5='add' AND (SELECT COALESCE(SUM(CASE op WHEN 'add' THEN 1 ELSE -1 END),0) FROM V5Change WHERE owner=?1)<4)
+        OR (?5='revoke' AND EXISTS (SELECT 1 FROM V5Change WHERE owner=?1 AND device=?4 AND op='add')))",
+        vec![json!(owner),json!(rev),json!(head),json!(device),json!(op),json!(d.to_string()),json!(previous),json!(EMPTY)]).await?;
+    if edits != 1
+        && first(
+            ctx.db,
+            "SELECT 1 FROM V5Change WHERE owner=? AND revision=? AND head=?",
+            vec![json!(owner), json!(rev), json!(head)],
+        )
+        .await?
+        .is_none()
+    {
+        return Err(conflict());
+    }
+    Ok(json!({"success":true,"head":head}))
+}
+async fn publish(ctx: &Context<'_>, owner: &str, device: &str, d: &Value) -> Result<Value> {
+    let keys = d["keys"]
+        .as_array()
+        .filter(|v| !v.is_empty() && v.len() <= 6)
+        .ok_or_else(invalid)?;
+    if !exact(d, &["device", "keys"], &[]) {
+        return Err(invalid());
+    }
+    let mut batch = vec![Query::new(
+        "DELETE FROM V5Prekey WHERE expires<=?",
+        vec![json!(ctx.now)],
+    )];
+    for key in keys {
+        let (id, expires, bundle) = (n(key, "id"), n(key, "expires"), s(key, "bundle"));
+        if !exact(
+            key,
+            &["id", "expires", "bundle", "signature", "pqSignature"],
+            &[],
+        ) || !(1..=u32::MAX as i64).contains(&id)
+            || expires <= ctx.now
+            || expires > ctx.now + 7 * 86_400_000 + 60_000
+            || protocol::decode_base64(bundle, 1763).is_none()
+            || !signed(
+                key,
+                owner,
+                json!(["Serotine-V5-Prekey", owner, device, id, expires, bundle]),
+            )
+        {
+            return Err(invalid());
+        }
+        batch.push(Query::new("INSERT OR IGNORE INTO V5Prekey(owner,device,id,expires,entry)
+            SELECT ?1,?2,?3,?4,?5 WHERE (SELECT COUNT(*) FROM V5Prekey WHERE owner=?1 AND device=?2)<128
+            AND NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey=?1)
+            AND NOT EXISTS (SELECT 1 FROM V5Change WHERE owner=?1 AND device=?2 AND op='revoke')",
+            vec![json!(owner),json!(device),json!(id),json!(expires),json!(key.to_string())]));
+    }
+    ctx.db.batch(batch).await?;
+    Ok(json!({"success":true}))
+}
+pub async fn handle(
+    ctx: &Context<'_>,
+    action: &str,
+    d: &Value,
+    proof: &RequestProof,
+) -> Result<Value> {
+    if !ctx.config.v5_preview {
+        return Err(Error::new(403, "V5 preview disabled."));
+    }
+    let rate = match action {
+        "v5:directory" | "v5:status" | "v5:anchor" => 10_000,
+        "v5:attest" => 500,
+        "v5:change" => 12,
+        "v5:publish" => 30,
+        "v5:claim" => 100,
+        _ => return Err(invalid()),
+    };
+    auth::authorize(ctx, action, d, proof).await?;
+    auth::limit_writes(ctx, proof, action, rate).await?;
+    let owner = proof.public_key.as_str();
+    let device = s(d, "device");
+    if action == "v5:attest" {
+        let peer = s(d, "address");
+        if !ctx
+            .config
+            .v5_witness_keys
+            .as_deref()
+            .unwrap_or_default()
+            .split(',')
+            .any(|k| k.trim() == owner)
+            || !exact(d, &["address", "revision", "head", "binding"], &[])
+            || !protocol::public_key(peer)
+            || !protocol::hash(s(d, "head"))
+            || !protocol::lower_hex(s(d, "binding"), 128)
+            || !(1..=64).contains(&n(d, "revision"))
+        {
+            return Err(invalid());
+        }
+        let writes=execute(ctx.db,"INSERT INTO V5Witness(owner,signer,head,observed,proof)
+          SELECT ?1,?2,?3,?4,?5 WHERE ?3=(SELECT head FROM V5Change WHERE owner=?1 ORDER BY revision DESC LIMIT 1)
+          AND ?6=(SELECT MAX(revision) FROM V5Change WHERE owner=?1)
+          AND NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey=?1)
+          ON CONFLICT(owner,signer) DO UPDATE SET head=excluded.head, observed=excluded.observed, proof=excluded.proof
+          WHERE excluded.observed>observed",
+          vec![json!(peer),json!(owner), d["head"].clone(), json!(proof.timestamp),json!(json!(proof).to_string()), d["revision"].clone()]).await?;
+        if writes != 1 {
+            return Err(conflict());
+        }
+        return Ok(json!({"success":true}));
+    }
+    if action == "v5:directory" {
+        let peer = s(d, "address");
+        if !exact(d, &["address"], &[]) || !protocol::public_key(peer) {
+            return Err(invalid());
+        }
+        auth::require_active(ctx, peer, true).await?;
+        let entries = rows(
+            ctx.db,
+            "SELECT entry FROM V5Change WHERE owner=? ORDER BY revision LIMIT 64",
+            vec![json!(peer)],
+        )
+        .await?;
+        let witnesses = rows(ctx.db, "SELECT proof FROM V5Witness WHERE owner=? AND observed>? ORDER BY observed DESC LIMIT 8", vec![json!(peer),json!(ctx.now-protocol::AUTH_WINDOW_MS)]).await?;
+        return Ok(
+            json!({"success":true,"changes":entries.iter().map(|r|&r["entry"]).collect::<Vec<_>>(),
+            "witnesses":witnesses.iter().map(|r|&r["proof"]).collect::<Vec<_>>() }),
+        );
+    }
+    if action == "v5:change" {
+        return change(ctx, owner, d).await;
+    }
+    active(ctx, owner, device).await?;
+    match action {
+        "v5:publish" => publish(ctx, owner, device, d).await,
+        "v5:status" if exact(d, &["device"], &[]) => {
+            let row=first(ctx.db,"SELECT COUNT(*) AS available, COALESCE((SELECT token FROM V5Anchor WHERE owner=?1 AND device=?2),?3) AS token FROM V5Prekey WHERE owner=?1 AND device=?2 AND claimed=0 AND expires>?",vec![json!(owner),json!(device),json!(EMPTY),json!(ctx.now+60_000)]).await?.ok_or_else(conflict)?;
+            Ok(json!({"success":true,"available":row["available"],"token":row["token"]}))
+        }
+        "v5:anchor"
+            if exact(d, &["device", "previous", "token"], &[])
+                && protocol::hash(s(d, "previous"))
+                && protocol::hash(s(d, "token"))
+                && s(d, "token") != EMPTY =>
+        {
+            let touched=execute(ctx.db,"INSERT INTO V5Anchor(owner,device,token)
+                SELECT ?1,?2,?3 WHERE (?4=?5 OR EXISTS (SELECT 1 FROM V5Anchor WHERE owner=?1 AND device=?2))
+                AND NOT EXISTS (SELECT 1 FROM V5Change WHERE owner=?1 AND device=?2 AND op='revoke')
+                ON CONFLICT(owner,device) DO UPDATE SET token=excluded.token WHERE token=?4 OR token=excluded.token",
+                vec![json!(owner),json!(device),d["token"].clone(),d["previous"].clone(),json!(EMPTY)]).await?;
+            if touched != 1 {
+                return Err(conflict());
+            }
+            Ok(json!({"success":true}))
+        }
+        "v5:claim"
+            if exact(d, &["device", "address", "target"], &[])
+                && protocol::public_key(s(d, "address"))
+                && protocol::hash(s(d, "target")) =>
+        {
+            let (peer, target) = (s(d, "address"), s(d, "target"));
+            auth::require_active(ctx, peer, true).await?;
+            active(ctx, peer, target).await?;
+            // A single statement owns selection and consumption, including two concurrent claims.
+            let row=first(ctx.db,"UPDATE V5Prekey SET claimed=1 WHERE owner=?1 AND device=?2 AND claimed=0
+                AND id=(SELECT MIN(id) FROM V5Prekey WHERE owner=?1 AND device=?2 AND claimed=0 AND expires>?3)
+                AND NOT EXISTS (SELECT 1 FROM V5Change WHERE op='revoke' AND ((owner=?1 AND device=?2) OR (owner=?4 AND device=?5)))
+                AND NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey IN (?1,?4))
+                RETURNING entry",vec![json!(peer),json!(target),json!(ctx.now),json!(owner),json!(device)]).await?;
+            let key = row.ok_or_else(|| {
+                Error::new(
+                    409,
+                    "No v5 prekeys available. Reconnect the recipient device.",
+                )
+            })?;
+            Ok(json!({"success":true,"key":key["entry"]}))
+        }
+        _ => Err(invalid()),
+    }
+}
+pub async fn check_packet(ctx: &Context<'_>, sender: &str, data: &Value) -> Result<bool> {
+    let recipient = s(data, "recipientPubKey");
+    let parsed = serde_json::from_str::<Value>(s(data, "encryptedData")).ok();
+    let is_v5 = parsed.as_ref().is_some_and(|p| p["version"] == 5);
+    if !is_v5 {
+        if first(
+            ctx.db,
+            "SELECT 1 FROM V5Change WHERE owner IN (?,?) LIMIT 1",
+            vec![json!(sender), json!(recipient)],
+        )
+        .await?
+        .is_some()
+        {
+            return Err(Error::new(409, "This conversation requires Serotine v5."));
+        }
+        return Ok(false);
+    }
+    let p = parsed.ok_or_else(invalid)?;
+    let source = s(&p, "source");
+    if !ctx.config.v5_preview
+        || !exact(
+            &p,
+            &[
+                "version",
+                "suite",
+                "sender",
+                "recipient",
+                "source",
+                "id",
+                "localHead",
+                "peerHead",
+                "targets",
+                "iv",
+                "header",
+                "body",
+            ],
+            &[],
+        )
+        || s(&p, "suite") != "Serotine-v5/PQXDH-SPQR-1"
+        || s(&p, "sender") != sender
+        || s(&p, "recipient") != recipient
+        || !protocol::id(s(&p, "id"))
+        || data.get("id").is_some_and(|id| id != &p["id"])
+        || !protocol::hash(source)
+        || protocol::decode_base64(s(&p, "iv"), 12).is_none()
+        || s(&p, "header").len() < 32
+        || s(&p, "body").len() < 24
+    {
+        return Err(invalid());
+    }
+    let mut targets = Vec::<String>::new();
+    for (owner, head) in [(sender, "localHead"), (recipient, "peerHead")] {
+        let changes = rows(
+            ctx.db,
+            "SELECT device,op,head FROM V5Change WHERE owner=? ORDER BY revision",
+            vec![json!(owner)],
+        )
+        .await?;
+        let mut devices = std::collections::BTreeSet::new();
+        for row in &changes {
+            if row["op"] == "add" {
+                devices.insert(s(row, "device").to_string());
+            } else {
+                devices.remove(s(row, "device"));
+            }
+        }
+        if devices.is_empty()
+            || changes.last().is_none_or(|row| row["head"] != p[head])
+            || owner == sender && !devices.contains(source)
+        {
+            return Err(conflict());
+        }
+        targets.extend(devices);
+    }
+    targets.sort();
+    targets.dedup();
+    targets.retain(|t| t != source);
+    if json!(targets) != p["targets"] || targets.is_empty() && sender != recipient {
+        return Err(invalid());
+    }
+    Ok(true)
+}

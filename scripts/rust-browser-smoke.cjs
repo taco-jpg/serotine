@@ -14,6 +14,7 @@ const { chromium } = require('playwright')
 const { runRuntimeProbes } = require('./rust-runtime-perf.cjs')
 const { chooseFromAccount, chooseFromRow, chooseFromStart } = require('./inbox-smoke-support.cjs')
 
+const v5 = process.env.SEROTINE_V5_PREVIEW === '1'
 const root = path.resolve(__dirname, '..')
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const artifacts = process.env.SEROTINE_RUST_BROWSER_ARTIFACTS || fs.mkdtempSync(path.join(os.tmpdir(), 'serotine-rust-browser-'))
@@ -63,7 +64,7 @@ async function waitForServer() {
 function passed(stage) { stages.push(stage); console.log(`PASS ${stage}`) }
 async function newPage() {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'light', acceptDownloads: true })
-  context.setDefaultTimeout(30_000)
+  context.setDefaultTimeout(v5 ? 60_000 : 30_000)
   // This suite needs no external content. It never queries GIPHY, AI, STUN,
   // external URLs, or a production messaging service.
   await context.route('**/*', route => {
@@ -82,7 +83,13 @@ async function newPage() {
       const body = request.postDataJSON()
       if (body.action !== 'event:send') return
       const packet = JSON.parse(body.data.encryptedData)
-      assert.equal(packet.version, 4, 'actual browser sends the existing v4 encrypted protocol')
+      assert.equal(packet.version, v5 ? 5 : 4, 'unexpected Serotine protocol')
+      if (v5) {
+        assert.equal(JSON.parse(packet.header).version, 5)
+        assert.equal(packet.id, body.data.id)
+        assert.equal(packet.recipient, body.data.recipientPubKey)
+        assert.equal(packet.sender, body.proof.publicKey)
+      }
       assert.ok(!body.data.encryptedData.includes('Rust browser smoke plaintext'), 'message plaintext must remain outside the relay request')
       transferred.encryptedEvents++
     } catch (error) { errors.push(`Relay wire: ${error.message}`) }
@@ -173,9 +180,179 @@ async function launchBrowser() {
   }
 }
 
+async function linkPreview(page) {
+  await chooseFromAccount(page, 'Backups and linked devices')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Security', exact: true }).click()
+  const password = randomBytes(18).toString('hex')
+  await dialog.getByLabel('V5 backup password', { exact: true }).fill(password)
+  await dialog.getByLabel('Confirm v5 backup password', { exact: true }).fill(password)
+  await dialog.getByText('This is a test identity.', { exact: false }).click()
+  const download = page.waitForEvent('download')
+  await dialog.getByRole('button', { name: 'Back up and link v5' }).click()
+  const saved = await download
+  assert.equal(saved.suggestedFilename(), 'serotine-before-v5.json')
+  await dialog.getByText('V5 linked on this device', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  return { file: await saved.path(), password }
+}
+async function exercisePreview() {
+  const a = await newPage(), b = await newPage()
+  const [alice,bob] = await Promise.all([createIdentity(a), createIdentity(b)])
+  const [,backup] = await Promise.all([linkPreview(a), linkPreview(b)])
+  const observers = JSON.parse(process.env.SEROTINE_TEST_WITNESSES || '[]')
+  async function witness(addresses) {
+    if (!observers.length) return
+    const { observe } = await import('./v5-witness.mjs')
+    await Promise.all(observers.map(dir => observe(dir, origin, addresses)))
+  }
+  await witness([alice,bob])
+  if (observers.length) passed('Independent observers validated and persisted both signed directory histories')
+  passed('Verified recovery exports and signed v5 enrollment')
+  await Promise.all([addContact(a,bob,'Bob'),addContact(b,alice,'Alice')])
+  const message = 'Rust browser smoke plaintext ' + Date.now()
+  await send(a, message + ' initial')
+  await waitMessage(b, message + ' initial')
+  await a.getByText('Read', { exact: true }).last().waitFor()
+  await b.context().setOffline(true)
+  await witness([alice,bob])
+  // Simulate an accepted send whose acknowledgement never reaches the UI.
+  let sent
+  const dropped = []
+  const intercept = async route => {
+    const body = route.request().postDataJSON()
+    if (body?.action !== 'event:send') return route.continue()
+    if (!sent) {
+      sent = body.data
+      const accepted = await route.fetch()
+      assert.ok(accepted.ok())
+      await accepted.dispose()
+      dropped.push(sent.id)
+      return route.abort('failed')
+    }
+    if (body.data.id === sent.id) {
+      assert.equal(body.data.encryptedData === sent.encryptedData, true, 'retry preserved the exact ciphertext')
+      dropped.push(sent.id)
+    }
+    return route.continue()
+  }
+  await a.route('**/api/relay', intercept)
+  await send(a,message)
+  const retry = a.getByRole('button', { name: 'Failed · Retry', exact: true })
+  for (let i = 0; i < 300 && dropped.length < 2; i++) {
+    if (await retry.isVisible()) { await retry.click(); break }
+    await pause(100)
+  }
+  for (let i = 0; i < 150 && dropped.length < 2; i++) await pause(100)
+  await b.context().setOffline(false)
+  await waitMessage(b,message)
+  assert.equal(dropped.length, 2)
+  await a.unroute('**/api/relay', intercept)
+  passed('Lost acknowledgement retried with identical ciphertext')
+  await b.reload()
+  await waitMessage(b,message)
+  await send(b,message+' reply')
+  await waitMessage(a,message+' reply')
+  assert.ok(transferred.encryptedEvents >= 2)
+  passed('SPQR exchange in both directions, durable reload and encrypted headers')
+  const c = await newPage()
+  await c.goto(origin + '/login')
+  await c.getByRole('button', { name: 'I have a backup', exact: true }).click()
+  await c.locator('input[type=file]').setInputFiles(backup.file)
+  await c.locator('input[type=password]').fill(backup.password)
+  await c.getByRole('button', { name: 'Restore backup', exact: true }).click()
+  await c.waitForURL(origin+'/chat')
+  await linkPreview(c)
+  await witness([alice,bob])
+  await addContact(c,alice,'Alice')
+  await send(a,message+' to both devices')
+  await Promise.all([b,c].map(p=>waitMessage(p,message+' to both devices')))
+  await send(c,message+' from the new device')
+  await Promise.all([a,b].map(p=>waitMessage(p,message+' from the new device')))
+  passed('New device from backup, per-device recipient and outgoing copies')
+  await chooseFromAccount(b, 'Backups and linked devices')
+  const dialog = b.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Security', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Check linked v5 devices' }).click()
+  const remove = dialog.getByRole('button', { name: 'Remove device', exact: true })
+  await remove.click()
+  const confirm = dialog.getByRole('button', { name: 'Confirm removal', exact: true })
+  await confirm.click()
+  await confirm.waitFor({ state: 'hidden' })
+  assert.equal(await remove.count(), 0)
+  await b.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await witness([alice,bob])
+  const afterRemoval = a.waitForRequest(r => r.url() === origin + '/api/relay' && r.postDataJSON()?.action === 'event:send')
+  await send(a,message+' after removal')
+  const packet = JSON.parse((await afterRemoval).postDataJSON().data.encryptedData)
+  assert.equal(packet.targets.length, 1)
+  await waitMessage(b,message+' after removal')
+  passed('Revocation excluded the removed device from future packets')
+  await c.context().close()
+  await witness([alice,bob])
+  await chooseFromStart(a, 'Create group chat')
+  const group = a.getByRole('dialog')
+  await group.getByRole('textbox', { name: 'Group name', exact: true }).fill('Preview group')
+  await group.getByRole('checkbox', { name: /Bob/ }).check()
+  await group.getByRole('button', { name: 'Create group', exact: true }).click()
+  await a.waitForURL(url => decodeURIComponent(url.pathname).startsWith('/chat/group:'))
+  await b.getByRole('button', { name: /1 message requests?/i }).first().click()
+  await b.getByRole('dialog').getByRole('button', { name: 'Accept', exact: true }).click()
+  await a.getByText('2 members · Encrypted', { exact: true }).first().waitFor()
+  const stale = await b.evaluateHandle(async owner => {
+    const read = req => new Promise((resolve,reject) => {
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    const db = await read(indexedDB.open('serotine-v5:' + owner))
+    try {
+      const key = await read(db.transaction('secrets').objectStore('secrets').get('key'))
+      if (!(key instanceof CryptoKey) || key.extractable) throw new Error('Unexpected vault storage')
+      return await read(db.transaction('state').objectStore('state').get('head'))
+    } finally { db.close() }
+  }, bob)
+  await send(a, message+' group')
+  await waitMessage(b, message+' group')
+  passed('Signed group admission and encrypted group delivery')
+  // Restore a valid but obsolete encrypted head in the disposable guest.
+  // The next operation must stop before that head can be used for sending.
+  await b.evaluate(async ({ owner, head }) => {
+    const db = await new Promise((resolve,reject) => {
+      const req = indexedDB.open('serotine-v5:' + owner)
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => reject(req.error)
+    })
+    try {
+      await new Promise((resolve,reject) => {
+        const tx = db.transaction('state','readwrite')
+        tx.oncomplete = resolve
+        tx.onabort = () => reject(tx.error)
+        tx.objectStore('state').put(head,'head')
+      })
+    } finally { db.close() }
+  }, { owner: bob, head: stale })
+  await stale.dispose()
+  await chooseFromAccount(b, 'Backups and linked devices')
+  await dialog.getByRole('button', { name: 'Security', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Check linked v5 devices' }).click()
+  await dialog.getByText(/local v5 state is behind the relay/).waitFor()
+  passed('Non-extractable web key and rollback detection after restoring an old encrypted checkpoint')
+  assert.deepEqual(errors, [])
+  assert.deepEqual(apiFailures, [])
+}
+
 async function main() {
   origin = await startServer()
   await waitForServer()
+  if (v5 && process.env.SEROTINE_TEST_INSTALLED === '1') {
+    const child = spawn(process.execPath, [path.join(root,'scripts/native-smoke.cjs')], { cwd: root, stdio: 'inherit',
+      env: { ...process.env, SEROTINE_NATIVE_TEST_URL: origin } })
+    const [status] = await once(child, 'exit')
+    assert.equal(status, 0, 'Installed preview smoke test failed')
+    return
+  }
   const runtime = process.env.SEROTINE_RUST_BROWSER_RUNTIME || 'native'
   assert.ok(['native', 'worker'].includes(runtime))
   if (runtime === 'worker') assert.ok(process.env.SEROTINE_TEST_URL || process.env.SEROTINE_RUST_TEST_ORIGIN, 'Supply an isolated local Worker origin')
@@ -183,6 +360,7 @@ async function main() {
   fs.writeFileSync(path.join(artifacts, 'runtime-perf.json'), JSON.stringify(runtimePerf, null, 2) + '\n')
   passed('Static asset integrity, security headers and local HTTP performance probes')
   browser = await launchBrowser()
+  if (v5) return exercisePreview()
   const a = await newPage()
   await a.goto(origin)
   await a.getByRole('heading', { name: /The server only gets the shadow\./, level: 1 }).waitFor()

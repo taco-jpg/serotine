@@ -1,6 +1,7 @@
-//! V4 browser transport. The PQ algorithms are the version-pinned providers
+//! V4 transport and v5 protected headers. The PQ algorithms are the version-pinned providers
 //! passed by the host. WebCrypto keys and secret arrays stay opaque to Rust.
 //! No serialized private key, raw shared secret or plaintext in linear memory.
+use crate::packet::Domain;
 use crate::{authenticated_bundle_id, packet, protocol};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use js_sys::{Array, Object, Promise, Reflect, Uint8Array};
@@ -79,6 +80,7 @@ impl Drop for Shared {
 }
 
 struct Session {
+    domain: Domain,
     subtle: SubtleCrypto,
     kem: Kem,
     dsa: Dsa,
@@ -96,6 +98,7 @@ impl Session {
             return Err(invalid());
         }
         Ok(Self {
+            domain: Domain::Message,
             subtle: get(&js_sys::global(), "crypto")?
                 .unchecked_into::<Crypto>()
                 .subtle(),
@@ -116,16 +119,8 @@ impl Session {
         secret: Shared,
     ) -> Result<CryptoKey> {
         let iv = field(header, "iv")?;
-        let info = packet::wrap_info(
-            field(&header["sender"], "address")?,
-            field(header, "recipient")?,
-            sender_id,
-            field(header, "recipientId")?,
-            iv,
-            role,
-            encapsulation,
-        )
-        .map_err(|_| invalid())?;
+        let info = packet::header_wrap_info(self.domain, header, sender_id, role, encapsulation)
+            .map_err(|_| invalid())?;
         let material = wait(self.subtle.import_key_with_str(
             "raw",
             &secret.0,
@@ -188,7 +183,7 @@ fn cipher(header: &Value, aad: &str) -> Result<Object> {
     ])
 }
 
-#[wasm_bindgen(js_name = sealV4)]
+#[wasm_bindgen(js_name=sealV4)]
 pub async fn seal(
     host: Host,
     device: JsValue,
@@ -196,7 +191,37 @@ pub async fn seal(
     recipient: JsValue,
     message: Uint8Array,
 ) -> Result<String> {
-    let session = Session::new(&host, device)?;
+    encrypt(Domain::Message, host, device, peer, recipient, message).await
+}
+#[cfg(feature = "v5-preview")]
+#[wasm_bindgen(js_name=sealV5Header)]
+pub async fn seal_header(
+    host: Host,
+    device: JsValue,
+    peer: String,
+    recipient: JsValue,
+    message: Uint8Array,
+) -> Result<String> {
+    encrypt(
+        Domain::RatchetHeader,
+        host,
+        device,
+        peer,
+        recipient,
+        message,
+    )
+    .await
+}
+async fn encrypt(
+    domain: Domain,
+    host: Host,
+    device: JsValue,
+    peer: String,
+    recipient: JsValue,
+    message: Uint8Array,
+) -> Result<String> {
+    let mut session = Session::new(&host, device)?;
+    session.domain = domain;
     let recipient = value(&recipient)?;
     let recipient_id = authenticated_bundle_id(&recipient, &peer).map_err(|_| invalid())?;
     let mut iv = [0; 12];
@@ -209,11 +234,11 @@ pub async fn seal(
     ))
     .await?
     .unchecked_into();
-    let mut header = json!({"version":4,"suite":protocol::SUITE,"sender":session.bundle,
+    let mut header = json!({"version":domain.version(),"suite":domain.suite(),"sender":session.bundle,
         "recipient":peer,"recipientId":recipient_id,"iv":STANDARD.encode(iv)});
     header["to"] = session.wrap(&key, &header, "to", &recipient).await?;
     header["sent"] = session.wrap(&key, &header, "sent", &session.bundle).await?;
-    let aad = packet::header_aad(&header).map_err(|_| invalid())?;
+    let aad = packet::aad_for(domain, &header).map_err(|_| invalid())?;
     let encrypted = wait(session.subtle.encrypt_with_object_and_js_u8_array(
         &cipher(&header, &aad)?,
         &key,
@@ -221,7 +246,7 @@ pub async fn seal(
     ))
     .await?;
     let ciphertext = encode(&encrypted);
-    let signed = packet::packet_signing_text(&header, &ciphertext).map_err(|_| invalid())?;
+    let signed = packet::signing_text(domain, &aad, &ciphertext).map_err(|_| invalid())?;
     let data = Uint8Array::from(signed.as_bytes());
     let sign = dict(&[("name", "ECDSA".into()), ("hash", "SHA-256".into())])?;
     let signature = wait(session.subtle.sign_with_object_and_js_u8_array(
@@ -243,7 +268,7 @@ pub async fn seal(
     Ok(packed)
 }
 
-#[wasm_bindgen(js_name = openV4)]
+#[wasm_bindgen(js_name=openV4)]
 pub async fn open(
     host: Host,
     device: JsValue,
@@ -251,11 +276,47 @@ pub async fn open(
     packed: String,
     direction: Option<String>,
 ) -> Result<js_sys::JsString> {
-    let session = Session::new(&host, device)?;
+    decrypt(Domain::Message, host, device, peer, packed, direction).await
+}
+#[cfg(feature = "v5-preview")]
+#[wasm_bindgen(js_name=openV5Header)]
+pub async fn open_header(
+    host: Host,
+    device: JsValue,
+    peer: String,
+    packed: String,
+    direction: String,
+) -> Result<js_sys::JsString> {
+    decrypt(
+        Domain::RatchetHeader,
+        host,
+        device,
+        peer,
+        packed,
+        Some(direction),
+    )
+    .await
+}
+async fn decrypt(
+    domain: Domain,
+    host: Host,
+    device: JsValue,
+    peer: String,
+    packed: String,
+    direction: Option<String>,
+) -> Result<js_sys::JsString> {
+    let mut session = Session::new(&host, device)?;
+    session.domain = domain;
     let owner = field(&session.bundle, "address")?;
-    let checked =
-        packet::inspect_classical_packet(&packed, owner, &session.id, &peer, direction.as_deref())
-            .map_err(|_| invalid())?;
+    let checked = packet::inspect(
+        domain,
+        &packed,
+        owner,
+        &session.id,
+        &peer,
+        direction.as_deref(),
+    )
+    .map_err(|_| invalid())?;
     let packet: Value = serde_json::from_str(&packed).map_err(|_| invalid())?;
     let data = Uint8Array::from(field(&checked, "signedText")?.as_bytes());
     if !session.dsa.verify(

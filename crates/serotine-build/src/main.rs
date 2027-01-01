@@ -33,12 +33,21 @@ fn node() -> Command {
     Command::new(env::var_os("SEROTINE_NODE").unwrap_or_else(|| "node".into()))
 }
 
+fn preview() -> bool {
+    env::var("SEROTINE_V5_PREVIEW").as_deref() == Ok("1")
+}
+
 fn wasm(manifest: &str, package: &str, module: &str, dest: &Path, node_target: bool) -> Result<()> {
     let common = ["--manifest-path", manifest, "--locked"];
-    run(cargo()
+    let mut build = cargo();
+    build
         .arg("build")
         .args(common)
-        .args(["--release", "--target", TARGET, "-p", package]))?;
+        .args(["--release", "--target", TARGET, "-p", package]);
+    if manifest == CLIENT && preview() {
+        build.args(["--features", "v5-preview"]);
+    }
+    run(&mut build)?;
     let meta =
         output(
             cargo()
@@ -240,7 +249,19 @@ fn package(metadata: &Value, root: &Path) -> Result<()> {
             json!({"bytes":bytes.len(),"sha256":hex::encode(Sha256::digest(&bytes))}),
         );
     }
+    let recovery = match files
+        .iter()
+        .find(|(_, v)| v["entryPoint"] == "browser/v5-recovery.ts")
+    {
+        Some((path, _)) if preview() => format!(
+            r#"<meta name="serotine-v5-recovery" content="{}">"#,
+            web_path(path)?
+        ),
+        None if !preview() => String::new(),
+        _ => return Err("v5 backup worker does not match preview setting".into()),
+    };
     let html = include_str!("../../../browser/index.html")
+        .replace("{{RECOVERY}}", &recovery)
         .replace("{{APP_JS}}", &js)
         .replace("{{APP_CSS}}", &css)
         .replace(

@@ -4,6 +4,9 @@ import { isDeletedStoredEvent, storedConversationId } from "../lib/messaging-his
 import type { StoredEvent } from "../lib/messaging-types"
 import { DAY, DISCLOSURE, NOTICE, conversationVersion, eligibleText, reserveRate, type BotState, type Grant } from "./policy"
 
+import { rustClient } from "../lib/rust-client"
+if (typeof rustClient?.assistantPolicy !== "function") throw Error("Hosted endpoint requires its Rust policy module.")
+
 const address = /^04[0-9a-f]{128}$/
 const uuid = /^[0-9a-f-]{36}$/
 const ticketPattern = /^[0-9a-f]{64}$/

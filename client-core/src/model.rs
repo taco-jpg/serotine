@@ -28,6 +28,21 @@ fn conversation<'a>(e: &'a V, owner: &str) -> &'a str {
         s(e, "author")
     }
 }
+fn snapshot<'a>(data: &'a V, e: &'a V) -> crate::Result<&'a V> {
+    let g = &e["group"];
+    if g.is_null() || g.is_object() {
+        return Ok(g);
+    }
+    let index = g
+        .as_u64()
+        .and_then(|n| usize::try_from(n).ok())
+        .ok_or("invalid snapshot index")?;
+    list(&data["snapshots"])
+        .get(index)
+        .filter(|v| v.is_object())
+        .ok_or("missing group snapshot")
+}
+
 fn deleted(row: &V, cid: &str, prefs: &V) -> bool {
     let e = &row["event"];
     if matches!(
@@ -113,8 +128,7 @@ enum Access {
     Display,
 }
 impl Membership {
-    fn observe(&mut self, e: &V, cid: &str, owner: &str) -> Access {
-        let g = &e["group"];
+    fn observe(&mut self, e: &V, g: &V, cid: &str, owner: &str) -> Access {
         if g.is_null() {
             return Access::Display;
         }
@@ -476,7 +490,7 @@ pub fn reduce(data: &V, now: i64, include_deleted: bool) -> crate::Result<V> {
     let mut private = HashSet::new();
     for row in records {
         let e = &row["event"];
-        let group = &e["group"];
+        let group = snapshot(data, e)?;
         inbox.invites.collect(e, owner);
         if group["deleted"] == true && e["author"] == group["admin"] {
             membership.terminal.insert(s(group, "id").into());
@@ -513,6 +527,7 @@ pub fn reduce(data: &V, now: i64, include_deleted: bool) -> crate::Result<V> {
         let kind = s(e, "kind");
         let cid = conversation(e, owner);
         let author = s(e, "author");
+        let group = snapshot(data, e)?;
         let invitation = matches!(
             kind,
             "group-invite" | "group-accept" | "group-decline" | "group-revoke"
@@ -546,7 +561,7 @@ pub fn reduce(data: &V, now: i64, include_deleted: bool) -> crate::Result<V> {
             {
                 continue;
             }
-            if matches!(membership.observe(e, cid, owner), Access::Denied) {
+            if matches!(membership.observe(e, group, cid, owner), Access::Denied) {
                 continue;
             }
         }
@@ -555,7 +570,7 @@ pub fn reduce(data: &V, now: i64, include_deleted: bool) -> crate::Result<V> {
         if status == "failed" {
             inbox.errors.insert(cid.into(), row["error"].clone());
         }
-        if invitation || e["group"]["deleted"] == true {
+        if invitation || group["deleted"] == true {
             continue;
         }
         match kind {

@@ -333,6 +333,9 @@ fn main() -> Result<()> {
                 "client-core/tests/wasm-interop.test.mjs",
                 "client-core/tests/file-interop.test.mjs",
             ]))?;
+            if preview() {
+                run(node().args(["--test", "client-core/tests/v5-packets.test.mjs"]))?;
+            }
             run(node()
                 .args([
                     "--require",

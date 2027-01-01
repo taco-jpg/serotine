@@ -160,3 +160,16 @@ fn blocked_deleted_and_closed_conversations() {
     assert_eq!(g["members"], json!([]));
     assert_eq!(g["request"], false);
 }
+
+#[test]
+fn interned_group_snapshot_zero_is_not_an_absent_group() {
+    let mut g = group_event("message", "group-message", 1, 1, "b");
+    let snapshot = g["event"]["group"].take();
+    g["event"]["group"] = json!(0);
+    let mut input = json!({"owner":user("a"),"records":[g],"snapshots":[snapshot],"preferences":{"accepted":[GROUP]}});
+    let model = reduce(&input, 100, false).unwrap();
+    assert_eq!(model["groups"][0]["id"], GROUP);
+    assert_eq!(model["messages"][0]["conversationId"], GROUP);
+    input["records"][0]["event"]["group"] = json!(1);
+    assert!(reduce(&input, 100, false).is_err());
+}

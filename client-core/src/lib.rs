@@ -206,3 +206,10 @@ pub mod v5;
 
 #[cfg(feature = "v5-preview")]
 pub mod recovery;
+
+#[cfg(any(feature = "v5-preview",test))]
+pub mod roster;
+#[cfg(all(feature = "v5-preview",target_arch = "wasm32"))]
+mod dispatch;
+pub mod community;
+pub mod assistant;

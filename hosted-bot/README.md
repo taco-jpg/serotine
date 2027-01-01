@@ -1,5 +1,7 @@
 # Independent hosted Serotine assistant (review candidate)
 
+The hosted renderer requires the local Rust client and its policy module. Run `cargo run --locked -p serotine-build -- client` after installing the pinned wasm-bindgen CLI and before launching the service. Its startup check rejects bundles without that module. The policy receives metadata only and the browser holds the message bodies.
+
 This is **regular taco-jpg/serotine**, using the Rust relay and the existing React client's WebCrypto, post-quantum enrollment, signed event transport, retained feeds, admission, retention and device-local preferences. It is not PR #93's local wake bridge, the private research workspace MCP, a relay decryptor, or another login as the human owner.
 
 ## Intended experience

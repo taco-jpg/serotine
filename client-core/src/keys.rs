@@ -15,7 +15,7 @@ extern "C" {
     #[wasm_bindgen(method, catch, js_name=keygen)]
     fn signing_pair(this: &Dsa, seed: &Uint8Array) -> Result<JsValue>;
 }
-fn subtle() -> Result<SubtleCrypto> {
+pub(super) fn subtle() -> Result<SubtleCrypto> {
     Ok(get(&js_sys::global(), "crypto")?
         .unchecked_into::<Crypto>()
         .subtle())

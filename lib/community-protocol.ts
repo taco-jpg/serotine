@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { validSharedMessages, sharedMessagesFallback } from "./shared-messages"
 import { arrayBufferToHex, verifySignature } from "./crypto"
 import { ATTACHMENT_CHUNK_BYTES, MAX_ATTACHMENT_CHUNKS, isAttachmentMeta } from "./attachments"
@@ -71,11 +72,13 @@ function stateFields(s: Omit<CommunityState, "signature"> | CommunityState) {
     s.channels.map(channelFields), s.admission, s.joiningPaused, s.inviteGeneration]
 }
 function stateText(s: Omit<CommunityState, "signature"> | CommunityState) {
+  if (rustClient) return rustClient.communityText("state", JSON.stringify(s))
   if (s.version === 2) return JSON.stringify(["serotine:community-state:v2", ...stateFields(s), s.coOwners, s.transfers, s.signer, s.deleted])
   return JSON.stringify(["serotine:community-state:v1", s.id, s.owner, s.name, s.description, s.epoch, s.updatedAt, s.members, s.moderators, s.bans,
     s.channels.map(channelFields), s.admission, s.joiningPaused, s.inviteGeneration])
 }
 function inviteText(i: Omit<CommunityInvite, "signature"> | CommunityInvite) {
+  if (rustClient) return rustClient.communityText("invite", JSON.stringify(i))
   if (i.version === 2) return JSON.stringify(["serotine:community-invite:v2", i.version, i.communityId, i.owner, i.name, i.description, i.admission, i.history, i.inviteGeneration, i.token, i.expiresAt, i.transfers])
   return JSON.stringify(["serotine:community-invite:v1", i.version, i.communityId, i.owner, i.name, i.description, i.admission, i.history, i.inviteGeneration, i.token, i.expiresAt])
 }
@@ -83,10 +86,12 @@ function transferText(id: string, t: Omit<CommunityTransfer, "signature">) {
   return JSON.stringify(["serotine:community-transfer:v2", id, t.from, t.to, t.epoch, t.previous, t.stateHash])
 }
 async function handoffHash(s: Omit<CommunityState, "signature">) {
+  if (rustClient) return rustClient.communityText("handoff", JSON.stringify(s))
   return arrayBufferToHex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(["serotine:community-handoff:v2", ...stateFields(s), s.coOwners, s.signer, s.deleted]))))
 }
 export async function validateCommunityTransfers(id: string, value: unknown): Promise<boolean> {
   if (!communityOwner(id) || !Array.isArray(value) || value.length > MAX_COMMUNITY_TRANSFERS) return false
+  if (rustClient) return rustClient.validCommunity("transfers", JSON.stringify(value), id, 0)
   let owner = communityOwner(id), previous = "", epoch = 0
   for (const t of value as CommunityTransfer[]) {
     if (!t || !exact(t, ["from", "to", "epoch", "previous", "stateHash", "signature"]) || t.from !== owner || !PUBLIC_KEY_PATTERN.test(t.to)
@@ -108,6 +113,7 @@ function currentReference(state: CommunityState, data: { stateRef?: string }) {
   return state.version === 2 ? data.stateRef === state.signature : data.stateRef === undefined
 }
 async function sign(value: string, identity: Identity) {
+  if (rustClient) return rustClient.signText(identity.privateKey, value)
   const key = await crypto.subtle.importKey("jwk", { ...identity.privateKey, key_ops: ["sign"] }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])
   return arrayBufferToHex(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(value)))
 }
@@ -135,6 +141,7 @@ export async function signCommunityTransfer(value: Omit<CommunityState, "signatu
 }
 export async function validateCommunityState(value: unknown): Promise<boolean> {
   try {
+    if (rustClient) return rustClient.validCommunity("state", JSON.stringify(value ?? null), "", Date.now())
     if (!value || typeof value !== "object" || Array.isArray(value)) return false
     const s = value as CommunityState
     if (!exact(s, ["id", "owner", "name", "description", "epoch", "updatedAt", "members", "moderators", "bans", "channels", "admission", "joiningPaused", "inviteGeneration", "signature", ...(s.version === 2 ? ["version", "coOwners", "transfers", "signer", "deleted"] : [])])
@@ -165,6 +172,7 @@ export async function signCommunityInvite(value: Omit<CommunityInvite, "signatur
 /** now=0 validates historical signed invitations without treating them as currently usable. */
 export async function validateCommunityInvite(value: unknown, now = Date.now()): Promise<boolean> {
   try {
+    if (rustClient) return rustClient.validCommunity("invite", JSON.stringify(value ?? null), "", now)
     if (!value || typeof value !== "object" || Array.isArray(value)) return false
     const i = value as CommunityInvite
     if (!exact(i, ["version", "communityId", "owner", "name", "description", "admission", "history", "inviteGeneration", "token", "expiresAt", "signature", ...(i.version === 2 ? ["transfers"] : [])])
@@ -176,6 +184,11 @@ export async function validateCommunityInvite(value: unknown, now = Date.now()):
   } catch { return false }
 }
 export function buildCommunityInviteUrl(invite: CommunityInvite, origin: string): string {
+  if (rustClient) {
+    const url = new URL("/chat/communities", origin)
+    url.hash = "community=" + rustClient.communityText("token", JSON.stringify(invite))
+    return url.toString()
+  }
   // Compact the public proof for QR codes; verification still uses the complete
   // canonical signed invitation. No membership roster is embedded in an invite.
   const wire = invite.version === 2 ? [2, packHex(communityOwner(invite.communityId)), invite.communityId.slice(141), invite.name, invite.description,
@@ -213,6 +226,11 @@ export async function parseCommunityInvite(input: string, now = Date.now()): Pro
     if (token.includes("#")) token = new URLSearchParams(token.slice(token.indexOf("#") + 1)).get("community") ?? ""
     else if (token.startsWith("community=")) token = new URLSearchParams(token).get("community") ?? ""
     if (!/^[A-Za-z0-9_-]+$/.test(token)) throw new Error()
+    if (rustClient) {
+      const invite = rustClient.communityInvite(token, now)
+      if (!invite) throw new Error()
+      return JSON.parse(invite) as CommunityInvite
+    }
     const base64 = token.replace(/-/g, "+").replace(/_/g, "/")
     const bytes = Uint8Array.from(atob(base64 + "=".repeat((4 - base64.length % 4) % 4)), c => c.charCodeAt(0))
     const invite = expandInvite(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))) as CommunityInvite

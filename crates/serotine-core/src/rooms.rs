@@ -112,7 +112,7 @@ fn state_fields(s: &Value) -> Vec<Value> {
     ]);
     fields
 }
-fn state_text(s: &Value) -> String {
+pub fn state_text(s: &Value) -> String {
     let modern = s["version"] == 2;
     let mut fields = vec![json!(if modern {
         "serotine:community-state:v2"
@@ -130,7 +130,7 @@ fn state_text(s: &Value) -> String {
     }
     protocol::js_json(&json!(fields))
 }
-fn handoff_hash(s: &Value) -> String {
+pub fn handoff_hash(s: &Value) -> String {
     let mut fields = vec![json!("serotine:community-handoff:v2")];
     fields.extend(state_fields(s));
     fields.extend([

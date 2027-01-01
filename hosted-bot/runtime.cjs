@@ -11,8 +11,10 @@ function trustedOrigin(value, local = false) {
   return url.origin
 }
 async function bundle() {
+  const engine = path.join(root, 'client-core/pkg/web/engine.mjs')
+  if (!fs.existsSync(engine)) throw Error('Build the Rust client before starting the hosted endpoint.')
   const result = await esbuild.build({ stdin: { contents: 'export * from "./hosted-bot/client"; export { MessagingEngine } from "./lib/messaging"; export { createIdentity, loadIdentity, saveContacts } from "./lib/identity";', resolveDir: root },
-    bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'SerotineManaged', target: 'es2022', tsconfig: path.join(root, 'tsconfig.json'),
+    inject: [engine], loader: { '.wasm': 'binary' }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'SerotineManaged', target: 'es2022', tsconfig: path.join(root, 'tsconfig.json'),
     define: { 'process.env.NODE_ENV': '"production"' } })
   return result.outputFiles[0].text
 }

@@ -14,7 +14,7 @@ The [v5 preview guide](docs/v5-preview.md) covers the Rust session engine, local
 
 The regular messenger now has a Rust server, with a native executable and a Cloudflare Worker compiled to WebAssembly. The relay, request authentication, key directory, group admission, retention, files, call and room coordination, direct signaling, WebSocket state, and storage maintenance live in `crates/serotine-core`.
 
-The static browser loads Rust WebAssembly for routing, message formatting, mentions, deletion merging, signed request transcripts and v4 packet validation. React renders the interface. Browser adapters manage WebCrypto keys, post-quantum operations, IndexedDB, backups and WebRTC. See [the browser client](client-core/README.md) for compatibility tests.
+The browser and installed renderer share a Rust WebAssembly client for the inbox, group membership, private-message controls, v4 envelopes, file transfers, call signaling and selected views. The opt-in v5 build also uses Rust for per-device packets and recovery. React, browser APIs and the native shells still provide the platform integration. See [Rust components and checks](docs/rust-port.md).
 
 | Component | Source |
 | --- | --- |

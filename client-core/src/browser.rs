@@ -188,3 +188,41 @@ pub fn valid_attachment(input: &str) -> bool {
 pub fn upload_receipt(input: &str, id: &str, status: &str) -> Option<f64> {
     crate::media::receipt(&parse(input).ok()?, id, status).map(|n| n as f64)
 }
+
+#[wasm_bindgen(js_name=communityText)]
+pub fn community_text(mode: &str, data: &str) -> Result<String, JsValue> {
+    let v = parse(data)?;
+    match mode {
+        "state" => Ok(serotine_core::rooms::state_text(&v)),
+        "handoff" => Ok(serotine_core::rooms::handoff_hash(&v)),
+        "invite" => Ok(crate::community::invite_text(&v)),
+        "token" => crate::community::token(&v)
+            .ok_or_else(|| js_sys::Error::new("Invalid community invite").into()),
+        _ => Err(js_sys::Error::new("Unknown community operation").into()),
+    }
+}
+#[wasm_bindgen(js_name=communityInvite)]
+pub fn community_invite(token: &str, now: f64) -> Option<String> {
+    crate::community::parse_token(token, now as i64)
+}
+#[wasm_bindgen(js_name=validCommunity)]
+pub fn valid_community(mode: &str, data: &str, address: &str, now: f64) -> bool {
+    let Ok(v) = parse(data) else { return false };
+    match mode {
+        "state" => serotine_core::rooms::valid_community_state(&v, now as i64),
+        "invite" => crate::community::valid(&v, now as i64),
+        "transfers" => crate::protocol::valid_community_transfers(address, &v),
+        _ => false,
+    }
+}
+
+#[wasm_bindgen(js_name=assistantPolicy)]
+pub fn assistant_policy(operation: &str, data: &str, cid: &str, now: f64) -> Option<String> {
+    let v = parse(data).ok()?;
+    match operation {
+        "version" => crate::assistant::version(&v),
+        "eligible" => crate::assistant::eligible(&v, now as i64).then(|| "allow".to_string()),
+        "reserve" => crate::assistant::reserve(&v, cid, now as i64).map(|a| a.to_string()),
+        _ => None,
+    }
+}

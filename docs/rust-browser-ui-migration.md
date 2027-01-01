@@ -1,6 +1,6 @@
 # Browser Rust migration
 
-The static browser builds both Rust modules by default. The small navigation module classifies routes. The [client crate](../client-core/README.md) handles packet validation, signed event transcripts, group invitations, retention scopes, private-message deletion controls, merging deletion markers, formatting and mentions. React and the messaging provider continue to own the UI lifecycle, storage and browser APIs. Neither module activates the native v5 experiment.
+The static browser builds a Rust route classifier and a [shared client](../client-core/README.md). The installed renderer embeds the shared client as well. Rust projects the inbox and constructs the welcome and conversation-row elements. React mounts them and handles the component lifecycle. DOM nodes from the Rust view functions carry `data-serotine-view="rust"`. See [component boundaries](rust-port.md).
 
 The route module may be disabled with `SEROTINE_RUST_UI=0`. This leaves client validation active. The local attributes `data-serotine-route-engine` and `data-serotine-client-engine` show which implementations were loaded. A restrictive script policy can prevent WebAssembly compilation. In that case the original v4 client remains available. Rejection by an initialized Rust verifier always ends that operation.
 

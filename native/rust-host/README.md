@@ -1,11 +1,6 @@
-# Rust native host: isolated migration spike
+# Native host policy and host experiment
 
-Status: **experimental, not wired to any installed app, not a release.**
-Baseline: main `d8e684678c5968c474cc472d87331afe3c8dbc36`, canonical
-[SIP-10](https://github.com/taco-jpg/serotine/blob/SIP/SIPs/SIP-10-android-and-ios-apps.md).
-This lane owns host capabilities, not the browser UI, client cryptography,
-protocol, relay, or hosted bot. Do not change any live client or publish from
-this directory.
+The installed renderer compiles `policy.rs` into its Rust client and checks requests before crossing the host bridge. Desktop and mobile hosts retain their independent authorization checks. The standalone shell experiment remains separate from the installed product. See [Rust components and checks](../../docs/rust-port.md).
 
 ## Decision
 

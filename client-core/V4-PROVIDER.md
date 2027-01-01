@@ -1,6 +1,6 @@
-# Lane 2: v4 envelope compatibility provider (experimental)
+# V4 packet provider
 
-The first commit, 9376ac0dd708c4a4db2cfe2810d3f9f6f7b2782d, preserves the original 14-file slice byte-for-byte. This increment extends only the isolated crate and host adapter; it does not import anything into the live application, relay, v5 experiment or native host.
+The compatibility adapter and the deployed-format client share Rust packet handling in `src/envelope.rs` and `src/packet.rs`. Browser and installed bundles import the same bindings. The host supplies storage, pinned providers and WebCrypto handles.
 
 ## Stable local endpoint contract
 

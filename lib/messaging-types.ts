@@ -43,6 +43,7 @@ export interface MessageDeletion extends ConversationDeletion {
 }
 export interface MessagingPreferences {
   directOnly?: string[]
+  pairByCode?: string[]
   terminatedGroups?: string[]
   closedRetention?: string[]
   relationshipBoundaries?: Record<string, number>
@@ -83,7 +84,9 @@ export interface MessagingContextValue extends MessagingModel {
   setProfileSharing: (peer: string, fields: ProfileField[]) => Promise<void>
   removeFriend: (peer: string) => Promise<void>
   getDeliveryMode: (conversationId: string) => DeliveryMode
-  setDeliveryMode: (conversationId: string, mode: DeliveryMode) => Promise<void>
+  canPairByCode: boolean
+  usesPairingCodes: (conversationId: string) => boolean
+  setDeliveryMode: (conversationId: string, mode: DeliveryMode, setup?: "code" | "assisted") => Promise<void>
   getDirectStatus: (conversationId: string) => DirectStatus
   connectDirect: (conversationId: string) => Promise<void>
   pairDirect: (conversationId: string, code: string, discovery: string) => Promise<string | undefined>

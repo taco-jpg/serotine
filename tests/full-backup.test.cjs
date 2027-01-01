@@ -842,3 +842,17 @@ test('terminal spaces and relationship boundaries survive stale writes and old b
   const invalid = structuredClone(snapshot); invalid.preferences.closedRetention = [bob.publicKey]
   await assert.rejects(events.validateMessagingSnapshot(invalid, alice.publicKey), /terminal conversation/)
 })
+
+test('restore keeps code pairing attached to the matching direct-only policy', async () => {
+  const peer = bob.publicKey
+  await events.saveMessagingPreferences(alice.publicKey, { ...events.defaultMessagingPreferences(), directOnly: [peer], pairByCode: [peer] })
+  const snapshot = await events.exportMessagingSnapshot(alice.publicKey)
+  await events.validateMessagingSnapshot(snapshot, alice.publicKey)
+  const inconsistent = structuredClone(snapshot)
+  inconsistent.preferences.directOnly = []
+  await assert.rejects(events.validateMessagingSnapshot(inconsistent, alice.publicKey), /pairing policy/)
+  await events.importMessagingSnapshot(alice.publicKey, structuredClone(expectedMessaging))
+  const restored = await events.getMessagingPreferences(alice.publicKey)
+  assert.ok(restored.directOnly.includes(peer))
+  assert.ok(restored.pairByCode.includes(peer))
+})

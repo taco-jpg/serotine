@@ -8,7 +8,8 @@ const { once } = require('node:events')
 const { chromium } = require('playwright')
 const { chooseFromStart } = require('./inbox-smoke-support.cjs')
 const testDownload = process.argv.includes('--download')
-const dist = resolve(__dirname, testDownload ? '../dist/client' : '../dist/peer')
+const inbox = process.argv.includes('--inbox')
+const dist = resolve(__dirname, inbox || testDownload ? '../dist/client' : '../dist/peer')
 const portable = process.argv.includes('--portable')
 const noIce = process.argv.includes('--no-ice')
 const blocked = [], errors = []
@@ -16,6 +17,12 @@ const button = (page, name) => page.getByRole('button', { name, exact: true })
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.html': 'text/html' }
 const server = createServer((req, res) => {
   const file = resolve(dist, '.' + new URL(req.url, 'http://localhost').pathname)
+  if (inbox && req.url.startsWith('/api/')) {
+    // The regular inbox still attempts account sync and call availability.
+    // No service can answer those requests in this test.
+    res.writeHead(503, { 'Content-Type': 'application/json' }).end('{"success":false,"error":"Relay offline"}')
+    return
+  }
   if (req.method !== 'GET' || !file.startsWith(dist + sep) || req.url.startsWith('/api/')) {
     blocked.push(req.method + ' ' + req.url.slice(0, 14)); res.writeHead(404).end(); return
   }
@@ -29,16 +36,25 @@ async function create(browser, origin) {
   const page = await context.newPage()
   page.setDefaultTimeout(25_000)
   page.on('pageerror', e => errors.push(e.message))
-  page.on('websocket', () => blocked.push('WebSocket'))
+  page.on('websocket', socket => {
+    if (!inbox || new URL(socket.url()).pathname !== '/api/calls/socket') blocked.push('WebSocket ' + new URL(socket.url()).pathname)
+  })
   page.on('request', req => {
     const url = new URL(req.url())
+    if (inbox && url.origin === origin && url.pathname.startsWith('/api/')) {
+      const action = req.postDataJSON()?.action
+      if (url.pathname === '/api/relay' && ['keys:publish', 'event:sync', 'message:inbox'].includes(action)) return
+      if (url.pathname === '/api/calls' && typeof action === 'string' && action.startsWith('call:')) return
+      blocked.push(url.pathname + ' ' + action)
+      return
+    }
     if (req.method() !== 'GET' || url.pathname.startsWith('/api/') ||
         (/^https?:$/.test(url.protocol) && (portable || url.origin !== origin))) blocked.push(req.method() + ' ' + url.protocol)
   })
   await page.goto(portable ? origin : origin + '/login')
   await button(page, 'Create my identity').click()
   await page.getByRole('heading', { name: 'Start a conversation' }).waitFor()
-  await page.locator('[title="Peer to peer · no relay"]').waitFor()
+  if (!inbox) await page.locator('[title="Peer to peer · no relay"]').waitFor()
   const address = await page.evaluate(() => JSON.parse(localStorage.getItem('serotine_identity_v2')).publicKey)
   assert.match(address, /^04[0-9a-f]{128}$/)
   return { page, address }
@@ -48,11 +64,24 @@ async function add({ page }, { address }, name) {
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Address or invite link', { exact: true }).fill(address)
   await dialog.locator('#contact-name').fill(name)
+  if (inbox) await dialog.getByRole('checkbox', { name: /Pair by code/ }).check()
   await button(dialog, 'Add contact').click()
   await button(page, 'Pair devices').waitFor()
 }
-async function pair({ page }) {
-  await button(page, 'Pair devices').click()
+async function existingChat({ page, address }) {
+  // Return to regular delivery, then enter code pairing via the existing chat.
+  await button(page, 'Delivery settings').click()
+  await button(page, 'Use encrypted relay for new messages').click()
+  await button(page, 'Pair devices').waitFor({ state: 'detached' })
+  await page.locator('button[title="More options"][aria-label^="Options for"]').click()
+  await page.getByRole('menuitem', { name: 'Delivery settings' }).click()
+  const settings = page.getByRole('dialog')
+  await button(settings, 'Pair devices').click()
+  await settings.getByRole('checkbox', { name: /verified this contact/ }).waitFor()
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('serotine_identity_v2')).publicKey), address)
+}
+async function pair({ page }, open = true) {
+  if (open) await button(page, 'Pair devices').click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('checkbox', { name: /verified this contact/ }).check()
   return dialog
@@ -92,10 +121,11 @@ async function main() {
     }
     const [alice, bob] = await Promise.all([create(browser, origin), create(browser, origin)])
     await Promise.all([add(alice, bob, 'Bob'), add(bob, alice, 'Alice')])
-    for (const { page } of [alice, bob]) {
+    if (inbox) await existingChat(alice)
+    else for (const { page } of [alice, bob]) {
       assert.equal(page.url(), portable ? origin : origin + '/login', 'contact addresses stay out of the URL')
     }
-    const [a, b] = await Promise.all([pair(alice), pair(bob)])
+    const [a, b] = await Promise.all([pair(alice, !inbox), pair(bob)])
     const code = dlg => dlg.getByLabel('Your connection code')
     const enter = async (dlg, input) => {
       await dlg.getByLabel('Contact’s connection code').fill(input)
@@ -125,12 +155,19 @@ async function main() {
       await bob.page.reload()
       await button(bob.page, 'Pair devices').waitFor()
       await bob.page.getByText('Encrypted direct hello', { exact: true }).first().waitFor()
-      assert.equal(bob.page.url(), portable ? origin : origin + '/login')
+      if (inbox) {
+        assert.equal(await bob.page.evaluate(() => JSON.parse(localStorage.getItem('serotine_identity_v2')).publicKey), bob.address)
+        await button(bob.page, 'Delivery settings').click()
+        await button(bob.page, 'Use encrypted relay for new messages').click()
+        await button(bob.page, 'Pair devices').waitFor({ state: 'detached' })
+        await bob.page.getByText('Encrypted direct hello', { exact: true }).first().waitFor()
+      } else assert.equal(bob.page.url(), portable ? origin : origin + '/login')
       console.log('PASS real WebRTC, signed pairing, two-way encrypted messages, file, disconnect and local history')
     }
     assert.deepEqual(blocked, [])
     assert.deepEqual(errors, [])
-    console.log('PASS zero API, WebSocket, external HTTP and write requests')
+    console.log(inbox ? 'PASS regular inbox without server signaling, contact registration, key lookup, message or file relay'
+      : 'PASS zero API, WebSocket, external HTTP and write requests')
   } finally {
     await browser?.close()
     server.closeAllConnections()

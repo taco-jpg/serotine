@@ -4,6 +4,7 @@
  * Run alongside the existing, much broader rust-browser-smoke suite. */
 const assert = require('node:assert/strict')
 const { chromium } = require('playwright')
+const { chooseFromStart } = require('./inbox-smoke-support.cjs')
 
 async function main() {
   const value = process.env.SEROTINE_TEST_URL
@@ -46,19 +47,19 @@ async function main() {
     await page.waitForURL(origin + '/chat')
     await page.locator('[title="Inbox connected"]').waitFor()
     await engine(page)
-    await page.getByRole('button', { name: 'Share my QR code', exact: true }).click()
+    await page.locator('main').getByRole('button', { name: 'Invite a friend', exact: true }).click()
     const invite = await page.getByLabel('Your invite link', { exact: true }).inputValue()
     const address = new URLSearchParams(new URL(invite).hash.slice(1)).get('invite')
     assert.match(address, /^04[0-9a-f]{128}$/)
     await page.keyboard.press('Escape')
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
-    await page.locator('a[href="/chat/' + address + '"]:visible').first().click()
+    await chooseFromStart(page, 'Message yourself')
     await page.waitForURL(origin + '/chat/' + address)
     await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor()
     await engine(page)
     const draft = 'Synthetic navigation draft'
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill(draft)
-    await page.getByRole('link', { name: 'Create or join a community', exact: true }).click()
+    await chooseFromStart(page, 'Create or join a community')
     await page.waitForURL(origin + '/chat/communities')
     await page.getByRole('heading', { name: 'Communities', exact: true }).waitFor()
     await engine(page)

@@ -66,7 +66,9 @@ async function start(summaryEnabled = false, configPath = 'wrangler.rust.toml') 
     processHandle = spawn(process.execPath, [wrangler, 'dev', '--config', configPath, '--local',
       '--ip', '127.0.0.1', '--port', new URL(origin).port, '--inspector-port', '0', '--persist-to', persist, '--test-scheduled',
       '--var', `SUMMARY_AI_ENABLED:${summaryEnabled}`, '--var', 'CALL_TURN_KEY_ID:', '--var', 'CALL_TURN_API_TOKEN:',
-      '--var', 'SEROTINE_CALL_SOCKET_DIAGNOSTICS:true'],
+      '--var', 'SEROTINE_CALL_SOCKET_DIAGNOSTICS:true',
+      ...(process.env.SEROTINE_V5_PREVIEW === '1' ? ['--var', 'SEROTINE_V5_PREVIEW:1', '--var',
+        'SEROTINE_V5_WITNESS_KEYS:' + (process.env.SEROTINE_V5_WITNESS_KEYS || '')] : [])],
     { cwd: root, env: { ...process.env, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_SEND_ERROR_REPORTS: 'false', CLOUDFLARE_CF_FETCH_ENABLED: 'false' }, stdio: ['ignore', logHandle, logHandle] })
     processHandle.on('error', error => console.error(`Local workerd launch: ${error.message}`))
   }
@@ -284,6 +286,15 @@ async function verifyFresh() {
 }
 
 async function main() {
+  if (process.env.SEROTINE_V5_PREVIEW === '1') {
+    await start()
+    const child = spawn(process.execPath, [path.join(root, 'scripts/rust-browser-smoke.cjs')], {
+      cwd: root, stdio: 'inherit', env: { ...process.env, SEROTINE_TEST_URL: origin, SEROTINE_RUST_BROWSER_RUNTIME: 'worker' },
+    })
+    const [status] = await once(child, 'exit')
+    assert.equal(status, 0, 'Worker v5 browser flow failed')
+    return
+  }
   if (!external) {
     const originalPersist = persist
     const synthetic = await identity()

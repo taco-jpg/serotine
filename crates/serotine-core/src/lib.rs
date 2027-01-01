@@ -15,6 +15,7 @@ pub mod schema;
 pub mod socket;
 pub mod storage;
 pub mod summary;
+pub mod v5;
 
 use serde_json::{Value, json};
 use storage::{Database, ObjectStore};
@@ -70,6 +71,8 @@ impl std::error::Error for Error {}
 
 #[derive(Debug, Clone, Default)]
 pub struct Config {
+    pub v5_preview: bool,
+    pub v5_witness_keys: Option<String>,
     pub giphy_api_key: Option<String>,
     pub summary_enabled: bool,
     pub summary_model: Option<String>,

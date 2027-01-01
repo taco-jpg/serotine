@@ -111,14 +111,19 @@ async fn active_participants(ctx: &Context<'_>, sender: &str, recipient: &str) -
     auth::require_active(ctx, sender, false).await?;
     auth::require_active(ctx, recipient, true).await
 }
-async fn packet_version(ctx: &Context<'_>, sender: &str, data: &Value) -> Result<()> {
+async fn packet_version(ctx: &Context<'_>, sender: &str, data: &Value) -> Result<[Value; 2]> {
+    if crate::v5::check_packet(ctx, sender, data).await? {
+        let p: Value = serde_json::from_str(s(data, "encryptedData"))
+            .map_err(|_| Error::bad(INVALID_REQUEST))?;
+        return Ok([p["localHead"].clone(), p["peerHead"].clone()]);
+    }
     if let Ok(packet) = serde_json::from_str::<Value>(s(data, "encryptedData"))
         && packet["version"] == 4
         && s(&packet, "suite") == SUITE
         && s(&packet["sender"], "address") == sender
         && s(&packet, "recipient") == s(data, "recipientPubKey")
     {
-        return Ok(());
+        return Ok([json!(""), json!("")]);
     }
     if first(
         ctx.db,
@@ -132,7 +137,7 @@ async fn packet_version(ctx: &Context<'_>, sender: &str, data: &Value) -> Result
             "This address requires post-quantum encryption. Update Serotine on both devices and retry.",
         ));
     }
-    Ok(())
+    Ok([json!(""), json!("")])
 }
 pub async fn handle(
     ctx: &Context<'_>,
@@ -218,13 +223,13 @@ async fn dispatch(
             auth::authorize(ctx, action, data, proof).await?;
             auth::require_active(ctx, s(data, "recipientPubKey"), true).await?;
             auth::limit_writes(ctx, proof, action, 20).await?;
-            packet_version(ctx, &proof.public_key, data).await?;
             execute(
                 ctx.db,
                 "DELETE FROM RelaySignal WHERE expiresAt <= ?",
                 vec![json!(ctx.now)],
             )
             .await?;
+            packet_version(ctx, &proof.public_key, data).await?;
             let changed=execute(ctx.db,"INSERT INTO RelaySignal (senderPubKey, recipientPubKey, encryptedData, expiresAt) SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey IN (?, ?)) ON CONFLICT(senderPubKey, recipientPubKey) DO UPDATE SET encryptedData = excluded.encryptedData, expiresAt = excluded.expiresAt",
                 vec![json!(proof.public_key),data["recipientPubKey"].clone(),data["encryptedData"].clone(),json!(ctx.now+AUTH_WINDOW_MS),json!(proof.public_key),data["recipientPubKey"].clone()]).await?;
             if changed != 1 {
@@ -267,13 +272,17 @@ async fn send_message(ctx: &Context<'_>, data: &Value, proof: &RequestProof) -> 
     if first(ctx.db, query, key.clone()).await?.is_some() {
         return Ok(json!({"success":true}));
     }
-    packet_version(ctx, &proof.public_key, data).await?;
+    let [local_head, peer_head] = packet_version(ctx, &proof.public_key, data).await?;
     let stored = payloads::store(ctx, s(data, "encryptedData"), None).await?;
-    let changed=execute(ctx.db,&format!("INSERT INTO RelayMessage (id, senderPubKey, recipientPubKey, encryptedData, createdAt, expiresAt) SELECT ?, ?, ?, ?, ?, ? FROM (SELECT COUNT(*) AS count, COALESCE(SUM({}), 0) AS bytes FROM RelayMessage WHERE senderPubKey = ?) AS pending WHERE pending.count < 500 AND pending.bytes + ? <= ? AND NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey IN (?, ?)) ON CONFLICT(recipientPubKey, senderPubKey, id) DO NOTHING",payloads::PAYLOAD_BYTES_SQL),
-        vec![data["id"].clone(),json!(proof.public_key),data["recipientPubKey"].clone(),json!(stored),json!(ctx.now),json!(ctx.now+7*86_400_000),json!(proof.public_key),json!(bytes),json!(20*1024*1024),json!(proof.public_key),data["recipientPubKey"].clone()]).await?;
+    let changed=execute(ctx.db,&format!("INSERT INTO RelayMessage (id, senderPubKey, recipientPubKey, encryptedData, createdAt, expiresAt) SELECT ?, ?, ?, ?, ?, ? FROM (SELECT COUNT(*) AS count, COALESCE(SUM({}), 0) AS bytes FROM RelayMessage WHERE senderPubKey = ?) AS pending WHERE pending.count < 500 AND pending.bytes + ? <= ? AND NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey IN (?, ?))
+        AND COALESCE((SELECT head FROM V5Change WHERE owner=?2 ORDER BY revision DESC LIMIT 1),'')=?
+        AND COALESCE((SELECT head FROM V5Change WHERE owner=?3 ORDER BY revision DESC LIMIT 1),'')=?
+        ON CONFLICT(recipientPubKey, senderPubKey, id) DO NOTHING",payloads::PAYLOAD_BYTES_SQL),
+        vec![data["id"].clone(),json!(proof.public_key),data["recipientPubKey"].clone(),json!(stored),json!(ctx.now),json!(ctx.now+7*86_400_000),json!(proof.public_key),json!(bytes),json!(20*1024*1024),json!(proof.public_key),data["recipientPubKey"].clone(),local_head,peer_head]).await?;
     if changed != 1 {
         active_participants(ctx, &proof.public_key, s(data, "recipientPubKey")).await?;
         if first(ctx.db, query, key).await?.is_none() {
+            packet_version(ctx, &proof.public_key, data).await?;
             return Err(Error::bad(
                 "Your pending message or file storage limit is reached. Wait for your contacts to collect messages, then retry.",
             ));
@@ -336,7 +345,7 @@ async fn send_event(ctx: &Context<'_>, data: &Value, proof: &RequestProof) -> Re
     if first(ctx.db, query, key.clone()).await?.is_some() {
         return Ok(json!({"success":true}));
     }
-    packet_version(ctx, &proof.public_key, data).await?;
+    let [local_head, peer_head] = packet_version(ctx, &proof.public_key, data).await?;
     let stored = payloads::store(
         ctx,
         s(data, "encryptedData"),
@@ -345,11 +354,15 @@ async fn send_event(ctx: &Context<'_>, data: &Value, proof: &RequestProof) -> Re
             .map(|id| (id, descriptor.map(|d| n(d, "timestamp")).unwrap_or(0))),
     )
     .await?;
-    let changed=execute(ctx.db,"INSERT INTO RelayEvent (id, senderPubKey, recipientPubKey, encryptedData, payloadBytes, createdAt, expiresAt, retentionScope, retentionTimestamp) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE COALESCE((SELECT eventCount FROM RelayEventUsage WHERE senderPubKey = ?), 0) < ? AND COALESCE((SELECT payloadBytes FROM RelayEventUsage WHERE senderPubKey = ?), 0) + ? <= ? AND NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey IN (?, ?)) ON CONFLICT(recipientPubKey, senderPubKey, id) DO NOTHING",
-        vec![data["id"].clone(),json!(proof.public_key),data["recipientPubKey"].clone(),json!(stored),json!(bytes),json!(ctx.now),json!(ctx.now+7*86_400_000),json!(scope),descriptor.map(|d|d["timestamp"].clone()).unwrap_or(Value::Null),json!(proof.public_key),json!(MAX_RETAINED_EVENT_COUNT),json!(proof.public_key),json!(bytes),json!(MAX_RETAINED_EVENT_BYTES),json!(proof.public_key),data["recipientPubKey"].clone()]).await?;
+    let changed=execute(ctx.db,"INSERT INTO RelayEvent (id, senderPubKey, recipientPubKey, encryptedData, payloadBytes, createdAt, expiresAt, retentionScope, retentionTimestamp) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE COALESCE((SELECT eventCount FROM RelayEventUsage WHERE senderPubKey = ?), 0) < ? AND COALESCE((SELECT payloadBytes FROM RelayEventUsage WHERE senderPubKey = ?), 0) + ? <= ? AND NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey IN (?, ?))
+        AND COALESCE((SELECT head FROM V5Change WHERE owner=?2 ORDER BY revision DESC LIMIT 1),'')=?
+        AND COALESCE((SELECT head FROM V5Change WHERE owner=?3 ORDER BY revision DESC LIMIT 1),'')=?
+        ON CONFLICT(recipientPubKey, senderPubKey, id) DO NOTHING",
+        vec![data["id"].clone(),json!(proof.public_key),data["recipientPubKey"].clone(),json!(stored),json!(bytes),json!(ctx.now),json!(ctx.now+7*86_400_000),json!(scope),descriptor.map(|d|d["timestamp"].clone()).unwrap_or(Value::Null),json!(proof.public_key),json!(MAX_RETAINED_EVENT_COUNT),json!(proof.public_key),json!(bytes),json!(MAX_RETAINED_EVENT_BYTES),json!(proof.public_key),data["recipientPubKey"].clone(),local_head,peer_head]).await?;
     if changed == 0 {
         active_participants(ctx, &proof.public_key, s(data, "recipientPubKey")).await?;
         if first(ctx.db, query, key).await?.is_none() {
+            packet_version(ctx, &proof.public_key, data).await?;
             return Err(Error::bad(
                 "Your seven-day relay storage is full. Wait for older messages to expire before sending more files.",
             ));

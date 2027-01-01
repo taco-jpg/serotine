@@ -1,6 +1,8 @@
 /** Only the static bundle injects this module. Legacy clients use the v4
  * WebCrypto path. Failure of any operation after initialization is final. */
 interface RustClient {
+  v5Backup?(open: boolean, password: Uint8Array, salt: Uint8Array, nonce: Uint8Array, input: Uint8Array): Uint8Array
+  v5Transition?(input: string): string
   eventText(json: string): string
   groupText(json: string): string
   retentionScope(json: string): string

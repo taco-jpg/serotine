@@ -5,7 +5,7 @@ import { registerNativeStorageBarrier } from "../../lib/native-persistence"
  * writes without replacing the last durable native snapshot. */
 export const NATIVE_SNAPSHOT_MAX_BYTES = 64 * 1024 * 1024
 const FORMAT = "serotine-native-storage"
-const DB_NAME = /^(?:chat-storage|serotine-(?:messages|events|file-bank|verified-attachments):04[0-9a-f]{128})$/
+const DB_NAME = /^(?:chat-storage|serotine-(?:messages|events|file-bank|verified-attachments|v5):04[0-9a-f]{128})$/
 const LOCAL_KEY = /^serotine[_.:]/
 export function assertNativeDatabaseName(name: string): void {
   if (!DB_NAME.test(name)) throw fail("This installed-app version cannot safely persist the requested database. Update Serotine before continuing.", "UNSUPPORTED_SCHEMA")

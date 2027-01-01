@@ -186,3 +186,9 @@ pub mod history;
 pub mod mentions;
 #[cfg(target_arch = "wasm32")]
 mod browser;
+
+#[cfg(feature = "v5-preview")]
+pub mod v5;
+
+#[cfg(feature = "v5-preview")]
+pub mod recovery;

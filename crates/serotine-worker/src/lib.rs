@@ -31,6 +31,8 @@ pub fn variable(env: &Env, key: &str) -> Option<String> {
 }
 pub fn config(env: &Env) -> serotine_core::Config {
     serotine_core::Config {
+        v5_witness_keys: variable(env, "SEROTINE_V5_WITNESS_KEYS"),
+        v5_preview: variable(env, "SEROTINE_V5_PREVIEW").as_deref() == Some("1"),
         giphy_api_key: variable(env, "NEXT_PUBLIC_GIPHY_API_KEY"),
         summary_enabled: variable(env, "SUMMARY_AI_ENABLED").as_deref() == Some("true"),
         summary_model: variable(env, "SUMMARY_AI_MODEL"),

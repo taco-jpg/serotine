@@ -82,11 +82,15 @@ jobs:
         run: |
           npm run build:peer
           npm run test:peer
+          npm run build:portable
+          npm run test:peer -- --portable
       - name: Preserve the static client
         uses: actions/upload-artifact@v4
         with:
           name: serotine-peer
-          path: dist/peer
+          path: |
+            dist/peer
+            dist/Serotine.html
           if-no-files-found: error
       - name: Exercise browser against Rust
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && steps.chromium_install.outcome == 'success' }}

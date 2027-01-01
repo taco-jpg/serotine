@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Build the unchanged browser UI for the Rust service; no Next server runtime. */
+import { previewDefines } from "./v5-build-config.mjs"
 import { buildClientCore } from "./build-client-core.mjs"
 import { build } from "esbuild"
 import postcss from "postcss"
@@ -11,8 +12,12 @@ import { fileURLToPath } from "node:url"
 import { FIRST_PAINT } from "../lib/first-paint.mjs"
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-const peerOnly = process.argv.includes("--peer-only")
-const destination = path.join(root, "dist", peerOnly ? "peer" : "client")
+const portable = process.argv.includes("--portable")
+const peerOnly = portable || process.argv.includes("--peer-only")
+if (peerOnly && process.env.SEROTINE_V5_PREVIEW === "1") {
+  throw new Error("The v5 preview needs an online directory. Build the peer client with SEROTINE_V5_PREVIEW unset.")
+}
+const destination = path.join(root, "dist", portable ? "portable" : peerOnly ? "peer" : "client")
 const globals = path.join(root, "app", "globals.css")
 const core = await buildClientCore(root)
 const routeWasm = process.env.SEROTINE_RUST_UI !== "0"
@@ -22,14 +27,15 @@ await rm(destination, { recursive: true, force: true })
 await mkdir(destination, { recursive: true })
 const result = await build({
   absWorkingDir: root,
-  entryPoints: { app: path.join(root, "browser", "main.tsx") },
+  entryPoints: { app: path.join(root, "browser", "main.tsx"),
+    ...(process.env.SEROTINE_V5_PREVIEW === "1" ? { recovery: path.join(root, "browser", "v5-recovery.ts") } : {}) },
   outdir: destination,
   bundle: true,
   format: "esm",
   platform: "browser",
   target: ["es2022"],
   minify: true,
-  splitting: true,
+  splitting: !portable,
   metafile: true,
   sourcemap: false,
   jsx: "automatic",
@@ -44,6 +50,7 @@ const result = await build({
   },
   define: {
     "__SEROTINE_PEER_ONLY__": JSON.stringify(peerOnly),
+    ...previewDefines,
     "__SEROTINE_ROUTE_WASM__": JSON.stringify(routeWasm) ?? "undefined",
     "process.env.NODE_ENV": '"production"',
     // This is the existing intentionally public browser key. No other build
@@ -78,6 +85,8 @@ if (forbidden.length) {
 const entry = Object.entries(result.metafile.outputs).find(([, value]) => value.entryPoint === "browser/main.tsx")
 if (!entry || !entry[1].cssBundle) throw new Error("The browser entry and stylesheet were not emitted.")
 const browserPath = name => "/" + path.relative(destination, path.resolve(root, name)).split(path.sep).join("/")
+const recovery = Object.entries(result.metafile.outputs).find(([, value]) => value.entryPoint === "browser/v5-recovery.ts")
+if (process.env.SEROTINE_V5_PREVIEW === "1" && !recovery) throw new Error("Missing v5 backup worker")
 const javascript = browserPath(entry[0])
 const css = browserPath(entry[1].cssBundle)
 await cp(path.join(root, "public"), destination, { recursive: true })
@@ -91,10 +100,11 @@ const html = `<!doctype html>
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#c5dcd9" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#08151b" media="(prefers-color-scheme: dark)">
-  <meta name="description" content="Private, end-to-end encrypted chats, groups, and file sharing.">
+  <meta name="description" content="${peerOnly ? "Direct one-to-one messaging without a relay." : "Private, end-to-end encrypted chats, groups, and file sharing."}">
   <title>Serotine | Secure Communication</title>
   <link rel="icon" type="image/svg+xml" sizes="any" href="/serotine-icon.svg" data-serotine-tab-icon>
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  ${recovery ? `<meta name="serotine-v5-recovery" content="${browserPath(recovery[0])}">` : ""}
   <script>${FIRST_PAINT}</script>
   <link rel="stylesheet" href="${css}">
   <script type="module" src="${javascript}"></script>
@@ -105,7 +115,12 @@ const html = `<!doctype html>
 </body>
 </html>
 `
-await writeFile(path.join(destination, "index.html"), html)
+if (portable) {
+  const { writePortable } = await import("./portable.mjs")
+  await writePortable({ root, destination, html, javascript, css })
+} else {
+  await writeFile(path.join(destination, "index.html"), html)
+}
 const artifacts = {}
 for (const output of Object.keys(result.metafile.outputs)) {
   const data = await readFile(path.resolve(root, output))

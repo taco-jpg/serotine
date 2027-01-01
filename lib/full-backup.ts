@@ -1,3 +1,5 @@
+import { recoverV5 } from "./v5/recovery"
+import { requireV5OnRestore, v5Required } from "./v5/vault"
 import { base64ToArrayBuffer } from "./crypto"
 import { type Contact, type Identity, type RestoreIdentityOptions, loadContacts, restoreIdentityBackup, restoreValidatedIdentity, saveContacts, validateAddress, validateIdentity } from "./identity"
 import { deleteConversationHistoryFromStorage, deleteMessageHistoryFromStorage, exportAllMessagesFromStorage, importMessagesToStorage, migrateLegacyHistory, type StoredMessage, validateStoredMessages } from "./storage"
@@ -14,6 +16,7 @@ const AAD = new TextEncoder().encode("serotine-full-backup:v1:PBKDF2-SHA256-6000
 
 export interface FullBackupSnapshot {
   format: "serotine-full-snapshot"
+  minimumProtocol?: 5
   version: 1
   createdAt: number
   identity: Identity
@@ -57,6 +60,7 @@ export async function validateFullBackupSnapshot(value: unknown): Promise<FullBa
   if (!value || typeof value !== "object") throw new Error("This is not a full Serotine backup.")
   const snapshot = value as FullBackupSnapshot
   if (snapshot.format !== "serotine-full-snapshot" || snapshot.version !== 1
+    || (snapshot.minimumProtocol !== undefined && snapshot.minimumProtocol !== 5)
     || !Number.isSafeInteger(snapshot.createdAt) || snapshot.createdAt <= 0
     || !Array.isArray(snapshot.contacts) || snapshot.contacts.length > 10_000) {
     throw new Error("The full backup has an invalid format.")
@@ -76,34 +80,41 @@ export async function validateFullBackupSnapshot(value: unknown): Promise<FullBa
   const messages = validateStoredMessages(snapshot.messages, identity.publicKey)
   const messaging = await validateMessagingSnapshot(snapshot.messaging, identity.publicKey)
   return { format: "serotine-full-snapshot", version: 1, createdAt: snapshot.createdAt, identity, contacts,
+    ...(snapshot.minimumProtocol === 5 ? { minimumProtocol: 5 as const } : {}),
     messages: retainedMessages(messages, messaging.preferences), messaging }
 }
 
-export async function exportFullBackup(identity: Identity, password: string): Promise<string> {
+export async function exportFullBackup(identity: Identity, password: string, linkingV5 = false): Promise<string> {
   if (password.length < 12) throw new Error("Use a backup password with at least 12 characters.")
   const validated = await validateIdentity(identity)
   await migrateLegacyHistory(validated.publicKey)
   const [messages, messaging] = await Promise.all([exportAllMessagesFromStorage(validated.publicKey), exportMessagingSnapshot(validated.publicKey)])
+  const preview = linkingV5 || v5Required(validated.publicKey)
   const snapshot = await validateFullBackupSnapshot({ format: "serotine-full-snapshot", version: 1, createdAt: Date.now(),
+    ...(preview ? { minimumProtocol: 5 } : {}),
     identity: validated, contacts: loadContacts(validated.publicKey), messages, messaging })
   const plain = new TextEncoder().encode(JSON.stringify(snapshot))
   if (plain.byteLength > Math.floor((backupFileLimit() - 1024) * 3 / 4)) throw new Error("This history is too large for a 100 MiB backup. Your data has not been changed.")
   const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12))
+  if (preview) {
+    const ciphertext = await recoverV5(false, password, salt.buffer, iv.buffer, plain.buffer)
+    return JSON.stringify({ format: FORMAT, version: 2, salt: encodeBase64(salt.buffer), iv: encodeBase64(iv.buffer), ciphertext: encodeBase64(ciphertext) })
+  }
   const key = await deriveBackupKey(password, salt.buffer)
   const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: AAD }, key, plain)
   return JSON.stringify({ format: FORMAT, version: 1, salt: encodeBase64(salt.buffer), iv: encodeBase64(iv.buffer), ciphertext: encodeBase64(ciphertext) })
 }
 
-/** Accept full encrypted exports as well as every previously supported identity backup. */
-export async function restoreBackup(text: string, password: string, options: RestoreIdentityOptions = {}): Promise<Identity> {
+/** Authenticate and validate a recovery file without writing any data. */
+export async function checkFullBackup(text: string, password: string): Promise<FullBackupSnapshot | null> {
   const limit = backupFileLimit()
   if (Number.isFinite(limit) && (text.length > limit || new TextEncoder().encode(text).byteLength > limit)) {
     throw new Error("Choose a Serotine backup no larger than 100 MiB.")
   }
   let envelope
   try { envelope = JSON.parse(text) } catch { throw new Error("Choose a valid Serotine JSON backup.") }
-  if (envelope?.format !== FORMAT) return restoreIdentityBackup(text, password, options)
-  if (envelope.version !== 1 || typeof envelope.salt !== "string" || envelope.salt.length !== 24
+  if (envelope?.format !== FORMAT) return null
+  if ((envelope.version !== 1 && envelope.version !== 2) || typeof envelope.salt !== "string" || envelope.salt.length !== 24
     || typeof envelope.iv !== "string" || envelope.iv.length !== 16 || typeof envelope.ciphertext !== "string"
     || !validCiphertext(envelope.ciphertext)) {
     throw new Error("The backup is damaged or uses an unsupported format.")
@@ -112,17 +123,30 @@ export async function restoreBackup(text: string, password: string, options: Res
   try {
     const salt = base64ToArrayBuffer(envelope.salt), iv = base64ToArrayBuffer(envelope.iv)
     if (salt.byteLength !== 16 || iv.byteLength !== 12) throw new Error("Invalid encryption parameters")
-    const key = await deriveBackupKey(password, salt)
-    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: AAD }, key, base64ToArrayBuffer(envelope.ciphertext))
+    const ciphertext = base64ToArrayBuffer(envelope.ciphertext)
+    const plain = envelope.version === 2
+      ? await recoverV5(true, password, salt, iv, ciphertext)
+      : await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: AAD }, await deriveBackupKey(password, salt), ciphertext)
     if (plain.byteLength > Math.floor((limit - 1024) * 3 / 4)) throw new Error("Backup exceeds limit")
-    decrypted = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain))
+    try { decrypted = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain)) }
+    finally { new Uint8Array(plain).fill(0) }
   } catch { throw new Error("The backup password is incorrect, or the file is damaged.") }
-  const snapshot = await validateFullBackupSnapshot(decrypted)
+  const checked = await validateFullBackupSnapshot(decrypted)
+  if (envelope.version === 2 && checked.minimumProtocol !== 5) throw new Error("Incomplete v5 recovery file.")
+  return checked
+}
+
+/** A restored installation must generate its own ratchet. No session secrets,
+ * one-use keys, encrypted vault, or queue cursors travel in the backup. */
+export async function restoreBackup(text: string, password: string, options: RestoreIdentityOptions = {}): Promise<Identity> {
+  const snapshot = await checkFullBackup(text, password)
+  if (!snapshot) return restoreIdentityBackup(text, password, options)
 
   // Validate everything before any write, and keep imports inside the identity
   // lock. Activating last leaves the current identity usable after import failure.
   return restoreValidatedIdentity(snapshot.identity, options, async identity => {
     try {
+      if (snapshot.minimumProtocol === 5) requireV5OnRestore(identity.publicKey)
       await importMessagingSnapshot(identity.publicKey, snapshot.messaging)
       // Both this device and the backup may contain deletion markers. Apply the
       // merged markers to existing rows as well as incoming history and files.

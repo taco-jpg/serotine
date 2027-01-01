@@ -1,6 +1,8 @@
 # Serotine
 
-Browser-based, end-to-end encrypted messaging with device-local identities and an authenticated Cloudflare D1 relay. No email address or phone number is required.
+Browser-based, end-to-end encrypted messaging with device-local identities. No email address or phone number is required.
+
+**[Use Serotine without a server](docs/peer-delivery.md)** for direct one-to-one messages and files while both people are online. Run `npm run build:portable` for a standalone HTML file or `npm run build:peer` for an assets-only site. Neither build needs Cloudflare or writes to a server database. The regular edition uses an authenticated relay for offline delivery, calls and groups.
 
 **Upgrading an existing address?** Sync pending messages first. The new [post-quantum messaging protocol](docs/post-quantum.md) requires updated clients and a fresh backup from the first upgraded device. Verify contact fingerprints under **Backups and linked devices → Security**.
 

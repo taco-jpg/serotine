@@ -77,21 +77,6 @@ jobs:
         id: chromium_install
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
         run: npx playwright install --with-deps chromium
-      - name: Test direct delivery with static assets only
-        if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && steps.chromium_install.outcome == 'success' }}
-        run: |
-          npm run build:peer
-          npm run test:peer
-          npm run build:portable
-          npm run test:peer -- --portable
-      - name: Preserve the static client
-        uses: actions/upload-artifact@v4
-        with:
-          name: serotine-peer
-          path: |
-            dist/peer
-            dist/Serotine.html
-          if-no-files-found: error
       - name: Exercise browser against Rust
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && steps.chromium_install.outcome == 'success' }}
         run: |
@@ -118,3 +103,35 @@ jobs:
             ~/.cargo/bin/wasm-bindgen-test-runner
             ~/.cargo/bin/wasm2es6js
           key: ${{ steps.rust_outputs.outputs.cache-primary-key }}
+  peer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: peer-wasm
+      - run: npm ci
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
+      - run: npx playwright install --with-deps chromium
+      - name: Test direct delivery with static assets only
+        run: |
+          npm run build:peer
+          npm run test:peer
+          npm run build:portable
+          npm run test:peer -- --portable
+      - name: Preserve the static client
+        uses: actions/upload-artifact@v4
+        with:
+          name: serotine-peer
+          path: |
+            dist/peer
+            dist/Serotine.html
+          if-no-files-found: error

@@ -1,5 +1,6 @@
 "use client"
 
+import { PEER_ONLY } from "@/lib/peer-mode"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -61,7 +62,7 @@ export function LoginForm() {
   </div>
   if (!restore) return <div className="site-panel">
     <h1 className="site-title">{title}</h1>
-    <p className="site-lead">{hasIdentity ? "Your identity is saved in this browser." : "Create a private messaging address on this device. No phone number or email required."}</p>
+    <p className="site-lead">{PEER_ONLY ? "Direct messages and files with one contact at a time. Both people must be online. Your identity stays in this browser." : hasIdentity ? "Your identity is saved in this browser." : "Create a private messaging address on this device. No phone number or email required."}</p>
     {alert}
     {hasIdentity ? <div className="site-stack">
       <Button className={main} onClick={() => router.replace("/chat")}>Open messages</Button>

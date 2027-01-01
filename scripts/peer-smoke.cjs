@@ -71,6 +71,9 @@ async function main() {
       args: ['--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns'] })
     const [alice, bob] = await Promise.all([create(browser, origin), create(browser, origin)])
     await Promise.all([add(alice, bob, 'Bob'), add(bob, alice, 'Alice')])
+    for (const { page } of [alice, bob]) {
+      assert.equal(page.url(), portable ? origin : origin + '/login', 'contact addresses stay out of the URL')
+    }
     const [a, b] = await Promise.all([pair(alice), pair(bob)])
     const code = dlg => dlg.getByLabel('Your connection code')
     const enter = async (dlg, input) => {
@@ -98,7 +101,11 @@ async function main() {
       await button(bob.page, 'Connection details').click()
       await button(b, 'Disconnect').click()
       await button(alice.page, 'Pair devices').waitFor()
-      console.log('PASS real WebRTC, signed pairing, two-way encrypted messages, file and disconnect')
+      await bob.page.reload()
+      await button(bob.page, 'Pair devices').waitFor()
+      await bob.page.getByText('Encrypted direct hello', { exact: true }).first().waitFor()
+      assert.equal(bob.page.url(), portable ? origin : origin + '/login')
+      console.log('PASS real WebRTC, signed pairing, two-way encrypted messages, file, disconnect and local history')
     }
     assert.deepEqual(blocked, [])
     assert.deepEqual(errors, [])

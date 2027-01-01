@@ -1,16 +1,15 @@
 "use client"
 
-import Link from "next/link"
+import { focusMessageField } from "@/lib/focus"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ListChecks, ArrowLeft, ArrowUp, Check, CheckCheck, Loader2, Lock, Shield, RotateCw, ArrowDown, Search, X, ChevronUp, ChevronDown, Copy, Reply, Pencil, Pin, PinOff, Info, Users, BarChart3, AtSign, Bell, Ban, ExternalLink, Bookmark, MoreHorizontal, Trash2, Timer, KeyRound, Plus, Puzzle, Sparkles } from "lucide-react"
+import { ArrowDown, ArrowUp, AtSign, BarChart3, Ban, Bell, BellOff, Check, ChevronDown, ChevronUp, Copy, KeyRound, ListChecks, Loader2, Mic, MoreHorizontal, Pencil, Pin, PinOff, PinSmall, Plus, Puzzle, Reply, RotateCw, Search, Send, Sparkles, TextFormat, Timer, Trash2, X } from "@/components/ui/icons"
 import { useMessaging } from "@/components/messaging-provider"
 import { ConversationActions } from "@/components/conversation-actions"
+import { GroupAvatar, NoteAvatar } from "@/components/ui/avatars"
 import { IdentityIcon } from "@/components/ui/identity-icon"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
 import { QrCodeCard } from "@/components/qr-code"
 import { shortAddress } from "@/lib/identity"
@@ -20,10 +19,16 @@ import { useChatDraft } from "@/hooks/use-chat-draft"
 import { useLocalNickname } from "@/hooks/use-local-nickname"
 import { formatMentionText } from "@/lib/mention-display"
 import { useMentionDraft } from "@/hooks/use-mention-draft"
+import { BackLink } from "@/components/chat/back-link"
+import { clockTime, dayLabel } from "@/lib/message-dates"
+import { useToday } from "@/hooks/use-today"
 import { literalSearch } from "@/components/message-text"
 import { type MessageRecord, type NotificationMode } from "@/lib/messaging-types"
 import { AttachmentComposer, type AttachmentComposerHandle, type AttachmentComposerState } from "@/components/chat/attachment-composer"
 import { AttachmentView } from "@/components/chat/attachment-view"
+import { MessageActions, selectMessageText } from "@/components/chat/message-actions"
+import { bubbleKind, BubbleText, MessageMeta, refitText, ReplyQuote, SenderName } from "@/components/chat/message-parts"
+import { ToolMenu } from "@/components/chat/tool-menu"
 import { RichMessage } from "@/components/chat/rich-message"
 import { MessageFormattingPreview, MessageFormattingTools } from "@/components/chat/message-formatting"
 import type { FormattedInsertion } from "@/lib/composer-formatting"
@@ -46,25 +51,22 @@ import { RoomCallActions } from "@/components/calling/room-call-actions"
 import { CallHistory } from "@/components/calling/call-history"
 import { Virtuoso, type ListRange, type VirtuosoHandle } from "react-virtuoso"
 
-type ListHeaderContext = { empty: boolean; ready: boolean; isSelf: boolean; isGroup: boolean; title: string; conversationId: string; missingGroup: boolean }
+type ListHeaderContext = { empty: boolean; ready: boolean; isSelf: boolean; isGroup: boolean; title: string; conversationId: string; missingGroup: boolean; members: string[]; displayName: (pub: string) => string }
 // Virtuoso remounts a component whose identity changes, so the header lives
 // outside the chat window and receives its data through `context`.
 function ChatListHeader({ context }: { context?: ListHeaderContext }) {
   if (!context) return null
-  const { empty, ready, isSelf, isGroup, title, conversationId, missingGroup } = context
-  return <div className="mx-auto w-full max-w-4xl px-3 pt-4 sm:px-6">
-    {empty && <div className="mx-auto flex max-w-md flex-col items-center py-10 text-center sm:py-14">
-      <div className="mb-5 text-primary" aria-hidden="true">
-        {isSelf ? <Bookmark className="size-8" strokeWidth={1.6} /> : isGroup ? <Users className="size-8" strokeWidth={1.6} /> : <Shield className="size-8" strokeWidth={1.6} />}
-      </div>
-      <h2 className="display-title mb-2 break-words text-3xl text-foreground">{isSelf ? "Saved messages" : isGroup ? title : "New conversation"}</h2>
-      <p className="max-w-sm text-sm leading-6 text-balance text-muted-foreground">
-        {isSelf ? "Keep notes, links and files here for yourself." : isGroup ? "Messages are encrypted before they leave your device." : "Check your contact’s address over another trusted channel before sending a message."}
-      </p>
-      {!isGroup && <details className="mt-4 w-full text-xs text-muted-foreground"><summary className="cursor-pointer select-none hover:text-foreground">{isSelf ? "Your address" : "Contact address"}</summary><p className="mt-2 select-all break-all rounded-xl bg-muted/60 p-3 text-left font-mono leading-relaxed">{conversationId}</p></details>}
+  const { empty, ready, isSelf, isGroup, title, conversationId, missingGroup, members, displayName } = context
+  return <div className="thread-start" data-empty={empty || undefined}>
+    {ready && !missingGroup && <div className="thread-intro">
+      {isSelf ? <NoteAvatar size={72} /> : isGroup ? <GroupAvatar members={members} displayName={displayName} size={72} /> : <IdentityIcon pubKey={conversationId} name={title} size={72} />}
+      {/* The page's heading already names the person or group. */}
+      {isSelf ? <h2>Saved messages</h2> : <div className="thread-name">{title}</div>}
+      <p>{isSelf ? "Keep notes, links and files here for yourself." : isGroup ? "Messages are encrypted before they leave your device." : empty ? "Check your contact’s address over another trusted channel before sending a message." : "Messages and calls are end-to-end encrypted."}</p>
+      {empty && !isGroup && <details><summary>{isSelf ? "Your address" : "Contact address"}</summary><p>{conversationId}</p></details>}
     </div>}
-    {!ready && <p role="status" className="flex justify-center gap-2 py-5 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />Opening conversation…</p>}
-    {missingGroup && <p role="status" className="rounded-xl border border-border/70 bg-card/60 p-5 text-center text-sm text-muted-foreground">This group is not saved on this device. Ask a group member for an invitation, or restore your chat backup.</p>}
+    {!ready && <p role="status" className="thread-loading"><Loader2 className="animate-spin" />Opening conversation…</p>}
+    {missingGroup && <p role="status" className="thread-missing">This group is not saved on this device. Ask a group member for an invitation, or restore your chat backup.</p>}
     {!isSelf && !isGroup && <CallHistory conversationId={conversationId} />}
   </div>
 }
@@ -104,7 +106,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const privateAvailability = messaging.getPluginAvailability(PRIVATE_CHAT_PLUGIN_ID, conversationId)
   const summaryAvailability = messaging.getPluginAvailability(AI_SUMMARY_PLUGIN_ID, conversationId)
   const privateSendingPaused = privateMode && !privateAvailability.available
-  const activeMembers = conversation?.members || []
+  const activeMembers = useMemo(() => conversation?.members || [], [conversation?.members])
   const unavailableGroup = isGroup && !conversation
   const blocked = conversation?.blocked || preferences.blocked.includes(conversationId)
   const request = conversation?.request || false
@@ -113,25 +115,24 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const membershipUpdating = isGroup && !!conversation && !!group && !leftGroup && group.members.length !== activeMembers.length
   const usable = ready && !blocked && !request && !membershipUpdating && (!isGroup || (!!conversation && !!group && !leftGroup))
   const canCall = !isSelf && !isGroup && !blocked && !request && (contacts.some(contact => contact.pub === conversationId) || preferences.accepted.includes(conversationId))
-  const title = isSelf ? nickname || "You" : group?.name || conversation?.name || contacts.find(contact => contact.pub === conversationId)?.alias || (isGroup ? "Group conversation" : shortAddress(conversationId))
+  const title = isSelf ? nickname || "You" : group?.name || conversation?.name || contacts.find(contact => contact.pub === conversationId)?.alias || (isGroup ? "Group conversation" : ready ? shortAddress(conversationId) : "")
   const contactNames = useMemo(() => new Map(contacts.map(contact => [contact.pub, contact.alias])), [contacts])
   const displayName = useCallback((pub: string) => pub === myPub ? nickname || "You" : contactNames.get(pub) || messaging.getProfile(pub).displayName || shortAddress(pub), [myPub, nickname, contactNames, messaging])
   const displaySummary = (message: MessageRecord) => formatMentionText(messageSummary(message), message.private ? [] : message.mentions || [], displayName)
   const messages = useMemo(() => messaging.messages.filter(message => message.conversationId === conversationId), [messaging.messages, conversationId])
   const byId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
-  const messageTimes = useMemo(() => {
-    const dayFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" })
-    const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" })
-    return new Map(messages.map(message => {
-      const date = new Date(message.timestamp)
-      return [message.id, { day: dayFormat.format(date), dayKey: date.toDateString(), time: timeFormat.format(date), full: date.toLocaleString(), iso: date.toISOString() }]
-    }))
-  }, [messages])
+  const today = useToday()
+  const messageTimes = useMemo(() => new Map(messages.map(message => {
+    const date = new Date(message.timestamp)
+    return [message.id, { day: dayLabel(message.timestamp, Date.parse(today)), dayKey: date.toDateString(), time: clockTime(message.timestamp), full: date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }), iso: date.toISOString() }]
+  })), [messages, today])
   const pinned = useMemo(() => messages.filter(message => message.pinned && !message.private), [messages])
   const files = useMemo(() => messages.filter(message => message.attachment && !message.private), [messages])
   const sharedLinks = useMemo(() => messages.filter(message => !message.private).flatMap(message => extractLinks(message.content).map(url => ({ url, message }))).reverse(), [messages])
   const { content, setContent, clearSubmittedDraft, retryDraftSave, draftReady, draftSaved, draftIssue } = useChatDraft(myPub, conversationId, !privateMode)
   const [busy, setBusy] = useState(false)
+  // Who had the focus when this conversation opened. Once it is ready the message field takes over.
+  const openedFrom = useRef<Element | null | undefined>(undefined)
   const [actionBusy, setActionBusy] = useState(false)
   const [sendError, setSendError] = useState("")
   const [retrying, setRetrying] = useState<string | null>(null)
@@ -159,6 +160,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const [selectedMessages, setSelectedMessages] = useState<string[] | null>(null)
   const [secretOpen, setSecretOpen] = useState(false)
   const [infoOpen, setInfoOpen] = useState(false)
+  const [deliveryOpen, setDeliveryOpen] = useState(false)
   const [infoTab, setInfoTab] = useState<"settings" | "files" | "links" | "pins">("settings")
   const [mentionOpen, setMentionOpen] = useState(false)
   const { mentionSpans, saveMentionDraft } = useMentionDraft(myPub, conversationId, content, draftReady, !privateMode)
@@ -181,7 +183,10 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const nearBottom = useRef(true)
   // Exactly at the end (not merely near it): rows that reflow or images that load keep it there.
   const pinnedToEnd = useRef(true)
+  // While a jump to an older message starts from the end, the end must not claim it back.
+  const jumpingUntil = useRef(0)
   const input = useRef<HTMLTextAreaElement>(null)
+  const typed = useRef("")
   const sendLock = useRef(false)
   const attachmentComposer = useRef<AttachmentComposerHandle | null>(null)
   const [attachmentState, setAttachmentState] = useState<AttachmentComposerState>({ count: 0, unavailable: false })
@@ -197,6 +202,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     const scope = currentSummaryScope.current
     return scope.owner === myPub && scope.conversationId === conversationId && scope.allowed && messaging.getPluginAvailability(AI_SUMMARY_PLUGIN_ID, conversationId).available && messaging.getPrivateMode(conversationId) === 0 && messaging.getDeliveryMode(conversationId) !== "direct-only"
   }
+  typed.current = content
   const searchTerm = query.trim()
   const matches = useMemo(() => {
     const pattern = literalSearch(searchTerm)
@@ -284,7 +290,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     setToolsOpen(false)
     const scope = {}
     actionScope.current = scope; sendLock.current = false; seenIds.current = null; nearBottom.current = true; pinnedToEnd.current = true; setAwayFromBottom(false); setUnseen(0)
-    setBusy(false); setRetrying(null); setBatchProgress(null); setSendError(""); setReplyTo(undefined); setDeleteTarget(null); setDeleteError(""); setEditing(null); setPrivateOpen(false); setSecretOpen(false); setSummaryOpen(false); setPluginsOpen(false); setSelectedMessages(null); setRequestSharing([])
+    setBusy(false); setRetrying(null); setBatchProgress(null); setSendError(""); setReplyTo(undefined); setDeleteTarget(null); setDeleteError(""); setEditing(null); setPrivateOpen(false); setSecretOpen(false); setSummaryOpen(false); setPluginsOpen(false); setDeliveryOpen(false); setSelectedMessages(null); setRequestSharing([])
     return () => { if (actionScope.current === scope) actionScope.current = null }
   }, [myPub, conversationId])
   useEffect(() => {
@@ -330,13 +336,15 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   // newest message in view instead of letting it slide under the composer.
   useEffect(() => {
     if (!scroller || typeof ResizeObserver === "undefined") return
-    let height = scroller.clientHeight
+    let height = scroller.clientHeight, width = scroller.clientWidth
     const observer = new ResizeObserver(() => {
       const next = scroller.clientHeight
+      if (scroller.clientWidth !== width) { width = scroller.clientWidth; refitText() }
+      const settled = () => (nearBottom.current || pinnedToEnd.current) && performance.now() > jumpingUntil.current
       // Let Virtuoso re-measure rows that reflowed at the new size before settling on the end.
-      if (next !== height && (nearBottom.current || pinnedToEnd.current)) {
+      if (next !== height && settled()) {
         scroller.scrollTop = scroller.scrollHeight
-        requestAnimationFrame(() => requestAnimationFrame(() => { if (nearBottom.current || pinnedToEnd.current) scroller.scrollTop = scroller.scrollHeight }))
+        requestAnimationFrame(() => requestAnimationFrame(() => { if (settled()) scroller.scrollTop = scroller.scrollHeight }))
       }
       height = next
     })
@@ -350,6 +358,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     const press = (event: PointerEvent) => { if (event.target === scroller) dragging = true }
     const release = () => { dragging = false }
     const trackPin = () => {
+      if (performance.now() < jumpingUntil.current) return
       const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 4
       if (atEnd) pinnedToEnd.current = true
       else if (dragging || performance.now() < gestureUntil) pinnedToEnd.current = false
@@ -369,13 +378,15 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   }, [scroller])
   if (ready && openedWith.current?.key !== `${myPub}:${conversationId}`) openedWith.current = { key: `${myPub}:${conversationId}`, ids: new Set(messages.map(message => message.id)) }
   const missingGroup = ready && isGroup && !group && !conversation?.invitation
-  const listContext = useMemo<ListHeaderContext>(() => ({ empty: messages.length === 0, ready, isSelf, isGroup, title, conversationId, missingGroup }), [messages.length === 0, ready, isSelf, isGroup, title, conversationId, missingGroup])
+  const empty = messages.length === 0
+  const listContext = useMemo<ListHeaderContext>(() => ({ empty, ready, isSelf, isGroup, title, conversationId, missingGroup, members: activeMembers.filter(pub => pub !== myPub), displayName }), [empty, ready, isSelf, isGroup, title, conversationId, missingGroup, activeMembers, myPub, displayName])
   const followOutput = useCallback((atBottom: boolean) => atBottom || nearBottom.current ? "auto" as const : false, [])
   const nearbyIndex = (index: number) => index >= visibleRange.current.startIndex - 25 && index <= visibleRange.current.endIndex + 25
   const jumpToMessage = useCallback((id: string) => {
     const index = messages.findIndex(item => item.id === id)
     if (index < 0) return
     nearBottom.current = false; pinnedToEnd.current = false; setAwayFromBottom(true)
+    jumpingUntil.current = performance.now() + 900
     // Long smooth scrolls through a virtual list re-measure rows mid-flight and jitter.
     messagesList.current?.scrollToIndex({ index, align: "center", behavior: nearbyIndex(index) ? "smooth" : "auto" })
     clearTimeout(highlightTimer.current); setHighlightedId(id)
@@ -391,8 +402,26 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     return () => window.removeEventListener("hashchange", visitHash)
   }, [conversationId, ready, messages.length, jumpToMessage])
   useEffect(() => { if (searchOpen) searchInput.current?.focus() }, [searchOpen])
+  const writable = usable && draftReady
+  useEffect(() => { openedFrom.current = document.activeElement }, [conversationId])
+  useEffect(() => {
+    // Opening a chat is for writing in it, unless the focus has moved on or a link leads to a message.
+    if (!writable || openedFrom.current === undefined) return
+    const from = openedFrom.current, now = document.activeElement
+    openedFrom.current = undefined
+    if ((now === from || !now || now === document.body) && !window.location.hash && !document.querySelector('[role="dialog"]')) focusMessageField()
+  }, [writable, conversationId])
+  const selecting = selectedMessages !== null
+  useEffect(() => {
+    if (!selecting) return
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector('[role="dialog"], [role="menu"]')) setSelectedMessages(null)
+    }
+    window.addEventListener("keydown", key)
+    return () => window.removeEventListener("keydown", key)
+  }, [selecting])
   const jumpToLatest = () => {
-    setQuery(""); nearBottom.current = true; setAwayFromBottom(false); setUnseen(0)
+    setQuery(""); nearBottom.current = true; jumpingUntil.current = 0; setAwayFromBottom(false); setUnseen(0)
     if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search)
     // A distant jump lands instantly and stays pinned while rows settle; a short one glides and pins on arrival.
     const smooth = nearbyIndex(messages.length - 1)
@@ -429,7 +458,10 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       if (outgoing.content.trim().length > MAX_MESSAGE_LENGTH) throw new Error("This message is too long after including mention addresses. Shorten it and try again.")
       const caption = { content: outgoing.content.trim(), mentions: outgoing.mentions.filter(pub => mentionMembers.includes(pub)) }
       const clearSentText = () => {
+        // Words typed while the message was being saved belong to the next one.
+        const rest = typed.current !== content && typed.current.startsWith(content) && actionScope.current === scope ? typed.current.slice(content.length) : ""
         clearSubmittedDraft()
+        if (rest) { setContent(rest); saveMentionDraft(rest, []) }
         if (actionScope.current === scope) { setReplyTo(undefined); setMentionOpen(false) }
       }
       if (attachments && pending?.count) {
@@ -471,19 +503,31 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       if (scope === actionScope.current) setDeleteError(errorText(cause))
     } finally { setDeleting(false) }
   }
-  const attachmentView = (message: MessageRecord) => !message.private && message.attachment && (directOnly && message.attachment.remote ? <p className="text-xs">Earlier relay attachment. Change delivery mode to retrieve it from server storage.</p> : <AttachmentView identity={identity} metadata={message.attachment} chunks={messaging.getAttachmentChunks(conversationId, message.id)} />)
+  const attachmentView = (message: MessageRecord) => !message.private && message.attachment && (directOnly && message.attachment.remote ? <p className="bubble-note">Earlier relay attachment. Change delivery mode to retrieve it from server storage.</p> : <AttachmentView identity={identity} metadata={message.attachment} chunks={messaging.getAttachmentChunks(conversationId, message.id)} />)
   const openMessageFromInfo = (id: string) => { setInfoOpen(false); requestAnimationFrame(() => jumpToMessage(id)) }
   const statusLabel = { connecting: "Connecting inbox…", online: "Inbox connected", offline: "Inbox sync unavailable" }[status]
-  const messageInput = <div className="flex min-w-0 items-end gap-1"><Button type="button" variant="ghost" size="icon" className={`size-10 shrink-0 rounded-full text-muted-foreground hover:text-foreground ${toolsOpen ? "bg-primary/10 text-primary" : ""}`} aria-label="More message tools" title="Files, GIFs and message tools" aria-expanded={toolsOpen} aria-controls="message-tools" onClick={() => setToolsOpen(value => !value)}><Plus className={`size-[18px] transition-transform duration-200 ${toolsOpen ? "rotate-45" : ""}`} /></Button><Textarea ref={input} aria-label="Message" aria-busy={busy} autoComplete={privateMode ? "off" : undefined} autoCorrect={privateMode ? "off" : undefined} spellCheck={!privateMode} placeholder={blocked ? "Unblock this person to send messages" : request ? "Accept this conversation to reply" : unavailableGroup ? "This group is unavailable on this device" : closedGroup ? "This group is closed" : leftGroup ? "You left this group" : membershipUpdating ? "Updating group membership…" : ready ? privateMode ? "Write a private message…" : isSelf ? "Message yourself…" : "Write a message…" : "Opening conversation…"} value={content} onChange={event => changeMessage(event.target.value, event.target.selectionStart, event.target.selectionEnd)} onSelect={event => { const node = event.currentTarget; if (document.activeElement === node) updateMentionQuery(node.value, node.selectionStart, node.selectionEnd) }} onBlur={() => setMentionOpen(false)} aria-autocomplete="list" aria-controls={mentionOpen ? "message-mention-options" : undefined} aria-activedescendant={mentionOpen && mentionCandidates.length ? `message-mention-${selectedMentionIndex}` : undefined} maxLength={MAX_MESSAGE_LENGTH} disabled={!usable || !draftReady} readOnly={busy} rows={1} className="max-h-36 min-h-10 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-2.5 text-base leading-5 shadow-none focus-visible:ring-0 md:text-[15px] dark:bg-transparent" onKeyDown={event => {
+  // Nothing typed yet: the field offers a voice message where Send will be.
+  const canRecord = !privateMode && !directOnly && !content.trim() && !hasAttachments
+  const messageInput = <div className="composer-row">
+    {!directOnly && <button type="button" className="composer-plus" aria-label="More message tools" title="Files, GIFs and more" aria-expanded={toolsOpen} aria-controls="message-tools" onClick={() => setToolsOpen(value => !value)}><Plus /></button>}
+    <Textarea ref={input} aria-label="Message" aria-busy={busy} autoComplete={privateMode ? "off" : undefined} autoCorrect={privateMode ? "off" : undefined} spellCheck={!privateMode} placeholder={blocked ? "Unblock this person to send messages" : request ? "Accept this conversation to reply" : unavailableGroup ? "This group is unavailable on this device" : closedGroup ? "This group is closed" : leftGroup ? "You left this group" : membershipUpdating ? "Updating group membership…" : ready ? privateMode ? "Write a private message…" : isSelf ? "Message yourself…" : "Write a message…" : "Opening conversation…"} value={content} onChange={event => changeMessage(event.target.value, event.target.selectionStart, event.target.selectionEnd)} onSelect={event => { const node = event.currentTarget; if (document.activeElement === node) updateMentionQuery(node.value, node.selectionStart, node.selectionEnd) }} onBlur={() => setMentionOpen(false)} aria-autocomplete="list" aria-controls={mentionOpen ? "message-mention-options" : undefined} aria-activedescendant={mentionOpen && mentionCandidates.length ? `message-mention-${selectedMentionIndex}` : undefined} maxLength={MAX_MESSAGE_LENGTH} disabled={!usable || !draftReady} readOnly={busy && hasAttachments} rows={1} className="composer-input max-h-[min(11rem,calc(var(--app-height,100dvh)*.36))] min-h-9 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-2 text-[.9375rem] leading-5 shadow-none focus-visible:border-0 focus-visible:ring-0 max-md:min-h-11 max-md:py-3 max-md:text-base md:text-[.9375rem] pointer-coarse:min-h-11 pointer-coarse:py-3 pointer-coarse:text-base" onKeyDown={event => {
           if (event.nativeEvent.isComposing) return
           if (mentionOpen) {
             if (event.key === "Escape") { event.preventDefault(); setMentionOpen(false); return }
             if (mentionCandidates.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) { event.preventDefault(); setMentionIndex((selectedMentionIndex + (event.key === "ArrowDown" ? 1 : mentionCandidates.length - 1)) % mentionCandidates.length); return }
             if (mentionCandidates.length && ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab")) { event.preventDefault(); chooseMention(mentionCandidates[selectedMentionIndex]); return }
           }
+          if (event.key === "Escape" && replyTo) { event.preventDefault(); setReplyTo(undefined); return }
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submit() }
-        }} /><Button type="submit" aria-label="Send message" disabled={!usable || !draftReady || (!content.trim() && !hasAttachments) || sending || attachmentsUnavailable || (privateSendingPaused && resolvePluginCommand(content) !== AI_SUMMARY_PLUGIN_ID)} size="icon" className="size-10 shrink-0 rounded-full shadow-none disabled:bg-primary/10 disabled:text-primary disabled:opacity-70">{busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-[18px]" strokeWidth={2.4} />}</Button></div>
-  const hasOptionsMenu = conversation && !isSelf
+        }} />
+    <div className="composer-send" data-mode={canRecord ? "voice" : "send"}>
+      {canRecord && <button type="button" className="composer-mic" aria-label="Record voice message" title="Record a voice message" disabled={!usable || !draftReady || sending || attachmentState.unavailable} onClick={() => attachmentComposer.current?.record()}><Mic /></button>}
+      <Button type="submit" aria-label="Send message" title="Send" onMouseDown={event => event.preventDefault()} disabled={!usable || !draftReady || (!content.trim() && !hasAttachments) || sending || attachmentsUnavailable || (privateSendingPaused && resolvePluginCommand(content) !== AI_SUMMARY_PLUGIN_ID)} size="icon" className="composer-submit size-full min-h-0 min-w-0 rounded-full shadow-none">{busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}</Button>
+    </div>
+  </div>
+  const openInfo = (tab: typeof infoTab) => { setInfoTab(tab); setInfoOpen(true) }
+  const openSearch = () => { setSearchOpen(true); setQuery(""); setMatchIndex(0) }
+  const closeSearch = () => { setSearchOpen(false); setQuery(""); input.current?.focus() }
   const toggleSelection = () => setSelectedMessages(current => current === null ? [] : null)
   const conversationStatus = conversation?.archived ? "Archived · History saved"
     : isGroup ? conversation?.invitation ? "Invitation pending · Encrypted"
@@ -492,58 +536,53 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       : leftGroup ? "Left group · Encrypted"
       : `${activeMembers.length} members · Encrypted`
     : privateMode ? `Private · ${privateDurationLabel(privateTtlSeconds)} timer`
-    : <><span className="max-[410px]:sr-only">End-to-end encrypted</span><span className="min-[410px]:hidden" aria-hidden="true">Encrypted</span></>
+    : "End-to-end encrypted"
 
-  return <div ref={chatRoot} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-    <header className="z-10 flex min-h-17 shrink-0 items-center justify-between gap-1 border-b border-border/70 bg-card px-1.5 py-2 sm:px-5">
-      <div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
-        <Link href="/chat" aria-label="Back to conversations" className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground md:hidden"><ArrowLeft className="size-5" /></Link>
-        <span className="shrink-0 max-[360px]:hidden">
-          {isGroup || isSelf
-            ? <span className="flex size-10 items-center justify-center rounded-full bg-primary/10 text-primary">{isSelf ? <Bookmark className="size-[18px]" /> : <Users className="size-[18px]" />}</span>
-            : <IdentityIcon pubKey={conversationId} name={title} size={40} />}
-        </span>
-        <div className="min-w-0">
-          <h1 className="truncate text-base leading-tight font-semibold tracking-[-0.015em]">
-            {title}{isSelf && nickname && <span className="ml-2 text-xs font-normal text-muted-foreground">(you)</span>}
-          </h1>
-          <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Lock className="size-3 shrink-0 opacity-80" /><span className="truncate">{conversationStatus}</span>
-          </span>
+  const menuItems = <>
+    <DropdownMenuItem className="sm:hidden" onSelect={() => requestAnimationFrame(openSearch)}><Search />Search conversation</DropdownMenuItem>
+    {!privateMode && <DropdownMenuItem disabled={!usable || sending} onSelect={toggleSelection}><ListChecks />{selectedMessages ? "Cancel selection" : "Select messages"}</DropdownMenuItem>}
+    {!isSelf && conversation && !request && !blocked && <DropdownMenuItem disabled={actionBusy} onSelect={() => void act(() => messaging.setNotificationMode(conversationId, notificationMode === "muted" ? "all" : "muted"), notificationMode === "muted" ? "Notifications on." : "Notifications muted.")}>{notificationMode === "muted" ? <Bell /> : <BellOff />}{notificationMode === "muted" ? "Unmute" : "Mute"}</DropdownMenuItem>}
+    {canUsePrivate && <DropdownMenuItem disabled={!usable || sending} onSelect={() => requestAnimationFrame(() => setPrivateOpen(true))}><Timer />Private chat settings</DropdownMenuItem>}
+    {canCall && <DropdownMenuItem onSelect={() => requestAnimationFrame(() => setDeliveryOpen(true))}><Send />Delivery settings</DropdownMenuItem>}
+  </>
+
+  return <div ref={chatRoot} className="thread" data-selecting={selectedMessages !== null || undefined}>
+    <header className="thread-header">
+      <BackLink />
+      <div className="thread-about">
+        {isSelf ? <NoteAvatar size={36} /> : isGroup ? <GroupAvatar members={activeMembers.filter(pub => pub !== myPub)} displayName={displayName} size={36} /> : <IdentityIcon pubKey={conversationId} name={title} size={36} />}
+        <div>
+          <h1>{title}{isSelf && nickname && <span>(you)</span>}</h1>
+          <p>{conversationStatus}</p>
         </div>
+        <button type="button" aria-label="Conversation details, files and settings" title="Conversation details" onClick={() => openInfo("settings")} />
       </div>
-      <div className="chat-toolbar flex shrink-0 items-center text-muted-foreground sm:gap-1">
-        {!privateMode && <Button variant="ghost" size="icon" className={hasOptionsMenu ? "hidden lg:inline-flex" : ""} aria-label="Select messages" title="Select messages" disabled={!usable || sending} aria-pressed={selectedMessages !== null} onClick={toggleSelection}><ListChecks /></Button>}
+      {pinned.length > 0 && <button type="button" className="thread-pin" aria-label={pinned.length === 1 ? "Go to the pinned message" : `Show ${pinned.length} pinned messages`} onClick={() => { if (pinned.length === 1) jumpToMessage(pinned[0].id); else openInfo("pins") }}><PinSmall />{pinned.length > 1 && <b>{pinned.length}</b>}<span>{displaySummary(pinned.at(-1)!)}</span></button>}
+      <div className="thread-actions">
         {canCall && <CallActions conversationId={conversationId} disabled={!usable} />}
         {isGroup && group && !group.deleted && !preferences.terminatedGroups?.includes(conversationId) && conversation?.members.includes(myPub) && <RoomCallActions group={group} disabled={!usable || closedGroup} />}
-        <span role="status" title={statusLabel} className="sr-only lg:not-sr-only lg:mx-1 lg:shrink-0">
-          <span aria-hidden="true" className={`block size-1.5 rounded-full ${status === "online" ? "bg-primary" : status === "connecting" ? "animate-pulse bg-muted-foreground motion-reduce:animate-none" : "bg-muted-foreground"}`} />
-          <span className="sr-only">{statusLabel}</span>
-        </span>
-        {canUsePrivate && <Button variant="ghost" size="icon" aria-label="Private chat settings" title="Private chat" className={`${hasOptionsMenu ? "hidden lg:inline-flex" : ""} ${privateMode ? "text-primary" : ""}`} disabled={!usable || sending} onClick={() => setPrivateOpen(true)}><Timer /></Button>}
-        <Button variant="ghost" size="icon" className={hasOptionsMenu ? "hidden lg:inline-flex" : ""} aria-label="Search conversation" title="Search conversation" aria-expanded={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setQuery(""); setMatchIndex(0) }}><Search /></Button>
-        <Button variant="ghost" size="icon" aria-label="Conversation details, files and settings" title="Conversation details" onClick={() => { setInfoTab("settings"); setInfoOpen(true) }}><Info /></Button>
-        {hasOptionsMenu && <ConversationActions conversation={conversation} disabled={sending || actionBusy} onError={setSendError} onNotice={setAnnouncement}>
-          {!privateMode && <DropdownMenuItem className="lg:hidden" disabled={!usable || sending} onSelect={toggleSelection}><ListChecks />{selectedMessages ? "Cancel selection" : "Select messages"}</DropdownMenuItem>}
-          <DropdownMenuItem className="lg:hidden" onSelect={() => requestAnimationFrame(() => { setSearchOpen(true); setQuery(""); setMatchIndex(0) })}><Search />Search conversation</DropdownMenuItem>
-          {canUsePrivate && <DropdownMenuItem className="lg:hidden" disabled={!usable || sending} onSelect={() => requestAnimationFrame(() => setPrivateOpen(true))}><Timer />Private chat settings</DropdownMenuItem>}
-        </ConversationActions>}
+        <button type="button" className="thread-action max-sm:hidden" aria-label="Search conversation" title="Search conversation" aria-expanded={searchOpen} onClick={() => { if (searchOpen) closeSearch(); else openSearch() }}><Search /></button>
+        {conversation ? <ConversationActions header conversation={conversation} disabled={sending || actionBusy} onError={setSendError} onNotice={setAnnouncement}>{menuItems}</ConversationActions>
+          : <DropdownMenu><DropdownMenuTrigger asChild><button type="button" className="thread-action" aria-label="Conversation options" title="More options"><MoreHorizontal /></button></DropdownMenuTrigger><DropdownMenuContent align="end" sideOffset={16}>{menuItems}</DropdownMenuContent></DropdownMenu>}
       </div>
     </header>
-    {canCall && <DirectDelivery messaging={messaging} conversationId={conversationId} privateMode={privateMode} />}
-    {privateMode && <div className="flex shrink-0 items-center gap-2 border-b border-primary/15 bg-primary/5 px-4 py-1.5 text-xs text-muted-foreground sm:px-6"><Timer className="size-3.5 shrink-0 text-primary" /><span className="min-w-0 flex-1">{privateSendingPaused ? "Private sending is paused until both people have compatible Private Chat enabled. Existing timers continue." : `New text messages disappear ${privateDurationLabel(privateTtlSeconds)} after sending. Copies may remain with the recipient.`}</span><Button variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={!usable || sending} onClick={() => setPrivateOpen(true)}>Change</Button></div>}
+    {canCall && <DirectDelivery messaging={messaging} conversationId={conversationId} privateMode={privateMode} open={deliveryOpen} onOpenChange={setDeliveryOpen} />}
+    {privateMode && <div className="thread-bar"><Timer aria-hidden="true" /><p>{privateSendingPaused ? "Private sending is paused until both people have compatible Private Chat enabled. Existing timers continue." : `New text messages disappear ${privateDurationLabel(privateTtlSeconds)} after sending. Copies may remain with the recipient.`}</p><Button variant="ghost" size="sm" disabled={!usable || sending} onClick={() => setPrivateOpen(true)}>Change</Button></div>}
     {selectedMessages !== null && <MessageSelectionToolbar source={{ conversationId }} messages={messages} selected={selectedMessages} onCancel={() => setSelectedMessages(null)} />}
-    {searchOpen && <div role="search" aria-label="Search saved messages" className="flex flex-wrap items-center gap-2 border-b border-border/70 bg-background px-3 py-2 sm:px-6"><Input ref={searchInput} aria-label="Search messages" placeholder="Search ordinary messages…" className="min-w-32 flex-1" value={query} onChange={event => { setQuery(event.target.value); setMatchIndex(0) }} onKeyDown={event => { if (event.nativeEvent.isComposing) return; if (event.key === "Escape") { setSearchOpen(false); setQuery(""); input.current?.focus() } else if (event.key === "Enter") { event.preventDefault(); moveMatch(event.shiftKey ? -1 : 1) } }} /><span role="status" className="text-xs text-muted-foreground">{searchTerm ? matches.length ? `${selectedIndex + 1} of ${matches.length}` : "No matches" : "Private messages excluded"}</span><Button variant="ghost" size="icon" aria-label="Previous match" disabled={!matches.length} onClick={() => moveMatch(-1)}><ChevronUp className="size-4" /></Button><Button variant="ghost" size="icon" aria-label="Next match" disabled={!matches.length} onClick={() => moveMatch(1)}><ChevronDown className="size-4" /></Button><Button variant="ghost" size="icon" aria-label="Close search" onClick={() => { setSearchOpen(false); setQuery(""); input.current?.focus() }}><X className="size-4" /></Button></div>}
-    {error && <div className="mx-3 mt-2 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/25 bg-destructive/8 px-4 py-2.5 text-sm text-destructive sm:mx-5"><p role="alert" className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</p><Button type="button" size="sm" variant="outline" disabled={sending || actionBusy} onClick={() => void act(() => messaging.sync())}><RotateCw className="size-4" />Reconnect inbox</Button></div>}
-    {deliveryError && <div role="alert" className="mx-3 mt-2 shrink-0 space-y-1 rounded-xl border border-destructive/25 bg-destructive/8 px-4 py-2.5 text-sm text-destructive [overflow-wrap:anywhere] sm:mx-5"><p className="font-medium">Delivery issue in this conversation</p><p>{deliveryError}</p></div>}
-    {sendError && sendError !== deliveryError && sendError !== error && <div className="mx-3 mt-2 flex shrink-0 items-center gap-3 rounded-xl border border-destructive/25 bg-destructive/8 py-1.5 pl-4 pr-1.5 text-sm text-destructive sm:mx-5"><p role="alert" className="min-w-0 flex-1 [overflow-wrap:anywhere]">{sendError}</p><Button size="icon" variant="ghost" className="size-8 shrink-0 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive" aria-label="Dismiss conversation error" onClick={() => setSendError("")}><X className="size-4" /></Button></div>}
-    {request && !blocked && <div className="mx-3 mt-2 flex flex-wrap items-center gap-3 rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm sm:mx-5"><p className="min-w-40 flex-1">{isGroup ? conversation?.invitation ? `Invitation from ${displayName(conversation.invitation.invitation.admin)} · ${conversation.invitation.memberCount} current members. You receive no group messages until you accept.` : "Ask the administrator for a fresh invitation to join this group." : "This person is not in your accepted conversations."} Accept to reply.</p><Button size="sm" disabled={actionBusy || (isGroup && !conversation?.invitation) || conversation?.invitationStatus === "joining"} onClick={() => void act(async () => { await messaging.acceptRequest(conversationId); if (!isGroup) await messaging.setProfileSharing(conversationId, requestSharing) })}>{conversation?.invitationStatus === "joining" ? "Waiting for administrator…" : "Accept"}</Button>{conversation?.invitation && conversation.invitationStatus !== "joining" && <Button size="sm" variant="outline" disabled={actionBusy} onClick={() => void act(() => messaging.declineGroupInvitation(conversationId))}>Decline</Button>}{!isGroup && <Button size="sm" variant="outline" disabled={actionBusy} onClick={() => void act(() => messaging.blockContact(conversationId))}>Block</Button>}{!isGroup && <div className="w-full"><ProfileSharingFields owner={myPub} values={messaging.profile.values} selected={requestSharing} onChange={setRequestSharing} disabled={actionBusy} /></div>}</div>}
-    {blocked && <div className="mx-3 mt-2 flex items-center justify-between gap-3 rounded-xl border border-border/70 bg-card/60 px-4 py-3 text-sm text-muted-foreground sm:mx-5"><span>{isGroup ? "This group’s administrator is blocked." : "This person is blocked."}</span><Button size="sm" variant="outline" disabled={actionBusy || (isGroup && !group)} onClick={() => void act(() => messaging.blockContact(isGroup ? group!.admin : conversationId, false))}>Unblock</Button></div>}
-    {pinned.length > 0 && <button type="button" className="flex shrink-0 items-center gap-2 border-b border-border/70 bg-card/40 px-4 py-2 text-left text-xs text-primary transition-colors hover:bg-card sm:px-6" onClick={() => { setInfoTab("pins"); setInfoOpen(true) }}><Pin className="size-3.5 shrink-0" /><span className="shrink-0">{pinned.length} pinned</span><span className="truncate text-muted-foreground">{displaySummary(pinned.at(-1)!)}</span></button>}
+    {searchOpen && <div role="search" aria-label="Search saved messages" className="thread-search">
+      <div className="search-field"><Search aria-hidden="true" /><input ref={searchInput} type="text" enterKeyHint="search" aria-label="Search messages" placeholder="Search this conversation" value={query} onChange={event => { setQuery(event.target.value); setMatchIndex(0) }} onKeyDown={event => { if (event.nativeEvent.isComposing) return; if (event.key === "Escape") closeSearch(); else if (event.key === "Enter") { event.preventDefault(); moveMatch(event.shiftKey ? -1 : 1) } }} /></div>
+      <span role="status" data-idle={!searchTerm || undefined}>{searchTerm ? matches.length ? `${selectedIndex + 1} of ${matches.length}` : "No matches" : "Private messages excluded"}</span>
+      <button type="button" className="thread-action" aria-label="Previous match" title="Previous match" disabled={!matches.length} onClick={() => moveMatch(-1)}><ChevronUp /></button>
+      <button type="button" className="thread-action" aria-label="Next match" title="Next match" disabled={!matches.length} onClick={() => moveMatch(1)}><ChevronDown /></button>
+      <button type="button" className="thread-action" aria-label="Close search" title="Close search" onClick={closeSearch}><X /></button>
+    </div>}
+    {error && <div className="thread-alert" data-sync=""><p role="alert">{error}</p><Button type="button" size="sm" variant="outline" disabled={sending || actionBusy} onClick={() => void act(() => messaging.sync())}><RotateCw /><span>Reconnect<span className="max-md:sr-only"> inbox</span></span></Button></div>}
+    {deliveryError && <div role="alert" className="thread-alert"><p><strong>Delivery issue in this conversation</strong><span>{deliveryError}</span></p></div>}
+    {sendError && sendError !== deliveryError && sendError !== error && <div className="thread-alert"><p role="alert">{sendError}</p><button type="button" className="thread-action" aria-label="Dismiss conversation error" onClick={() => setSendError("")}><X /></button></div>}
     <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-    {status !== "online" && !error && <div role="status" className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center"><span className={`flex items-center gap-2 rounded-full border border-border/70 bg-popover/95 px-3 py-1 text-xs shadow-[var(--float-shadow)] backdrop-blur ${status === "offline" ? "text-destructive" : "text-muted-foreground"}`}>{status === "connecting" ? <Loader2 className="size-3 animate-spin" /> : <span className="size-1.5 rounded-full bg-destructive" />}{statusLabel}</span></div>}
-    <Virtuoso key={`${myPub}:${conversationId}`} ref={messagesList} data={messages} context={listContext} components={listComponents} computeItemKey={(_, message) => message.id} role="region" aria-label="Conversation messages" tabIndex={0} className="min-h-0 min-w-0 flex-1 focus-visible:outline-none" style={{ minHeight: 0 }} alignToBottom initialTopMostItemIndex={messages.length ? lastItem : undefined} followOutput={followOutput} increaseViewportBy={listOverscan} rangeChanged={range => { visibleRange.current = range }} totalListHeightChanged={() => { if (pinnedToEnd.current && scroller) scroller.scrollTop = scroller.scrollHeight }} atBottomThreshold={120} atBottomStateChange={atBottom => { const wasNearBottom = nearBottom.current; nearBottom.current = atBottom; setAwayFromBottom(!atBottom); if (atBottom) { setUnseen(0); if (!wasNearBottom) acknowledgeVisible() } }} scrollerRef={node => { const element = node instanceof HTMLElement ? node : null; messagesViewport.current = element as HTMLDivElement | null; if (element) { element.style.overflowX = "hidden"; element.style.overflowAnchor = "none" } setScroller(element) }} itemContent={(index, message) => {
+    <div className="thread-scroll">
+    {status !== "online" && !error && <div role="status" className="thread-pill" data-status={status}><span>{status === "connecting" ? <Loader2 className="animate-spin" /> : <i aria-hidden="true" />}{statusLabel}</span></div>}
+    <Virtuoso key={`${myPub}:${conversationId}`} ref={messagesList} data={messages} context={listContext} components={listComponents} computeItemKey={(_, message) => message.id} role="region" aria-label="Conversation messages" tabIndex={0} className="thread-list" style={{ minHeight: 0 }} alignToBottom initialTopMostItemIndex={messages.length ? lastItem : undefined} followOutput={followOutput} increaseViewportBy={listOverscan} rangeChanged={range => { visibleRange.current = range }} totalListHeightChanged={() => { if (pinnedToEnd.current && scroller) scroller.scrollTop = scroller.scrollHeight }} atBottomThreshold={120} atBottomStateChange={atBottom => { const wasNearBottom = nearBottom.current; nearBottom.current = atBottom; setAwayFromBottom(!atBottom); if (atBottom) { setUnseen(0); if (!wasNearBottom) acknowledgeVisible() } }} scrollerRef={node => { const element = node instanceof HTMLElement ? node : null; messagesViewport.current = element as HTMLDivElement | null; if (element) { element.style.overflowX = "hidden"; element.style.overflowAnchor = "none" } setScroller(element) }} itemContent={(index, message) => {
           const mine = message.senderPubKey === myPub
           const time = messageTimes.get(message.id)!
           const previousDay = index ? messageTimes.get(messages[index - 1].id)!.dayKey : ""
@@ -556,61 +595,67 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
           const continuesRun = inRun(messages[index - 1], message)
           const next = messages[index + 1]
           const continuesNext = inRun(message, next)
-          const bubbleShape = mine ? `${continuesRun ? "rounded-tr-[var(--radius-bubble-joined)]" : ""} ${continuesNext ? "rounded-br-[var(--radius-bubble-joined)]" : ""}` : `${continuesRun ? "rounded-tl-[var(--radius-bubble-joined)]" : ""} ${continuesNext ? "rounded-bl-[var(--radius-bubble-joined)]" : ""}`
-          const mediaOnly = !message.private && !!message.attachment && !message.content && !message.replyTo
           const arriving = !!openedWith.current && !openedWith.current.ids.has(message.id) && !animatedMessages.has(message.id)
           const showMetadata = !inRun(message, next) || message.editedAt || message.pinned
             || message.delivery === "pending" || message.delivery !== next?.delivery
-          return <div id={`message-${message.id}`} ref={node => { if (node) messageNodes.current.set(message.id, node); else messageNodes.current.delete(message.id) }} data-message-run={continuesRun ? "continuation" : "start"} className={`group/message mx-auto w-full max-w-4xl px-3 sm:px-5 ${continuesRun ? "pt-0.5" : "pt-3"} ${index === messages.length - 1 ? "pb-4" : ""}`}>{selectedMessages !== null && canShareMessage(message) && <label className="mb-1 flex min-h-10 cursor-pointer items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" className="size-4 rounded accent-primary" aria-label={`Select message ${message.id}`} checked={selectedMessages.includes(message.id)} disabled={!selectedMessages.includes(message.id) && selectedMessages.length >= MAX_SHARED_MESSAGES} onChange={() => setSelectedMessages(current => toggleSharedSelection(current || [], message.id))} />Select message</label>}{previousDay !== time.dayKey && <p className="flex items-center justify-center gap-4 pt-4 pb-3 before:h-px before:flex-1 before:bg-border/60 after:h-px after:flex-1 after:bg-border/60"><span className="text-xs font-medium text-muted-foreground">{time.day}</span></p>}<div onAnimationEnd={event => { if (event.target === event.currentTarget) animatedMessages.add(message.id) }} className={`flex flex-col ${mine ? "items-end" : "items-start"} ${arriving ? `message-enter ${mine ? "origin-bottom-right" : "origin-bottom-left"}` : ""}`}>
-            {isGroup && !mine && !continuesRun && <p className="mb-1 ml-3 text-xs font-medium text-primary">{displayName(message.senderPubKey)}</p>}<span className="sr-only">{displayName(message.senderPubKey)}:</span>
-            <div className={`flex w-full min-w-0 items-center gap-1 ${mine ? "flex-row-reverse" : ""}`}>
-              <div className={`min-w-0 max-w-[calc(100%-2.5rem)] break-words rounded-[var(--radius-bubble)] ${bubbleShape} ${mediaOnly ? "p-1" : "px-4 py-2.5"} text-[15px] leading-[1.45] [overflow-wrap:anywhere] transition-shadow sm:max-w-[min(78%,42rem)] ${mine ? "bg-message-outgoing text-message-outgoing-foreground shadow-[0_1px_1px_color-mix(in_srgb,var(--foreground)_6%,transparent)]" : "border border-border/55 bg-message-incoming text-message-incoming-foreground"} ${activeMatch === message.id || highlightedId === message.id ? "ring-2 ring-primary/70 ring-offset-2 ring-offset-background" : ""}`}>
-                {!message.private && message.replyTo && <button type="button" disabled={!quoted} aria-label={quoted ? "Jump to replied message" : "Original message is unavailable"} className="mb-1.5 block w-full rounded-lg border-l-[3px] border-current/40 bg-current/[0.06] px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-current/10" onClick={() => { if (quoted) jumpToMessage(quoted.id) }}><span className="block font-medium">{quoted ? displayName(quoted.senderPubKey) : "Reply"}</span><span className="line-clamp-2 opacity-70">{quoted ? displaySummary(quoted) : "Original message is not saved on this device."}</span></button>}
-                {message.private ? <SecretMessage content={message.content} expiresAt={message.expiresAt || 0} secret={message.secret} /> : message.shared ? <SharedMessageBundle bundle={message.shared} /> : message.content && !message.poll && <RichMessage text={message.content} highlight={searchTerm} mentions={message.mentions} displayName={displayName} />}
+          const kind = bubbleKind(message, directOnly)
+          const canReply = !message.private && !privateMode && !directOnly && message.route !== "direct-only"
+          // A mention is already highlighted in the text; name it separately only when an older app left it out.
+          const loose = message.private ? [] : (message.mentions || []).filter(pub => formatMentionText(message.content, [pub], () => "\u0000") === message.content)
+          const meta = <MessageMeta message={message} mine={mine} self={isSelf} group={isGroup} shown={!!showMetadata} time={time} />
+          return <div id={`message-${message.id}`} ref={node => { if (node) messageNodes.current.set(message.id, node); else messageNodes.current.delete(message.id) }} data-message-run={continuesRun ? "continuation" : "start"} data-mine={mine || undefined} data-last={index === messages.length - 1 || undefined} className="message">
+            {previousDay !== time.dayKey && <p className="message-day">{time.day}</p>}
+            <div onAnimationEnd={event => { if (event.target === event.currentTarget) animatedMessages.add(message.id) }} className={`message-line ${arriving ? `message-enter ${mine ? "origin-bottom-right" : "origin-bottom-left"}` : ""}`}>
+              {selectedMessages !== null && canShareMessage(message) && <label className="message-check"><input type="checkbox" aria-label={`Select message ${message.id}`} checked={selectedMessages.includes(message.id)} disabled={!selectedMessages.includes(message.id) && selectedMessages.length >= MAX_SHARED_MESSAGES} onChange={() => setSelectedMessages(current => toggleSharedSelection(current || [], message.id))} /></label>}
+              {isGroup && !mine && <span aria-hidden="true" className="message-avatar">{!continuesNext && <IdentityIcon pubKey={message.senderPubKey} name={displayName(message.senderPubKey)} size={32} />}</span>}
+              <div className="bubble" data-kind={kind} data-joined-top={continuesRun || undefined} data-joined-bottom={continuesNext || undefined} data-tail={(!continuesNext && !(kind === "media" && !message.content)) || undefined} data-found={activeMatch === message.id || highlightedId === message.id || undefined}>
+                {isGroup && !mine && !continuesRun ? <SenderName pub={message.senderPubKey} name={displayName(message.senderPubKey)} /> : <span className="sr-only">{displayName(message.senderPubKey)}:</span>}
+                {!message.private && message.replyTo && <ReplyQuote name={quoted ? displayName(quoted.senderPubKey) : ""} text={quoted ? displaySummary(quoted) : ""} available={!!quoted} onJump={() => { if (quoted) jumpToMessage(quoted.id) }} />}
                 {!message.private && message.attachment && attachmentView(message)}
+                {message.private ? <SecretMessage content={message.content} expiresAt={message.expiresAt || 0} secret={message.secret} /> : message.shared ? <SharedMessageBundle bundle={message.shared} /> : null}
                 {!message.private && message.poll && <PollCard question={message.poll.question} options={message.poll.options.map((text, i) => ({ id: String(i), text }))} votes={Object.fromEntries(Object.entries(message.poll.votes).map(([pub, option]) => [pub, String(option)]))} myPub={myPub} disabled={!usable} onVote={option => messaging.vote(conversationId, message.id, Number(option))} />}
-                {!message.private && !!message.mentions?.length && <p className="mt-1 text-xs opacity-65">Mentioned: {message.mentions.map(displayName).join(", ")}</p>}
+                {!!message.mentions?.length && !message.private && <p className={loose.length ? "bubble-note" : "sr-only"}>Mentioned: {message.mentions.map(displayName).join(", ")}</p>}
+                {!message.private && !message.shared && !message.poll && message.content
+                  ? <BubbleText content={[message.content, searchTerm, !!showMetadata, message.delivery, message.pinned, message.editedAt].join("\n")}><RichMessage text={message.content} highlight={searchTerm} mentions={message.mentions} displayName={displayName} />{meta}</BubbleText> : meta}
               </div>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild><button type="button" aria-label="Message actions" title="Message actions" className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/message:opacity-100 data-[state=open]:bg-muted data-[state=open]:opacity-100 [@media(pointer:coarse)]:opacity-60"><MoreHorizontal className="size-4" /></button></DropdownMenuTrigger>
-                <DropdownMenuContent align={mine ? "end" : "start"} onCloseAutoFocus={event => {
-                  const action = afterMessageMenuClose.current
-                  if (action) { event.preventDefault(); afterMessageMenuClose.current = null; action() }
-                }}>
-                  <div className="px-2 py-1.5 text-xs text-muted-foreground"><time dateTime={time.iso}>{time.full}</time></div>
-                  {!message.secret && <DropdownMenuItem className="min-h-11" onSelect={async () => { if (message.private && (!message.expiresAt || Date.now() >= message.expiresAt)) return; try { await navigator.clipboard.writeText(message.private ? message.content : messageSummary(message)); clearTimeout(copyTimer.current); setCopiedMessage(message.id); setAnnouncement("Message copied."); copyTimer.current = setTimeout(() => setCopiedMessage(""), 2500) } catch { setSendError("Clipboard access was blocked. Select the message text to copy it.") } }}>{copiedMessage === message.id ? <Check /> : <Copy />}{copiedMessage === message.id ? "Copied" : "Copy"}</DropdownMenuItem>}
-                  {!message.private && !privateMode && !directOnly && message.route !== "direct-only" && <DropdownMenuItem className="min-h-11" disabled={!usable} onSelect={() => { afterMessageMenuClose.current = () => { setReplyTo(message.id); input.current?.focus() } }}><Reply />Reply</DropdownMenuItem>}
-                  {!message.private && !privateMode && !directOnly && message.route !== "direct-only" && mine && !!message.content && !message.attachment && !message.poll && !message.shared && <DropdownMenuItem className="min-h-11" disabled={!usable || actionBusy} onSelect={() => { afterMessageMenuClose.current = () => setEditing(message) }}><Pencil />Edit</DropdownMenuItem>}
-                  {!message.private && <DropdownMenuItem className="min-h-11" disabled={!usable || actionBusy} onSelect={() => void act(() => messaging.pinMessage(conversationId, message.id, !message.pinned), message.pinned ? "Message unpinned." : "Message pinned.")}>{message.pinned ? <PinOff /> : <Pin />}{message.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>}
-                  {!message.secret && <DropdownMenuSeparator />}
-                  <DropdownMenuItem className="min-h-11" variant="destructive" disabled={!ready || sending || deleting} onSelect={() => { afterMessageMenuClose.current = () => { deleteMessageMenu.current = messageNodes.current.get(message.id)?.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]') ?? null; setDeleteError(""); setDeleteTarget(message) } }}><Trash2 />Delete for me…</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <MessageActions align={mine ? "end" : "start"} onReply={canReply && usable ? () => { setReplyTo(message.id); input.current?.focus() } : undefined} onCloseAutoFocus={event => {
+                const action = afterMessageMenuClose.current
+                if (action) { event.preventDefault(); afterMessageMenuClose.current = null; action() }
+              }}>
+                <div className="px-2.5 py-1.5 text-[13px] text-muted-foreground"><time dateTime={time.iso}>{time.full}</time></div>
+                {canReply && <DropdownMenuItem disabled={!usable} onSelect={() => { afterMessageMenuClose.current = () => { setReplyTo(message.id); input.current?.focus() } }}><Reply />Reply</DropdownMenuItem>}
+                {!message.secret && <DropdownMenuItem onSelect={async () => { if (message.private && (!message.expiresAt || Date.now() >= message.expiresAt)) return; try { await navigator.clipboard.writeText(message.private ? message.content : messageSummary(message)); clearTimeout(copyTimer.current); setCopiedMessage(message.id); setAnnouncement("Message copied."); copyTimer.current = setTimeout(() => setCopiedMessage(""), 2500) } catch { setSendError("Clipboard access was blocked. Select the message text to copy it.") } }}>{copiedMessage === message.id ? <Check /> : <Copy />}{copiedMessage === message.id ? "Copied" : "Copy"}</DropdownMenuItem>}
+                {!message.secret && !!message.content && !message.shared && !message.poll && <DropdownMenuItem className="touch-only" onSelect={() => { afterMessageMenuClose.current = () => selectMessageText(messageNodes.current.get(message.id)) }}><TextFormat />Select text</DropdownMenuItem>}
+                {canReply && mine && !!message.content && !message.attachment && !message.poll && !message.shared && <DropdownMenuItem disabled={!usable || actionBusy} onSelect={() => { afterMessageMenuClose.current = () => setEditing(message) }}><Pencil />Edit</DropdownMenuItem>}
+                {!message.private && <DropdownMenuItem disabled={!usable || actionBusy} onSelect={() => void act(() => messaging.pinMessage(conversationId, message.id, !message.pinned), message.pinned ? "Message unpinned." : "Message pinned.")}>{message.pinned ? <PinOff /> : <Pin />}{message.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>}
+                {!message.secret && <DropdownMenuSeparator />}
+                <DropdownMenuItem variant="destructive" disabled={!ready || sending || deleting} onSelect={() => { afterMessageMenuClose.current = () => { deleteMessageMenu.current = messageNodes.current.get(message.id)?.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]') ?? null; setDeleteError(""); setDeleteTarget(message) } }}><Trash2 />Delete for me…</DropdownMenuItem>
+              </MessageActions>
             </div>
-            <div className={showMetadata ? `mt-1 flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums text-[11px] leading-4 text-muted-foreground ${mine ? "pr-1" : "pl-1"}` : "sr-only"}><time title={time.full} dateTime={time.iso}>{time.time}</time>{!message.private && message.editedAt && <span title={`Edited ${new Date(message.editedAt).toLocaleString()}`}>edited</span>}{!message.private && message.pinned && <Pin aria-label="Pinned message" className="size-3 text-primary" />}
-              {mine && (isSelf ? <span className="flex items-center gap-1"><Check className="size-3" />Saved</span> : message.delivery === "failed" ? <button type="button" disabled={sending || !ready} title={message.error} className="flex min-h-7 items-center gap-1 rounded px-1 text-destructive hover:text-destructive disabled:opacity-50" onClick={() => void retryFailed([message])}><RotateCw className={`size-3 ${retrying === message.id ? "animate-spin" : ""}`} />{retrying === message.id ? "Retrying" : "Failed · Retry"}</button> : <span className="flex items-center gap-1" title={isGroup ? "Sender submission state. Group reads are not shared." : message.delivery === "sent" ? "Accepted by the encrypted relay; no recipient receipt yet." : message.delivery === "delivered" ? `Received by ${message.deliveredTo.length || 1} recipient(s).` : message.delivery === "read" ? `Read by ${message.readBy.length || 1} recipient(s).` : "Waiting to reach the relay."}>{message.delivery === "pending" ? <Loader2 className="size-3 animate-spin" /> : message.delivery === "read" || message.delivery === "delivered" ? <CheckCheck className={`size-3 ${message.delivery === "read" ? "text-primary" : ""}`} /> : <Check className="size-3" />}{({ pending: "Queued", sent: "Sent", delivered: "Delivered", read: "Read", received: "Received", failed: "Failed" })[message.delivery]}</span>)}
-            </div>
-            {mine && message.delivery === "failed" && message.error && message.error !== deliveryError && message.error !== sendError && <p className="mt-1 max-w-[94%] text-xs text-destructive [overflow-wrap:anywhere] sm:max-w-[min(85%,75ch)]">{message.error}</p>}
-          </div></div>
+            {mine && !isSelf && message.delivery === "failed" && <button type="button" disabled={sending || !ready} title={message.error} className="message-retry" onClick={() => void retryFailed([message])}><RotateCw className={retrying === message.id ? "animate-spin" : ""} />{retrying === message.id ? "Retrying" : "Failed · Retry"}</button>}
+            {mine && message.delivery === "failed" && message.error && message.error !== deliveryError && message.error !== sendError && <p className="message-error">{message.error}</p>}
+          </div>
         }
     } />
-    {(awayFromBottom || unseen > 0) && <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-4"><Button variant="outline" size="sm" className={`pointer-events-auto h-9 rounded-full border-border/80 bg-popover/95 shadow-[var(--float-shadow)] backdrop-blur animate-in fade-in zoom-in-95 slide-in-from-bottom-2 hover:bg-popover ${unseen ? "border-primary/40 text-primary" : ""}`} onClick={jumpToLatest}><ArrowDown className="size-4" /><span aria-live="polite">{unseen ? `${unseen} new message${unseen === 1 ? "" : "s"}` : "Jump to latest"}</span></Button></div>}
+    {(awayFromBottom || unseen > 0) && <button type="button" className="thread-jump" title="Jump to latest" onClick={jumpToLatest}><ArrowDown />{unseen > 0 && <span aria-hidden="true" className="count-badge">{unseen > 99 ? "99+" : unseen}</span>}<span className="sr-only" aria-live="polite">{unseen ? `${unseen} new message${unseen === 1 ? "" : "s"}` : "Jump to latest"}</span></button>}
     </div>
-    <footer className="chat-composer chat-bottom min-w-0 shrink-0 bg-background px-2 pt-1 sm:px-5">
-      {ready && unavailableGroup && <p className="mx-auto mb-2 max-w-4xl text-sm text-muted-foreground">This group has no saved conversation on this device. A new group message may make it available again.</p>}
-      {leftGroup && <p className="mx-auto mb-2 max-w-4xl text-sm text-muted-foreground">{closedGroup ? "This group is closed. Saved messages are still available." : "You are no longer a member of this group. Your saved conversation is still available."}</p>}
-      {membershipUpdating && <p className="mx-auto mb-2 max-w-4xl text-sm text-muted-foreground">Updating group membership before sending more messages…</p>}
-      {(unconfirmed.length > 1 || batchProgress) && <div className="mx-auto mb-2 flex max-w-4xl flex-wrap items-center justify-between gap-2 text-xs text-destructive"><span role="status">{batchProgress ? `Retrying ${batchProgress.current} of ${batchProgress.total}…` : `${unconfirmed.length} messages need another attempt.`}</span><Button type="button" size="sm" variant="outline" disabled={!ready || sending} onClick={() => void retryFailed(unconfirmed, true)}><RotateCw className={`size-3 ${batchProgress ? "animate-spin" : ""}`} />{batchProgress ? "Retrying…" : "Retry failed messages"}</Button></div>}
-      <div className="mx-auto max-w-4xl">
-        {!privateMode && replyTo && <div className="mb-2 flex items-center gap-2.5 rounded-xl border border-border/70 bg-card/80 py-1.5 pl-3 pr-1 text-xs animate-in fade-in slide-in-from-bottom-1"><Reply className="size-4 shrink-0 text-primary" /><span className="min-w-0 flex-1"><span className="block text-primary">Replying to {byId.get(replyTo) ? displayName(byId.get(replyTo)!.senderPubKey) : "message"}</span><span className="block truncate text-muted-foreground">{byId.get(replyTo) ? displaySummary(byId.get(replyTo)!) : "Original message"}</span></span><Button variant="ghost" size="icon" className="size-8 rounded-full" aria-label="Cancel reply" onClick={() => setReplyTo(undefined)}><X className="size-4" /></Button></div>}
+    <footer className="chat-composer">
+      <div className="composer">
+      {ready && unavailableGroup && <p className="composer-note">This group has no saved conversation on this device. A new group message may make it available again.</p>}
+      {leftGroup && <p className="composer-note">{closedGroup ? "This group is closed. Saved messages are still available." : "You are no longer a member of this group. Your saved conversation is still available."}</p>}
+      {membershipUpdating && <p className="composer-note">Updating group membership before sending more messages…</p>}
+      {request && !blocked && <div className="composer-card"><p>{isGroup ? conversation?.invitation ? `Invitation from ${displayName(conversation.invitation.invitation.admin)} · ${conversation.invitation.memberCount} current members. You receive no group messages until you accept.` : "Ask the administrator for a fresh invitation to join this group." : "This person is not in your accepted conversations."} Accept to reply.</p><div className="composer-card-actions"><Button disabled={actionBusy || (isGroup && !conversation?.invitation) || conversation?.invitationStatus === "joining"} onClick={() => void act(async () => { await messaging.acceptRequest(conversationId); if (!isGroup) await messaging.setProfileSharing(conversationId, requestSharing) })}>{conversation?.invitationStatus === "joining" ? "Waiting for administrator…" : "Accept"}</Button>{conversation?.invitation && conversation.invitationStatus !== "joining" && <Button variant="outline" disabled={actionBusy} onClick={() => void act(() => messaging.declineGroupInvitation(conversationId))}>Decline</Button>}{!isGroup && <Button variant="outline" disabled={actionBusy} onClick={() => void act(() => messaging.blockContact(conversationId))}>Block</Button>}</div>{!isGroup && <div className="composer-card-sharing"><ProfileSharingFields owner={myPub} values={messaging.profile.values} selected={requestSharing} onChange={setRequestSharing} disabled={actionBusy} /></div>}</div>}
+      {blocked && <div className="composer-card"><p>{isGroup ? "This group’s administrator is blocked." : "This person is blocked."}</p><Button variant="outline" disabled={actionBusy || (isGroup && !group)} onClick={() => void act(() => messaging.blockContact(isGroup ? group!.admin : conversationId, false))}>Unblock</Button></div>}
+      {(unconfirmed.length > 1 || batchProgress) && <div className="composer-note text-destructive"><span role="status">{batchProgress ? `Retrying ${batchProgress.current} of ${batchProgress.total}…` : `${unconfirmed.length} messages need another attempt.`}</span><Button type="button" size="sm" variant="ghost" disabled={!ready || sending} onClick={() => void retryFailed(unconfirmed, true)}><RotateCw className={batchProgress ? "animate-spin" : ""} />{batchProgress ? "Retrying…" : "Retry failed messages"}</Button></div>}
         <form aria-label="Message composer" onSubmit={event => { event.preventDefault(); if (event.target === event.currentTarget) void submit() }}>
-          <div className="rounded-[1.5rem] border border-border/80 bg-card p-1.5 shadow-[0_2px_8px_color-mix(in_srgb,var(--foreground)_4%,transparent)] transition-[border-color,box-shadow] duration-200 focus-within:border-primary/45 focus-within:ring-4 focus-within:ring-primary/10">
-            {directOnly ? <>{messageInput}<p className="py-1 text-[11px] text-muted-foreground">Direct text only here · Use Send direct file above for files up to 2 MiB</p></> : privateMode ? <>{messageInput}<div id="message-tools" className={`${toolsOpen ? "flex" : "hidden"} flex-wrap items-center justify-between gap-2 py-1`}><Button type="button" variant="ghost" size="sm" disabled={!usable || sending || !privateAvailability.available} onClick={() => setSecretOpen(true)}><KeyRound className="size-4" />Share access key</Button><span className="text-[11px] text-muted-foreground">Plain text only · No files or polls</span></div></> : <AttachmentComposer key={`${myPub}:${conversationId}`} scopeKey={`${myPub}:${conversationId}`} composerRef={attachmentComposer} onStateChange={setAttachmentState} owner={myPub} maxFileBytes={attachmentFileLimit(group)} toolbarVisible={toolsOpen} toolbarId="message-tools" extraActions={<>
-          {summaryAvailability.available && <Button type="button" variant="ghost" size="sm" disabled={!usable || sending} onClick={openSummary}><Sparkles className="size-4" />Summarize</Button>}
+          <div className="composer-field" data-disabled={!usable || undefined}>
+            {!privateMode && replyTo && <div className="composer-reply"><Reply aria-hidden="true" /><p><span>Replying to {!byId.get(replyTo) ? "message" : byId.get(replyTo)!.senderPubKey === myPub ? "yourself" : displayName(byId.get(replyTo)!.senderPubKey)}</span><span>{byId.get(replyTo) ? displaySummary(byId.get(replyTo)!) : "Original message"}</span></p><button type="button" className="tray-action" aria-label="Cancel reply" title="Cancel reply" onClick={() => { setReplyTo(undefined); input.current?.focus() }}><X /></button></div>}
+            {directOnly ? <>{messageInput}<p className="composer-hint">Direct text only here. Use Send direct file above for files up to 2 MiB.</p></> : privateMode ? <>{messageInput}<ToolMenu id="message-tools" open={toolsOpen} onClose={() => setToolsOpen(false)}><button type="button" className="tool" aria-label="Share access key" disabled={!usable || sending || !privateAvailability.available} onClick={() => setSecretOpen(true)}><KeyRound /><span>Share access key</span></button><p className="tool-settings">Private messages are plain text only: no files or polls.</p></ToolMenu></> : <AttachmentComposer key={`${myPub}:${conversationId}`} scopeKey={`${myPub}:${conversationId}`} composerRef={attachmentComposer} onStateChange={setAttachmentState} owner={myPub} maxFileBytes={attachmentFileLimit(group)} toolbarVisible={toolsOpen} toolbarId="message-tools" onToolbarClose={() => setToolsOpen(false)} voiceTool={!!content.trim()} extraActions={<>
+          <button type="button" className="tool" disabled={!usable} onClick={() => setPollOpen(true)}><BarChart3 /><span>Poll</span></button>
+          {!isSelf && <button type="button" className="tool" disabled={!usable} onClick={() => { setMentionQuery(findMentionQuery(content, input.current?.selectionStart ?? content.length, input.current?.selectionEnd ?? content.length)); setMentionIndex(0); setMentionOpen(!mentionOpen); if (!mentionOpen) requestAnimationFrame(() => document.getElementById("message-mention-0")?.focus()); else input.current?.focus() }}><AtSign /><span>Mention</span></button>}
           <MessageFormattingTools key={`format:${myPub}:${conversationId}`} content={content} inputRef={input} disabled={!usable || sending || !draftReady} onInsert={insertFormatting} />
-          {canUsePrivate && <Button type="button" variant="ghost" size="sm" disabled={!usable || sending || !privateAvailability.available} onClick={() => setSecretOpen(true)}><KeyRound className="size-4" /><span className="hidden sm:inline">Access key</span><span className="sr-only sm:hidden">Share access key</span></Button>}
-          <Button type="button" variant="ghost" size="sm" disabled={!usable} onClick={() => setPollOpen(true)}><BarChart3 className="size-4" />Poll</Button>
-          {!isSelf && <Button type="button" variant="ghost" size="sm" disabled={!usable} aria-expanded={mentionOpen} onClick={() => { setMentionQuery(findMentionQuery(content, input.current?.selectionStart ?? content.length, input.current?.selectionEnd ?? content.length)); setMentionIndex(0); setMentionOpen(!mentionOpen); if (!mentionOpen) requestAnimationFrame(() => document.getElementById("message-mention-0")?.focus()); else input.current?.focus() }}><AtSign className="size-4" />Mention</Button>}
+          {canUsePrivate && privateAvailability.available && <button type="button" className="tool" aria-label="Share access key" disabled={!usable || sending} onClick={() => setSecretOpen(true)}><KeyRound /><span>Access key</span></button>}
+          {summaryAvailability.available && <button type="button" className="tool" disabled={!usable || sending} onClick={openSummary}><Sparkles /><span>Summarize</span></button>}
         </>} captureRef={chatRoot} pasteRef={input} disabled={!usable || !draftReady} onSelectGif={url => {
           if (!usable || sending || !draftReady) return
           const next = content.trim() ? `${content}\n${url}` : url
@@ -632,7 +677,6 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
         }} onDiscard={prepared => prepared.discard()} onSend={async (file, kind, onProgress, caption) => { const scope = actionScope.current; const id = await sendAttachment(messaging.sendEvent, conversationId, file, kind, onProgress, caption ? replyTo : undefined, group, caption); if (actionScope.current === scope) jumpToLatest(); return id }}>{messageInput}</AttachmentComposer>}
           </div>
         </form>
-        {!privateMode && <MessageFormattingPreview content={content} />}
         {!privateMode && mentionOpen && <div id="message-mention-options" role="listbox" aria-label="Mention suggestions" onKeyDown={event => {
           if (event.key === "Escape") { event.preventDefault(); setMentionOpen(false); input.current?.focus() }
           if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) && mentionCandidates.length) {
@@ -641,12 +685,14 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
             const next = event.key === "Home" ? 0 : event.key === "End" ? mentionCandidates.length - 1 : (current + (event.key === "ArrowDown" ? 1 : mentionCandidates.length - 1)) % mentionCandidates.length
             setMentionIndex(next); document.getElementById(`message-mention-${next}`)?.focus()
           }
-        }} className="mb-2 max-h-48 overflow-y-auto rounded-xl border border-border/70 bg-popover p-1 text-sm shadow-[var(--float-shadow)]">
-          {mentionCandidates.map((pub, index) => <button type="button" role="option" id={`message-mention-${index}`} aria-selected={index === selectedMentionIndex} key={pub} onPointerDown={event => event.preventDefault()} onClick={() => chooseMention(pub)} className={`flex w-full items-center justify-between gap-3 min-w-0 rounded-lg px-3 py-2 text-left ${index === selectedMentionIndex ? "bg-primary/15 text-primary" : "text-foreground hover:bg-muted"}`}><span className="min-w-0 flex-1 truncate">@{displayName(pub)}</span><span className="shrink-0 font-mono text-xs text-muted-foreground">{shortAddress(pub)}</span></button>)}
-          {!mentionCandidates.length && <p className="px-3 py-2 text-xs text-muted-foreground">{mentionQuery?.query ? "No matching members." : "Everyone is already mentioned."}</p>}
+        }} className="mention-list">
+          {mentionCandidates.map((pub, index) => <button type="button" role="option" id={`message-mention-${index}`} aria-selected={index === selectedMentionIndex} key={pub} onPointerDown={event => event.preventDefault()} onClick={() => chooseMention(pub)} ><IdentityIcon pubKey={pub} name={displayName(pub)} size={28} /><span>@{displayName(pub)}</span><span>{shortAddress(pub)}</span></button>)}
+          {!mentionCandidates.length && <p>{mentionQuery?.query ? "No matching members." : "Everyone is already mentioned."}</p>}
         </div>}
-        {mentions.length > 0 && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">{mentions.map(pub => <button type="button" key={pub} aria-label={`Remove mention of ${displayName(pub)}`} disabled={busy} onClick={() => removeMention(pub)} className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2.5 py-1 text-primary hover:bg-primary/20">@{displayName(pub)}<X className="size-3" /></button>)}</div>}
-        <div className={toolsOpen || (!privateMode && !draftSaved) ? "mt-1 flex flex-wrap justify-between gap-1 text-[11px] text-muted-foreground" : "sr-only"}><span className="hidden sm:inline">Enter to send · Shift + Enter for a new line · Math and Code in message tools</span><span className={!privateMode && !draftSaved ? "text-destructive" : ""}>{privateMode ? "Private draft stays only in this tab" : !draftSaved ? draftIssue === "read" ? "Saved draft could not be loaded" : draftIssue === "clear" ? "Sent text is waiting to be cleared from storage" : "Draft is only in this tab · Do not close it" : content ? "Draft saved on this browser" : "History saved on this browser"}</span></div>{!privateMode && !draftSaved && <Button type="button" size="sm" variant="ghost" onClick={retryDraftSave}>{draftIssue === "read" ? "Try loading draft again" : draftIssue === "clear" ? "Retry draft cleanup" : "Try saving draft again"}</Button>}{content.length > MAX_MESSAGE_LENGTH - 1000 && <p className="mt-1 text-right text-xs text-muted-foreground">{content.length.toLocaleString()} / {MAX_MESSAGE_LENGTH.toLocaleString()}</p>}
+        {!privateMode && <MessageFormattingPreview content={content} />}
+        {mentions.length > 0 && <div className="composer-mentions">{mentions.map(pub => <button type="button" key={pub} aria-label={`Remove mention of ${displayName(pub)}`} title="Remove mention" disabled={busy} onClick={() => removeMention(pub)}>@{displayName(pub)}<X /></button>)}</div>}
+        <div className={!privateMode && !draftSaved ? "composer-note text-destructive" : "sr-only"}><span>{privateMode ? "Private draft stays only in this tab" : !draftSaved ? draftIssue === "read" ? "Saved draft could not be loaded" : draftIssue === "clear" ? "Sent text is waiting to be cleared from storage" : "Draft is only in this tab · Do not close it" : content ? "Draft saved on this browser" : "History saved on this browser"}</span>{!privateMode && !draftSaved && <Button type="button" size="sm" variant="ghost" onClick={retryDraftSave}>{draftIssue === "read" ? "Try loading draft again" : draftIssue === "clear" ? "Retry draft cleanup" : "Try saving draft again"}</Button>}</div>
+        {content.length > MAX_MESSAGE_LENGTH - 1000 && <p className="composer-count">{content.length.toLocaleString()} / {MAX_MESSAGE_LENGTH.toLocaleString()}</p>}
       </div>
     </footer>
     {canUsePrivate && <PrivateChatControls key={`private:${myPub}:${conversationId}`} open={privateOpen} onOpenChange={setPrivateOpen} ttlSeconds={privateTtlSeconds} disabled={!usable || sending} pluginEnabled={!!privatePlugin?.enabled} available={privateAvailability.available} availabilityReason={privateAvailability.reason} onCheckPeer={() => messaging.refreshPeerCapabilities(conversationId)} onManagePlugins={() => { setPrivateOpen(false); setPluginsOpen(true) }} onSetMode={seconds => messaging.setPrivateMode(conversationId, seconds)} onDestroy={async () => { await messaging.destroyPrivateHistory(conversationId); setAnnouncement("Private history destroyed here. The other person’s updated app will remove it when it receives the request.") }} />}
@@ -672,18 +718,26 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
         <DialogFooter><Button ref={cancelDelete} variant="outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>Cancel</Button><Button variant="destructive" disabled={deleting} onClick={() => void deleteSelectedMessage()}>{deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}Delete for me</Button></DialogFooter>
       </DialogContent>
     </Dialog>
-    <Dialog open={infoOpen} onOpenChange={setInfoOpen}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>{title}</DialogTitle><DialogDescription>Conversation settings and everything shared here.</DialogDescription></DialogHeader><div role="tablist" aria-label="Conversation details" className="grid grid-cols-4 gap-1 rounded-xl bg-muted/60 p-1">{([['settings', 'Settings'], ['files', 'Files'], ['links', 'Links'], ['pins', 'Pinned']] as const).map(([tab, label]) => <button key={tab} type="button" id={`details-tab-${tab}`} role="tab" aria-selected={infoTab === tab} tabIndex={infoTab === tab ? 0 : -1} aria-controls={`details-panel-${tab}`} onKeyDown={event => { const tabs = ["settings", "files", "links", "pins"] as const; const index = tabs.indexOf(tab); const next = event.key === "ArrowRight" ? tabs[(index + 1) % tabs.length] : event.key === "ArrowLeft" ? tabs[(index + tabs.length - 1) % tabs.length] : event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[tabs.length - 1] : null; if (next) { event.preventDefault(); setInfoTab(next); document.getElementById(`details-tab-${next}`)?.focus() } }} onClick={() => setInfoTab(tab)} className={`rounded-lg px-2 py-1.5 text-sm font-medium transition-colors ${infoTab === tab ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}>{label}</button>)}</div><div role="tabpanel" id={`details-panel-${infoTab}`} aria-labelledby={`details-tab-${infoTab}`} className="min-h-32 space-y-4">
-      {infoTab === "files" && (files.length ? [...files].reverse().map(message => <div key={message.id} className="space-y-2 rounded-xl border border-border/70 p-3">{attachmentView(message)}<button type="button" className="text-xs text-primary hover:underline" onClick={() => openMessageFromInfo(message.id)}>View message · {new Date(message.timestamp).toLocaleDateString()}</button></div>) : <p className="py-8 text-center text-sm text-muted-foreground">Files and voice messages will appear here.</p>)}
-      {infoTab === "links" && (sharedLinks.length ? sharedLinks.map(({ url, message }, index) => <div key={`${message.id}:${index}`} className="space-y-2 rounded-xl border border-border/70 p-3"><a href={url} target="_blank" rel="noopener noreferrer" className="flex items-start gap-2 break-all text-sm text-primary hover:underline"><ExternalLink className="mt-0.5 size-4 shrink-0" />{url}</a><button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => openMessageFromInfo(message.id)}>View message · {displayName(message.senderPubKey)}</button></div>) : <p className="py-8 text-center text-sm text-muted-foreground">Links from this conversation will appear here.</p>)}
-      {infoTab === "pins" && (pinned.length ? [...pinned].reverse().map(message => <div key={message.id} className="rounded-xl border border-border/70 p-3"><button type="button" className="w-full text-left" onClick={() => openMessageFromInfo(message.id)}><span className="text-xs text-primary">{displayName(message.senderPubKey)}</span><p className="mt-1 line-clamp-4 whitespace-pre-wrap break-words text-sm text-foreground">{displaySummary(message)}</p><span className="mt-2 block text-xs text-muted-foreground">Jump to message</span></button><Button size="sm" variant="ghost" disabled={!usable || actionBusy} onClick={() => void act(() => messaging.pinMessage(conversationId, message.id, false))}><PinOff className="size-3" />Unpin</Button></div>) : <p className="py-8 text-center text-sm text-muted-foreground">Pin a message to find it quickly here.</p>)}
-      {infoTab === "settings" && <>
-        <Button variant="outline" onClick={() => { setInfoOpen(false); setPluginsOpen(true) }}><Puzzle className="size-4" />Manage plugins</Button>
-        {!isSelf && <div className="space-y-2"><Label htmlFor="conversation-notifications" className="flex items-center gap-2"><Bell className="size-4" />Notifications</Label><select id="conversation-notifications" value={notificationMode} disabled={actionBusy} onChange={event => void act(() => messaging.setNotificationMode(conversationId, event.target.value as NotificationMode))} className="h-10 w-full rounded-lg border border-border bg-card px-3 text-sm"><option value="all">All messages</option><option value="mentions">Mentions only</option><option value="muted">Muted</option></select><p className="text-xs leading-relaxed text-muted-foreground">Browser notifications work while Serotine is open. Enable them in the inbox settings.</p></div>}
-        {isGroup && group && conversation && <GroupSettings groupName={group.name} members={activeMembers.map(pub => ({ pub, label: displayName(pub) }))} candidates={contacts.filter(contact => !activeMembers.includes(contact.pub)).map(contact => ({ pub: contact.pub, label: contact.alias || shortAddress(contact.pub) }))} canManage={group.admin === myPub && !membershipUpdating} left={leftGroup} ownerPub={group.admin} myPub={myPub} onRename={name => messaging.updateGroup(conversationId, { name })} onAdd={async pub => { const address = await parseContactCode(pub); if (activeMembers.includes(address)) throw new Error("This person is already in the group."); await messaging.updateGroup(conversationId, { members: [...activeMembers, address] }) }} onRemove={pub => messaging.updateGroup(conversationId, { members: activeMembers.filter(member => member !== pub) })} onLeave={() => messaging.leaveGroup(conversationId)} onDissolve={() => messaging.dissolveGroup(conversationId)} pendingInvitations={messaging.getPendingGroupInvitations(conversationId).map(item => ({ id: item.invitation.id, label: displayName(item.invitation.invitee) }))} onRevoke={id => messaging.revokeGroupInvitation(conversationId, id)} />}
-        {!isGroup && <div className="space-y-2"><p className="text-sm font-medium">{isSelf ? "Your address" : "Contact address"}</p><QrCodeCard value={conversationId} title={isSelf ? "Your address QR code" : "Contact address QR code"} /><details className="text-xs text-muted-foreground"><summary className="cursor-pointer">View full public address</summary><p className="mt-2 select-all break-all rounded-xl bg-muted/60 p-3 font-mono text-xs text-muted-foreground">{conversationId}</p></details></div>}
-        {!isGroup && !isSelf && <div className="border-t border-border pt-4"><Button variant="outline" className="text-destructive" disabled={actionBusy} onClick={() => void act(() => messaging.blockContact(conversationId, !blocked))}><Ban className="size-4" />{blocked ? "Unblock contact" : "Block contact"}</Button><p className="mt-2 text-xs text-muted-foreground">Blocking stops new direct messages from this address.</p></div>}
-        {isSelf && <p className="text-sm leading-relaxed text-muted-foreground">This is a conversation with your own address. Send messages, files and links here to keep them together.</p>}
-      </>}
-    </div>{sendError && <p role="alert" className="text-sm text-destructive">{sendError}</p>}</DialogContent></Dialog>
+    <Dialog open={infoOpen} onOpenChange={setInfoOpen}><DialogContent className="details max-h-[90dvh] overflow-y-auto">
+      <DialogHeader>
+        {isSelf ? <NoteAvatar size={72} /> : isGroup ? <GroupAvatar members={activeMembers.filter(pub => pub !== myPub)} displayName={displayName} size={72} /> : <IdentityIcon pubKey={conversationId} name={title} size={72} />}
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>{conversationStatus}</DialogDescription>
+      </DialogHeader>
+      <div role="tablist" aria-label="Conversation details" className="segmented">{([['settings', 'Settings'], ['files', 'Files'], ['links', 'Links'], ['pins', 'Pinned']] as const).map(([tab, label]) => <button key={tab} type="button" id={`details-tab-${tab}`} role="tab" aria-selected={infoTab === tab} tabIndex={infoTab === tab ? 0 : -1} aria-controls={`details-panel-${tab}`} onKeyDown={event => { const tabs = ["settings", "files", "links", "pins"] as const; const index = tabs.indexOf(tab); const next = event.key === "ArrowRight" ? tabs[(index + 1) % tabs.length] : event.key === "ArrowLeft" ? tabs[(index + tabs.length - 1) % tabs.length] : event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[tabs.length - 1] : null; if (next) { event.preventDefault(); setInfoTab(next); document.getElementById(`details-tab-${next}`)?.focus() } }} onClick={() => setInfoTab(tab)}>{label}</button>)}</div>
+      <div role="tabpanel" id={`details-panel-${infoTab}`} aria-labelledby={`details-tab-${infoTab}`} className="details-panel" data-tab={infoTab}>
+        {infoTab === "files" && (files.length ? [...files].reverse().map(message => <div key={message.id} className="details-item">{attachmentView(message)}<button type="button" className="details-jump" onClick={() => openMessageFromInfo(message.id)}>View message · {new Date(message.timestamp).toLocaleDateString()}</button></div>) : <p className="details-empty">Files and voice messages will appear here.</p>)}
+        {infoTab === "links" && (sharedLinks.length ? sharedLinks.map(({ url, message }, index) => <div key={`${message.id}:${index}`} className="details-item"><a href={url} target="_blank" rel="noopener noreferrer">{url}</a><button type="button" className="details-jump" onClick={() => openMessageFromInfo(message.id)}>View message · {displayName(message.senderPubKey)}</button></div>) : <p className="details-empty">Links from this conversation will appear here.</p>)}
+        {infoTab === "pins" && (pinned.length ? [...pinned].reverse().map(message => <div key={message.id} className="details-item details-pin"><button type="button" title="Jump to message" onClick={() => openMessageFromInfo(message.id)}><b>{displayName(message.senderPubKey)}</b><span className="line-clamp-4">{displaySummary(message)}</span></button><Button size="sm" variant="ghost" disabled={!usable || actionBusy} onClick={() => void act(() => messaging.pinMessage(conversationId, message.id, false))}><PinOff className="size-4" />Unpin</Button></div>) : <p className="details-empty">Pin a message to find it quickly here.</p>)}
+        {infoTab === "settings" && <>
+          {!isSelf && <div className="details-row"><Bell /><label htmlFor="conversation-notifications">Notifications</label><select id="conversation-notifications" value={notificationMode} disabled={actionBusy} onChange={event => void act(() => messaging.setNotificationMode(conversationId, event.target.value as NotificationMode))}><option value="all">All messages</option><option value="mentions">Mentions only</option><option value="muted">Muted</option></select></div>}
+          <button type="button" className="details-row" onClick={() => { setInfoOpen(false); setPluginsOpen(true) }}><Puzzle /><span>Manage plugins</span></button>
+          {!isGroup && !isSelf && <button type="button" className="details-row text-destructive" disabled={actionBusy} title="Blocking stops new direct messages from this address" onClick={() => void act(() => messaging.blockContact(conversationId, !blocked))}><Ban /><span>{blocked ? "Unblock contact" : "Block contact"}</span></button>}
+          {isGroup && group && conversation && <GroupSettings groupName={group.name} members={activeMembers.map(pub => ({ pub, label: displayName(pub) }))} candidates={contacts.filter(contact => !activeMembers.includes(contact.pub)).map(contact => ({ pub: contact.pub, label: contact.alias || shortAddress(contact.pub) }))} canManage={group.admin === myPub && !membershipUpdating} left={leftGroup} ownerPub={group.admin} myPub={myPub} onRename={name => messaging.updateGroup(conversationId, { name })} onAdd={async pub => { const address = await parseContactCode(pub); if (activeMembers.includes(address)) throw new Error("This person is already in the group."); await messaging.updateGroup(conversationId, { members: [...activeMembers, address] }) }} onRemove={pub => messaging.updateGroup(conversationId, { members: activeMembers.filter(member => member !== pub) })} onLeave={() => messaging.leaveGroup(conversationId)} onDissolve={() => messaging.dissolveGroup(conversationId)} pendingInvitations={messaging.getPendingGroupInvitations(conversationId).map(item => ({ id: item.invitation.id, label: displayName(item.invitation.invitee) }))} onRevoke={id => messaging.revokeGroupInvitation(conversationId, id)} />}
+          {!isGroup && <div className="details-code"><QrCodeCard value={conversationId} title={isSelf ? "Your address QR code" : "Contact address QR code"} caption={isSelf ? "Others scan this in Serotine to add you." : "Scan this in Serotine to add the same contact."} /><details><summary>View full public address</summary><p>{conversationId}</p></details></div>}
+        </>}
+      </div>
+      {sendError && <p role="alert" className="text-sm text-destructive">{sendError}</p>}
+    </DialogContent></Dialog>
   </div>
 }

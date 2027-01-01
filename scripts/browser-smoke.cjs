@@ -5,6 +5,7 @@ const root=require('path').resolve(__dirname,'..');
 const {localBrowserEnvironment}=require('./local-browser-support.cjs');
 const {chromium}=require('playwright');
 const esbuild=require(root+'/node_modules/esbuild');
+const { chooseFromAccount, chooseFromStart } = require('./inbox-smoke-support.cjs');
 const port=process.env.SEROTINE_BROWSER_PORT||'3100';
 assert.match(port,/^\d+$/,'SEROTINE_BROWSER_PORT must be a port number');
 const origin=`http://localhost:${port}`;
@@ -109,7 +110,7 @@ async function makeIdentity(){const pair=await crypto.subtle.generateKey({name:'
   // Create through the actual UI: engine-only checks cannot detect a broken route.
   await a.evaluate(({owner,peers})=>SerotineTest.saveContacts(owner,peers),{owner:aid,peers:[{pub:bid,alias:'Bob'},{pub:cid,alias:'Carol'}]});
   await a.goto(origin+'/chat');
-  await a.getByRole('button',{name:'Backups and linked devices',exact:true}).click();
+  await chooseFromAccount(a,'Backups and linked devices');
   const security=a.getByRole('dialog');
   await security.getByRole('button',{name:'Security',exact:true}).click();
   await security.getByText(ownFingerprint,{exact:true}).waitFor();
@@ -119,7 +120,7 @@ async function makeIdentity(){const pair=await crypto.subtle.generateKey({name:'
   await a.keyboard.press('Escape');
   await security.waitFor({state:'hidden'});
   console.log('PASS displayed fingerprints match an independently restored device and a second client');
-  await a.getByRole('button',{name:'Create group chat',exact:true}).click();
+  await chooseFromStart(a,'Create group chat');
   const groupDialog=a.getByRole('dialog');
   await groupDialog.getByRole('textbox',{name:'Group name',exact:true}).fill('Browser-created group');
   await groupDialog.getByRole('checkbox',{name:/Bob/}).check();
@@ -272,13 +273,14 @@ async function makeIdentity(){const pair=await crypto.subtle.generateKey({name:'
   console.log('PASS typed @ suggestions, keyboard and mouse insertion, real mention delivery and token deletion');
 
   await a.goto(origin+'/chat/'+aid);await a.getByRole('textbox',{name:'Message',exact:true}).waitFor({state:'visible',timeout:30000});await a.getByRole('textbox',{name:'Message',exact:true}).fill('Typed into self chat');await a.getByRole('button',{name:'Send message',exact:true}).click();await a.getByText('Typed into self chat',{exact:true}).last().waitFor({state:'visible',timeout:20000});
-  await a.getByRole('button',{name:'More message tools',exact:true}).click();
   await a.getByRole('button',{name:'Record voice message',exact:true}).click();
   await a.getByRole('button',{name:'Stop & preview',exact:true}).waitFor();await sleep(1200);
   await a.getByRole('button',{name:'Stop & preview',exact:true}).click();
-  await a.getByRole('list',{name:'Pending attachments',exact:true}).locator('audio').waitFor({state:'visible'});
+  await a.getByRole('list',{name:'Pending attachments',exact:true}).getByRole('button',{name:'Play voice message',exact:true}).waitFor({state:'visible'});
   await a.getByRole('button',{name:'Send message',exact:true}).click();
-  await a.getByRole('region',{name:'Conversation messages',exact:true}).locator('audio').first().waitFor({state:'visible'});
+  const sentVoice=a.getByRole('region',{name:'Conversation messages',exact:true});
+  await sentVoice.getByRole('button',{name:'Play voice message',exact:true}).click();
+  await a.waitForFunction(()=>{const audio=document.querySelector('.thread-list audio');return audio&&audio.currentTime>0},null,{timeout:20000});
   console.log('PASS microphone permission, recording preview and voice send through the main message button');
   await a.screenshot({path:'/tmp/serotine-desktop.png'});await a.setViewportSize({width:390,height:844});await a.screenshot({path:'/tmp/serotine-mobile.png'});
   assert.equal(await a.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false,'mobile must not overflow');
@@ -315,7 +317,7 @@ async function makeIdentity(){const pair=await crypto.subtle.generateKey({name:'
   await phone.evaluate(()=>{delete window.visualViewport.height;delete window.visualViewport.offsetTop;window.visualViewport.dispatchEvent(new Event('resize'))});
   await phone.getByRole('link',{name:'Back to conversations',exact:true}).tap();
   assert.equal(await phone.getByRole('complementary',{name:'Inbox',exact:true}).evaluate(node=>node.scrollWidth>node.clientWidth+1),false,'inbox content must fit a 320px phone');
-  await phone.getByRole('button',{name:'Backups and linked devices',exact:true}).tap();
+  await chooseFromAccount(phone,'Backups and linked devices',{tap:true});
   await phone.getByRole('button',{name:'Restore',exact:true}).tap();
   const phoneDialog=phone.getByRole('dialog');
   await phoneDialog.evaluate(node=>Promise.all(node.getAnimations().map(animation=>animation.finished)));

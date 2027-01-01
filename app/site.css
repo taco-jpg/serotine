@@ -1,0 +1,145 @@
+/* The public page, sign-in, and the pages for errors. Selectors stay flat, as in messenger.css.
+ *
+ * They are one place: a wall, a floor and the keyhole figures from the app icon, each with its
+ * long shadow. They share one bar, and whatever asks for an answer stands in one panel. */
+
+.site-field {
+  background:
+    var(--grain),
+    radial-gradient(84% 110% at 104% -6%, var(--field-lit), color-mix(in oklab, var(--field-lit) 76%, transparent) 20%, color-mix(in oklab, var(--field-lit) 45%, transparent) 40%, color-mix(in oklab, var(--field-lit) 18%, transparent) 60%, color-mix(in oklab, var(--field-lit) 4%, transparent) 78%, transparent 92%) 0 0 / 100% max(100vh, 48rem) no-repeat,
+    var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: var(--t3);
+  line-height: 1.375rem;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ── The bar ───────────────────────────────────────────────────────────────── */
+
+.site-bar { display: flex; flex: none; align-items: center; gap: 4px; width: min(100% - 2 * clamp(1.25rem, 5vw, 5rem), 70rem); min-height: 72px; margin-inline: auto; padding-top: env(safe-area-inset-top); }
+.site-brand { display: inline-flex; align-items: center; min-height: 44px; margin-right: auto; border-radius: 12px; }
+.site-bar .app-logo-mark { width: 28px; height: 28px; }
+.site-bar .app-logo-word { font-size: 1.3125rem; }
+.site-bar nav { display: flex; align-items: center; gap: 4px; }
+.site-link { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 18px; color: var(--field-foreground); font-size: .875rem; font-weight: 500; white-space: nowrap; transition: background-color var(--motion-feedback), color var(--motion-feedback); }
+.site-link > svg { width: 18px; height: 18px; }
+.site-link:active { background: var(--press); }
+@media (hover: hover) { .site-link:hover { background: var(--hover); color: var(--foreground); } }
+
+/* The appearance menu opens from a quiet round button. A custom palette may make the bar
+ * hard to read, so there the button keeps the safe surface it is given. */
+.site-bar [data-slot="dropdown-menu-trigger"] { width: 36px; height: 36px; border-radius: 50%; }
+.site-bar [data-slot="dropdown-menu-trigger"] > svg { width: 20px !important; height: 20px !important; }
+:root:not([data-palette^="custom"]) .site-bar [data-slot="dropdown-menu-trigger"] { background-color: transparent !important; }
+:root:not([data-palette^="custom"]) .site-bar [data-slot="dropdown-menu-trigger"][data-state="open"] { background-color: var(--press) !important; }
+@media (hover: hover) { :root:not([data-palette^="custom"]) .site-bar [data-slot="dropdown-menu-trigger"]:hover { background-color: var(--hover) !important; } }
+
+/* ── A page with one thing to say ──────────────────────────────────────────── */
+
+.site-page { display: flex; flex-direction: column; min-height: 100dvh; }
+.site-page > main { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; width: 100%; padding: 24px 16px clamp(9rem, 17vw, 19rem); }
+.site-title { color: color-mix(in oklab, var(--primary) 13%, var(--foreground)); font-family: var(--font-serif) !important; font-size: 2rem; font-weight: 490; line-height: 2.25rem; letter-spacing: -.032em; text-align: center; text-wrap: balance; }
+.site-page > main > .site-title { font-size: clamp(2.25rem, 1.7rem + 2vw, 3.25rem); line-height: 1.1; letter-spacing: -.04em; }
+.site-page > main > p { max-width: 42ch; margin-top: 12px; color: var(--field-foreground); font-size: 1rem; line-height: 1.5rem; text-align: center; text-wrap: balance; }
+.site-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 26px; }
+
+/* ── Sign-in ───────────────────────────────────────────────────────────────── */
+
+.site-panel { width: 100%; max-width: 400px; padding: 32px 28px 28px; border-radius: 22px; background: var(--card); box-shadow: var(--lift); color: var(--card-foreground); }
+.site-lead { margin-top: 8px; color: var(--muted-foreground); text-align: center; text-wrap: balance; }
+.site-stack { display: grid; gap: 8px; margin-top: 24px; }
+.site-note { margin-top: 20px; color: var(--muted-foreground); font-size: var(--t2); line-height: 1.1875rem; text-align: center; text-wrap: balance; }
+.site-wait { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 228px; color: var(--muted-foreground); }
+.site-alert { margin-top: 18px; padding: 10px 14px; border-radius: 14px; background: color-mix(in oklab, var(--destructive) 9%, transparent); color: var(--destructive); font-size: var(--t2); line-height: 1.1875rem; overflow-wrap: anywhere; }
+
+.site-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 24px; }
+.site-form[hidden] { display: none; }
+.site-form label { display: block; margin-bottom: 6px; font-size: var(--t2); font-weight: 600; line-height: 1.125rem; }
+.site-hint { margin-top: 6px; color: var(--muted-foreground); font-size: var(--t2); line-height: 1.125rem; text-wrap: pretty; }
+.site-field-box { position: relative; display: flex; align-items: center; height: 44px; border-radius: 14px; background: var(--hover); transition: background-color var(--motion-feedback), box-shadow var(--motion-feedback); }
+@media (hover: hover) { .site-field-box:hover { background: var(--press); } }
+.site-field-box:focus-within { background: var(--card); box-shadow: 0 0 0 1.5px var(--ring); }
+.site-field-box input { width: 100%; min-width: 0; height: 100%; padding: 0 48px 0 14px; border: 0; border-radius: inherit; background: none; color: var(--foreground); font-size: var(--t3); outline: none; }
+.site-field-box input:disabled { opacity: .5; }
+/* The browser's own file control covers the box, unseen, so a click or a dropped file lands on it. */
+.site-field-box input[type="file"] { position: absolute; inset: 0; padding: 0; opacity: 0; cursor: pointer; }
+.site-file { flex: 1; min-width: 0; padding: 0 8px 0 14px; overflow: hidden; color: var(--muted-foreground); text-overflow: ellipsis; white-space: nowrap; }
+.site-file[data-chosen] { color: var(--foreground); }
+.site-field-box > svg { flex: none; width: 20px; height: 20px; margin-right: 14px; color: var(--muted-foreground); }
+.site-reveal { position: absolute; right: 4px; display: grid; place-items: center; width: 36px; min-width: 0; height: 36px; min-height: 0; border-radius: 50%; color: var(--muted-foreground); }
+.site-reveal > svg { width: 20px; height: 20px; }
+@media (hover: hover) { .site-reveal:hover { background: var(--hover); color: var(--foreground); } }
+
+/* Two addresses and a choice. It also opens inside the backup dialog. */
+.identity-switch { font-size: var(--t3); line-height: 1.3125rem; }
+.identity-switch > p:first-child { font-weight: 600; letter-spacing: -.006em; }
+.identity-switch > p + p { margin-top: 4px; color: var(--muted-foreground); font-size: var(--t2); line-height: 1.1875rem; text-wrap: pretty; }
+.identity-switch dl { margin-top: 14px; }
+.identity-switch dl > div { padding: 10px 0; border-top: 1px solid var(--line); }
+.identity-switch dt { font-size: var(--t2); font-weight: 600; line-height: 1.125rem; }
+.identity-switch dd { margin-top: 2px; color: var(--muted-foreground); font: var(--t1)/1.0625rem var(--font-mono); word-break: break-all; }
+.identity-switch > div { display: grid; gap: 8px; margin-top: 10px; }
+.site-panel > .identity-switch { margin-top: 24px; }
+
+/* A graph and four answers. */
+.captcha { width: 100%; }
+.captcha-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--t3); font-weight: 600; line-height: 1.25rem; }
+.captcha-graph { display: flex; justify-content: center; margin: 12px 0; padding: 4px; border-radius: 14px; background: var(--hover); user-select: none; }
+.captcha-graph svg { max-width: 100%; height: auto; }
+.captcha-answers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+
+@media (pointer: coarse) {
+  .site-link, .site-bar [data-slot="dropdown-menu-trigger"] { height: 44px; }
+  .site-bar [data-slot="dropdown-menu-trigger"], .site-reveal { width: 44px; }
+  .site-link { border-radius: 22px; }
+  .site-reveal { right: 0; height: 44px; }
+}
+@media (max-width: 767px) {
+  .site-field { --t1: .75rem; --t2: .875rem; --t3: 1rem; line-height: 1.5rem; }
+  .site-bar { min-height: 64px; width: calc(100% - 40px); }
+  .site-bar .site-link, .site-bar [data-slot="dropdown-menu-trigger"] { height: 44px; }
+  .site-bar [data-slot="dropdown-menu-trigger"] { width: 44px; margin-right: -12px; }
+  .site-page > main { padding-bottom: 10.5rem; }
+  .site-panel { padding: 28px 20px 24px; }
+}
+@media (forced-colors: active) {
+  .site-panel, .site-field-box { border: 1px solid; }
+}
+
+/* ── The scene ─────────────────────────────────────────────────────────────── */
+
+/* The app icon's colours. The wall is the palette's own ink, kept dark enough to write on, and
+ * every shadow is exactly as dark as the wall. At night the floor takes the colour instead. */
+:root { --pigment: var(--message-outgoing); --wall: var(--pigment); --wall-ink: #ffe9db; --floor: #ffdcc4; --floor-ink: #0b2734; --figure: #ffb385; --figure-edge: #e78f5f; --figure-ink: #0b2734; --sun: color-mix(in oklab, white 13%, var(--wall)); --paper-note: #ffffff; }
+.dark { --wall: color-mix(in oklab, var(--pigment) 16%, #071218); --floor: color-mix(in oklab, var(--pigment) 82%, #071218); --floor-ink: #ffe9db; --paper-note: #ffe9db; }
+@supports (color: oklch(from red l c h)) { :root { --pigment: oklch(from var(--message-outgoing) min(l, .43) c h); --sun: oklch(from var(--wall) calc(l + .09) calc(c * 1.1) h); } }
+
+.site-scene { --horizon: clamp(8.5rem, 23svh, 15rem); position: relative; isolation: isolate; overflow: clip; background: var(--wall); color: var(--wall-ink); }
+.site-scene::before { content: ""; position: absolute; z-index: -2; inset: auto 0 0; height: var(--horizon); background: var(--floor); }
+.site-figure { position: absolute; z-index: -1; bottom: var(--horizon); left: calc(50% + 15.5rem); width: clamp(84px, 9vw, 132px); overflow: visible; fill: var(--figure); pointer-events: none; }
+.site-shadow { fill: var(--wall); }
+.site-scene .site-bar :is(.app-logo-mark, .app-logo-word, .site-link), .site-scene > main > :is(h1, p) { color: inherit; }
+:root:not([data-palette^="custom"]) .site-scene .site-bar [data-slot="dropdown-menu-trigger"] { color: inherit !important; }
+@media (hover: hover) { .site-scene .site-link:hover, :root:not([data-palette^="custom"]) .site-scene .site-bar [data-slot="dropdown-menu-trigger"]:hover { background-color: color-mix(in oklab, var(--wall-ink) 12%, transparent) !important; } }
+.site-scene .site-bar :focus-visible, .site-actions :focus-visible { outline-color: var(--figure) !important; }
+/* The panel is a door: it stands on the floor, and the light comes past it. */
+.site-scene > main { justify-content: flex-end; padding-bottom: var(--horizon); }
+.site-scene .site-panel > .site-title { font-family: var(--font-sans) !important; font-weight: 720; letter-spacing: -.045em; }
+.site-scene .site-panel { position: relative; border-radius: 26px 26px 0 0; box-shadow: none; }
+.site-scene .site-panel::after { content: ""; position: absolute; z-index: -1; top: 100%; left: 0; width: 150%; height: 15rem; background: var(--wall); clip-path: polygon(0 0, 66.66% 0, 100% 100%, 20% 100%); pointer-events: none; }
+.site-scene > main:not(:has(.site-panel)) { align-items: flex-start; justify-content: center; width: min(100% - 2 * clamp(1.25rem, 5vw, 5rem), 70rem); margin-inline: auto; padding-inline: 0; }
+.site-scene > main > .site-title { max-width: 9em; font-family: var(--font-sans) !important; font-size: clamp(2.9rem, 7.4vw, 6.5rem); font-weight: 720; line-height: .94; letter-spacing: -.05em; text-align: left; }
+.site-scene > main > p { max-width: 30em; margin-top: 20px; font-size: clamp(1.0625rem, 1.3vw, 1.25rem); line-height: 1.42; text-align: left; text-wrap: pretty; }
+.site-scene .site-actions { margin-top: 28px; }
+@media (max-width: 767px) {
+  .site-scene { --horizon: 8.5rem; }
+  .site-scene:has(.site-panel) > .site-figure { display: none; }
+  .site-scene > .site-figure { left: auto; right: 36px; }
+}
+@media (forced-colors: active) { .site-scene::before, .site-figure, .site-scene .site-panel::after { display: none; } }
+
+/* A change of colours spreads from the button, over a still picture of the page as it was. */
+[data-spread]::view-transition-old(root), [data-spread]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+[data-spread]::view-transition-new(root) { z-index: 1; }

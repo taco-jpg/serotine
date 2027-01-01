@@ -1,7 +1,7 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ListChecks, ArrowDown, AtSign, BarChart3, Bell, Check, ChevronDown, ChevronUp, Copy, ExternalLink, Flag, Hash, Info, Loader2, Megaphone, MoreHorizontal, Pencil, Pin, PinOff, Plus, Reply, RotateCw, Search, Send, Shield, Sparkles, Trash2, X } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
+import { ArrowDown, ArrowUp, AtSign, BarChart3, Bell, ChevronDown, ChevronUp, Copy, Flag, Hash, Info, ListChecks, Loader2, Megaphone, Mic, MoreHorizontal, Pencil, Pin, PinOff, PinSmall, Plus, Reply, RotateCw, Search, Shield, Sparkles, TextFormat, Trash2, Volume2, X } from "@/components/ui/icons"
 import { useMessaging, type CommunityContextValue } from "@/components/messaging-provider"
 import { AiSummaryDialog } from "@/components/chat/ai-summary-dialog"
 import { canShareMessage, MAX_SHARED_MESSAGES } from "@/lib/shared-messages"
@@ -11,16 +11,22 @@ import { AI_SUMMARY_PLUGIN_ID, resolvePluginCommand } from "@/lib/plugins"
 import { AttachmentComposer, type AttachmentComposerHandle, type AttachmentComposerState } from "@/components/chat/attachment-composer"
 import { AttachmentView } from "@/components/chat/attachment-view"
 import { VoiceChannelPanel } from "@/components/calling/voice-channel-panel"
+import { BackLink } from "@/components/chat/back-link"
+import { MessageActions, selectMessageText } from "@/components/chat/message-actions"
+import { bubbleKind, BubbleText, MessageMeta, refitText, ReplyQuote } from "@/components/chat/message-parts"
+import { tileColor } from "@/components/profile/profile-card"
+import { CommunityAvatar } from "@/components/ui/avatars"
+import { IdentityIcon } from "@/components/ui/identity-icon"
 import { EditMessageDialog, PollCard, PollCreator } from "@/components/chat/conversation-controls"
 import { RichMessage } from "@/components/chat/rich-message"
 import { MessageFormattingPreview, MessageFormattingTools } from "@/components/chat/message-formatting"
 import type { FormattedInsertion } from "@/lib/composer-formatting"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { clockTime, dayLabel } from "@/lib/message-dates"
+import { useToday } from "@/hooks/use-today"
 import { useChatDraft } from "@/hooks/use-chat-draft"
 import { useMentionDraft } from "@/hooks/use-mention-draft"
 import { useLocalNickname } from "@/hooks/use-local-nickname"
@@ -37,14 +43,57 @@ const failure = (cause: unknown) => cause instanceof Error ? cause.message : "Th
 const summary = (message: CommunityMessage) => message.hidden ? "Message hidden by a moderator." : message.content || message.poll?.question || message.attachment?.name || "Message"
 const detailTabs = [["settings", "Settings"], ["files", "Files"], ["links", "Links"], ["pins", "Pinned"]] as const
 
-type CommunityConversationProps = {
+/** What the hub adds to every channel: its own notices and, where there is no room beside the
+ * conversation, the channel list behind the header. */
+type ChannelFrame = { notices: ReactNode; listOpen: boolean; onToggleList: () => void }
+type CommunityConversationProps = ChannelFrame & {
   api: CommunityContextValue; community: CommunityRecord; channel: CommunityChannel
   onReport: (message: CommunityMessage) => void; onHide: (message: CommunityMessage) => void
 }
 
+export function ChannelIcon({ channel }: { channel: CommunityChannel }) {
+  return channel.kind === "voice" ? <Volume2 aria-label="Voice channel" /> : channel.posting === "moderators" ? <Megaphone aria-hidden="true" /> : <Hash aria-hidden="true" />
+}
+
+/** A place has a square mark, as its community does. */
+export function ChannelMark({ channel, size = 36 }: { channel: CommunityChannel; size?: number }) {
+  return <span aria-hidden="true" className="channel-mark" style={{ width: size, height: size, borderRadius: size * .28 }}><ChannelIcon channel={channel} /></span>
+}
+
+export function memberCount(community: CommunityRecord) {
+  return `${community.effectiveMembers.length} member${community.effectiveMembers.length === 1 ? "" : "s"}`
+}
+
+function ChannelHeader({ community, channel, listOpen, onToggleList, onDetails, children }: Omit<ChannelFrame, "notices"> & { community: CommunityRecord; channel: CommunityChannel; onDetails?: () => void; children?: ReactNode }) {
+  return <header className="thread-header">
+    <BackLink />
+    <div className="thread-about">
+      <span className="community-wide"><ChannelMark channel={channel} /></span>
+      <span aria-hidden="true" className="community-narrow"><CommunityAvatar id={community.id} name={community.name} size={36} /></span>
+      <div>
+        <h2><span className="community-narrow"><ChannelIcon channel={channel} /></span><span>{channel.name}</span></h2>
+        <p><span className="community-wide">{memberCount(community)}</span><span className="community-narrow">{community.name}</span></p>
+      </div>
+      <ChevronDown className="thread-about-more community-narrow" aria-hidden="true" />
+      {onDetails && <button type="button" className="community-wide" aria-label="Channel details, files and settings" title="Channel details" onClick={onDetails} />}
+      <button type="button" className="community-narrow" aria-label="Show channels" title="Channels" aria-expanded={listOpen} aria-controls="community-panel" onClick={onToggleList} />
+    </div>
+    {children}
+  </header>
+}
+
+export function RelayPill({ status }: { status: CommunityContextValue["status"] }) {
+  return status === "online" ? null : <div role="status" className="thread-pill" data-status={status}><span>{status === "connecting" ? <Loader2 className="animate-spin" /> : <i aria-hidden="true" />}{status === "connecting" ? "Connecting…" : "Offline. Updates may be delayed."}</span></div>
+}
+
+/** Who wrote a run of messages, and what they look after here. */
+function MemberName({ pub, name, role }: { pub: string; name: string; role: string }) {
+  return <p className="bubble-sender" style={{ "--tile": tileColor(pub) } as CSSProperties}>{name}{role && <small>{role}</small>}<span className="sr-only">:</span></p>
+}
+
 /** Text drafts and read receipts never mount for live voice channels. */
 export function CommunityConversation(props: CommunityConversationProps) {
-  const { api, community, channel } = props
+  const { api, community, channel, notices, listOpen, onToggleList } = props
   if (channel.kind === "voice") {
     const address = api.identity?.publicKey || ""
     const membershipPending = community.members.length !== community.effectiveMembers.length
@@ -54,13 +103,14 @@ export function CommunityConversation(props: CommunityConversationProps) {
       : membershipPending ? "Membership is updating. You can join when the owner confirms the change."
       : !eligible ? "Only community owners and moderators can join this voice channel."
       : !api.ready ? "Loading community membership…" : undefined
-    return <VoiceChannelPanel community={community} channel={channel} disabled={!api.ready || membershipPending || !community.joined || !eligible} restriction={restriction} />
+    return <VoiceChannelPanel community={community} channel={channel} disabled={!api.ready || membershipPending || !community.joined || !eligible} restriction={restriction} me={address}
+      mark={<ChannelMark channel={channel} size={72} />} header={<><ChannelHeader community={community} channel={channel} listOpen={listOpen} onToggleList={onToggleList} />{notices}</>} pill={<RelayPill status={api.status} />} />
   }
   return <CommunityTextConversation {...props} />
 }
 
 /** The hub keys this component by identity and channel so pending UI never leaks across channels. */
-function CommunityTextConversation({ api, community, channel, onReport, onHide }: CommunityConversationProps) {
+function CommunityTextConversation({ api, community, channel, notices, listOpen, onToggleList, onReport, onHide }: CommunityConversationProps) {
   const plugins = useMessaging()
   const myPub = api.identity?.publicKey || ""
   const key = communityChannelKey(community.id, channel.id)
@@ -74,6 +124,12 @@ function CommunityTextConversation({ api, community, channel, onReport, onHide }
   const moderator = isCommunityModerator(community, myPub)
   const messages = useMemo(() => api.model.messages.filter(message => message.conversationId === community.id && message.channelId === channel.id), [api.model.messages, community.id, channel.id])
   const byId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
+  useToday() // Renders again at midnight, so Today and Yesterday stay true.
+  const times = useMemo(() => new Map(messages.map(message => {
+    const date = new Date(message.timestamp)
+    return [message.id, { time: clockTime(message.timestamp), full: date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }), iso: date.toISOString(), dayKey: date.toDateString() }] as const
+  })), [messages])
+  const [openedWith] = useState(() => new Set(messages.map(message => message.id)))
   const pinned = useMemo(() => messages.filter(message => message.pinned && !message.hidden), [messages])
   const files = useMemo(() => messages.filter(message => message.attachment && !message.hidden), [messages])
   const links = useMemo(() => messages.filter(message => !message.hidden).flatMap(message => [...new Set((message.content.match(/https?:\/\/[^\s<>"`]+/g) || []).map(url => url.replace(/[.,;!?)\]}]+$/, "")))].filter(url => {
@@ -119,6 +175,7 @@ function CommunityTextConversation({ api, community, channel, onReport, onHide }
   const attachmentComposer = useRef<AttachmentComposerHandle>(null)
   const messageNodes = useRef(new Map<string, HTMLDivElement>())
   const nearBottom = useRef(true)
+  const measured = useRef("")
   const seenIds = useRef<Set<string> | null>(null)
   const attachmentAccess = useRef("")
   attachmentAccess.current = canPost && api.identity ? `${myPub}:${community.id}:${channel.id}` : ""
@@ -254,7 +311,11 @@ function CommunityTextConversation({ api, community, channel, onReport, onHide }
   useEffect(() => {
     const container = viewport.current, content = viewportContent.current
     if (!container || !content || typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(() => { if (nearBottom.current) container.scrollTop = container.scrollHeight })
+    let width = container.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (container.clientWidth !== width) { width = container.clientWidth; refitText() }
+      if (nearBottom.current) container.scrollTop = container.scrollHeight
+    })
     observer.observe(container); observer.observe(content)
     return () => observer.disconnect()
   }, [])
@@ -302,7 +363,11 @@ function CommunityTextConversation({ api, community, channel, onReport, onHide }
   const attachmentView = (message: CommunityMessage) => !message.hidden && message.attachment && <AttachmentView identity={api.identity} metadata={message.attachment} chunks={api.getAttachmentChunks(community.id, channel.id, message.id)} />
   const openMessageFromInfo = (id: string) => { setInfoOpen(false); requestAnimationFrame(() => jumpToMessage(id)) }
   const moveMatch = (direction: number) => { if (matches.length) setMatchIndex((selectedMatch + direction + matches.length) % matches.length) }
-  const messageInput = <div className="flex min-w-0 items-end gap-1"><Button type="button" variant="ghost" size="icon" className="size-9 shrink-0" aria-label="More message tools" title="Files, GIFs and message tools" aria-expanded={toolsOpen} aria-controls="community-message-tools" onClick={() => setToolsOpen(value => !value)}>{toolsOpen ? <X className="size-4" /> : <Plus className="size-4" />}</Button><Textarea ref={input} aria-label={`Message ${channel.name}`} placeholder={`Message #${channel.name}`} value={content} maxLength={MAX_MESSAGE_LENGTH} disabled={!canPost || !draftReady} readOnly={busy} rows={1} className="max-h-36 min-h-9 min-w-0 flex-1 resize-none border-0 bg-transparent px-1.5 py-2 text-base shadow-none focus-visible:ring-0 md:text-sm" onChange={event => changeMessage(event.target.value, event.target.selectionStart, event.target.selectionEnd)} onSelect={event => { const node = event.currentTarget; if (document.activeElement === node) updateMentionQuery(node.value, node.selectionStart, node.selectionEnd) }} onBlur={() => setMentionOpen(false)} aria-autocomplete="list" aria-controls={mentionOpen ? "community-mention-options" : undefined} aria-activedescendant={mentionOpen && mentionCandidates.length ? `community-mention-${selectedMentionIndex}` : undefined} onKeyDown={event => {
+  // Nothing typed yet: the field offers a voice message where Send will be.
+  const canRecord = !content.trim() && !attachmentState.count
+  const messageInput = <div className="composer-row">
+    <button type="button" className="composer-plus" aria-label="More message tools" title="Files, GIFs and more" aria-expanded={toolsOpen} aria-controls="community-message-tools" onClick={() => setToolsOpen(value => !value)}><Plus /></button>
+    <Textarea ref={input} aria-label={`Message ${channel.name}`} aria-busy={busy} placeholder={`Message #${channel.name}`} value={content} maxLength={MAX_MESSAGE_LENGTH} disabled={!canPost || !draftReady} readOnly={busy} rows={1} className="composer-input max-h-[min(11rem,calc(var(--app-height,100dvh)*.36))] min-h-9 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-2 text-[.9375rem] leading-5 shadow-none focus-visible:border-0 focus-visible:ring-0 max-md:min-h-11 max-md:py-3 max-md:text-base md:text-[.9375rem] pointer-coarse:min-h-11 pointer-coarse:py-3 pointer-coarse:text-base" onChange={event => changeMessage(event.target.value, event.target.selectionStart, event.target.selectionEnd)} onSelect={event => { const node = event.currentTarget; if (document.activeElement === node) updateMentionQuery(node.value, node.selectionStart, node.selectionEnd) }} onBlur={() => setMentionOpen(false)} aria-autocomplete="list" aria-controls={mentionOpen ? "community-mention-options" : undefined} aria-activedescendant={mentionOpen && mentionCandidates.length ? `community-mention-${selectedMentionIndex}` : undefined} onKeyDown={event => {
     if (event.nativeEvent.isComposing) return
     if (mentionOpen) {
       if (event.key === "Escape") { event.preventDefault(); setMentionOpen(false); return }
@@ -310,59 +375,122 @@ function CommunityTextConversation({ api, community, channel, onReport, onHide }
       if (mentionCandidates.length && ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab")) { event.preventDefault(); chooseMention(mentionCandidates[selectedMentionIndex]); return }
     }
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submit() }
-  }} /><Button type="submit" size="icon" className="size-9 shrink-0" aria-label="Send message" disabled={!canPost || !draftReady || (!content.trim() && !attachmentState.count) || sending || attachmentState.unavailable}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}</Button></div>
+  }} />
+    <div className="composer-send" data-mode={canRecord ? "voice" : "send"}>
+      {canRecord && <button type="button" className="composer-mic" aria-label="Record voice message" title="Record a voice message" disabled={!canPost || !draftReady || sending || attachmentState.unavailable} onClick={() => attachmentComposer.current?.record()}><Mic /></button>}
+      <Button type="submit" size="icon" aria-label="Send message" title="Send" className="composer-submit size-full min-h-0 min-w-0 rounded-full shadow-none" disabled={!canPost || !draftReady || (!content.trim() && !attachmentState.count) || sending || attachmentState.unavailable}>{busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}</Button>
+    </div>
+  </div>
+  const openInfo = (tab: typeof infoTab) => { setInfoTab(tab); setInfoOpen(true) }
+  const openSearch = () => { setSearchOpen(true); setQuery(""); setMatchIndex(0) }
+  const closeSearch = () => { setSearchOpen(false); setQuery(""); input.current?.focus() }
+  const openSummary = () => { setError(""); setSummaryOpen(true) }
+  const roleOf = (pub: string) => community.owner === pub ? "Owner" : community.coOwners?.includes(pub) ? "Co-owner" : community.moderators.includes(pub) ? "Moderator" : ""
+  const inRun = (a?: CommunityMessage, b?: CommunityMessage) => !!a && !!b && !a.hidden && !b.hidden && a.senderPubKey === b.senderPubKey && !b.replyTo && a.delivery !== "failed" && b.delivery !== "failed" && b.timestamp >= a.timestamp && b.timestamp - a.timestamp < 300_000 && times.get(a.id)!.dayKey === times.get(b.id)!.dayKey
 
-  return <div ref={chatRoot} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-    <header className="flex min-h-14 min-w-0 shrink-0 items-center gap-2 border-b border-border/70 bg-background/85 px-3 py-1 backdrop-blur-md sm:px-5">{channel.posting === "moderators" ? <Megaphone className="size-4 shrink-0 text-primary" /> : <Hash className="size-4 shrink-0 text-muted-foreground" />}<h2 className="min-w-0 flex-1 truncate text-sm font-medium">{channel.name}</h2><span className="hidden whitespace-nowrap text-[11px] tabular-nums text-muted-foreground sm:inline">{community.effectiveMembers.length}/20 MEMBERS</span><Button size="icon-sm" variant="ghost" aria-label="Select messages" title="Select messages" disabled={!usable || sending} aria-pressed={selectedMessages !== null} onClick={() => setSelectedMessages(current => current === null ? [] : null)}><ListChecks className="size-4" /></Button>{summaryAllowed && <Button size="icon-sm" variant="ghost" aria-label="Summarize channel" title="Summarize channel" disabled={sending} onClick={() => { setError(""); setSummaryOpen(true) }}><Sparkles className="size-4" /></Button>}<Button size="icon-sm" variant="ghost" aria-label="Search channel" aria-expanded={searchOpen} onClick={() => { setSearchOpen(value => !value); setQuery(""); setMatchIndex(0) }}><Search className="size-4" /></Button><Button size="icon-sm" variant="ghost" aria-label="Channel details, files and settings" onClick={() => { setInfoTab("settings"); setInfoOpen(true) }}><Info className="size-4" /></Button></header>
+  return <div ref={chatRoot} className="thread" data-selecting={selectedMessages !== null || undefined}>
+    <ChannelHeader community={community} channel={channel} listOpen={listOpen} onToggleList={onToggleList} onDetails={() => openInfo("settings")}>
+      {pinned.length > 0 && <button type="button" className="thread-pin" aria-label={pinned.length === 1 ? "Go to the pinned message" : `Show ${pinned.length} pinned messages`} onClick={() => { if (pinned.length === 1) jumpToMessage(pinned[0].id); else openInfo("pins") }}><PinSmall />{pinned.length > 1 && <b>{pinned.length}</b>}<span>{displaySummary(pinned.at(-1)!)}</span></button>}
+      <div className="thread-actions">
+        <button type="button" className="thread-action" aria-label="Select messages" title="Select messages" disabled={!usable || sending} aria-pressed={selectedMessages !== null} onClick={() => setSelectedMessages(current => current === null ? [] : null)}><ListChecks /></button>
+        {summaryAllowed && <button type="button" className="thread-action community-wide" aria-label="Summarize channel" title="Summarize channel" disabled={sending} onClick={openSummary}><Sparkles /></button>}
+        <button type="button" className="thread-action community-wide" aria-label="Search channel" title="Search channel" aria-expanded={searchOpen} onClick={() => { if (searchOpen) closeSearch(); else openSearch() }}><Search /></button>
+        <div className="community-narrow"><DropdownMenu>
+          <DropdownMenuTrigger asChild><button type="button" className="thread-action" aria-label="Channel options" title="More options"><MoreHorizontal /></button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" sideOffset={16}>
+            <DropdownMenuItem onSelect={() => requestAnimationFrame(openSearch)}><Search />Search channel</DropdownMenuItem>
+            {summaryAllowed && <DropdownMenuItem disabled={sending} onSelect={() => requestAnimationFrame(openSummary)}><Sparkles />Summarize channel</DropdownMenuItem>}
+            <DropdownMenuItem onSelect={() => requestAnimationFrame(() => openInfo("settings"))}><Info />Channel details</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu></div>
+      </div>
+    </ChannelHeader>
+    {notices}
     {selectedMessages !== null && <MessageSelectionToolbar source={{ conversationId: community.id, channelId: channel.id }} messages={messages} selected={selectedMessages} onCancel={() => setSelectedMessages(null)} />}
-    {searchOpen && <div role="search" className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/70 p-2"><Input ref={searchInput} aria-label="Search messages" placeholder="Search this channel…" className="min-w-24 flex-1" value={query} onChange={event => { setQuery(event.target.value); setMatchIndex(0) }} onKeyDown={event => { if (event.nativeEvent.isComposing) return; if (event.key === "Enter") { event.preventDefault(); moveMatch(event.shiftKey ? -1 : 1) } else if (event.key === "Escape") { setSearchOpen(false); setQuery(""); input.current?.focus() } }} /><span role="status" className="text-xs text-muted-foreground">{searchTerm ? matches.length ? `${selectedMatch + 1} of ${matches.length}` : "No matches" : ""}</span><Button size="icon-sm" variant="ghost" aria-label="Previous match" disabled={!matches.length} onClick={() => moveMatch(-1)}><ChevronUp className="size-4" /></Button><Button size="icon-sm" variant="ghost" aria-label="Next match" disabled={!matches.length} onClick={() => moveMatch(1)}><ChevronDown className="size-4" /></Button><Button size="icon-sm" variant="ghost" aria-label="Close search" onClick={() => { setSearchOpen(false); setQuery("") }}><X className="size-4" /></Button></div>}
-    {error && <div className="mx-2 mt-2 flex shrink-0 items-start gap-2 rounded-xl border border-destructive/25 bg-destructive/8 px-3 py-2 sm:mx-5"><p role="alert" className="min-w-0 flex-1 break-words text-sm text-destructive">{error}</p><Button size="icon-sm" variant="ghost" aria-label="Dismiss channel error" onClick={() => setError("")}><X className="size-4" /></Button></div>}
-    {pinned.length > 0 && <button type="button" className="flex shrink-0 items-center gap-2 border-b border-border/70 bg-card/40 px-4 py-1.5 text-left text-xs text-primary" onClick={() => { setInfoTab("pins"); setInfoOpen(true) }}><Pin className="size-3.5 shrink-0" /><span className="shrink-0">{pinned.length} pinned</span><span className="truncate text-muted-foreground">{displaySummary(pinned.at(-1)!)}</span></button>}
+    {searchOpen && <div role="search" aria-label="Search this channel" className="thread-search">
+      <div className="search-field"><Search aria-hidden="true" /><input ref={searchInput} type="text" enterKeyHint="search" aria-label="Search messages" placeholder="Search this channel" value={query} onChange={event => { setQuery(event.target.value); setMatchIndex(0) }} onKeyDown={event => { if (event.nativeEvent.isComposing) return; if (event.key === "Enter") { event.preventDefault(); moveMatch(event.shiftKey ? -1 : 1) } else if (event.key === "Escape") closeSearch() }} /></div>
+      <span role="status" data-idle={!searchTerm || undefined}>{searchTerm ? matches.length ? `${selectedMatch + 1} of ${matches.length}` : "No matches" : ""}</span>
+      <button type="button" className="thread-action" aria-label="Previous match" title="Previous match" disabled={!matches.length} onClick={() => moveMatch(-1)}><ChevronUp /></button>
+      <button type="button" className="thread-action" aria-label="Next match" title="Next match" disabled={!matches.length} onClick={() => moveMatch(1)}><ChevronDown /></button>
+      <button type="button" className="thread-action" aria-label="Close search" title="Close search" onClick={closeSearch}><X /></button>
+    </div>}
+    {error && <div className="thread-alert"><p role="alert">{error}</p><button type="button" className="thread-action" aria-label="Dismiss channel error" title="Dismiss" onClick={() => setError("")}><X /></button></div>}
     <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-    <div ref={viewport} role="region" aria-label="Channel messages" tabIndex={0} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-2 py-3 sm:px-5" onScroll={event => { const node = event.currentTarget, wasNear = nearBottom.current; nearBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 120; setAwayFromBottom(!nearBottom.current); if (nearBottom.current) { setUnseen(0); if (!wasNear) acknowledgeVisible() } }}><div ref={viewportContent} className="mx-auto w-full max-w-4xl">
-      <p className="mb-3 border-b border-border/70 pb-2 text-[11px] leading-5 text-muted-foreground">Messages are visible to community members. Your history starts when you join.</p>
-      {!messages.length && <div className="space-y-3 py-8"><Hash className="size-7 text-primary" /><h3 className="text-2xl tracking-tight">No messages in #{channel.name} yet.</h3>{canPost && <p className="text-sm text-muted-foreground">Send messages, files, voice notes and polls below.</p>}</div>}
-      {messages.map((message, index) => {
-        const mine = message.senderPubKey === myPub, previous = messages[index - 1], next = messages[index + 1], date = new Date(message.timestamp)
-        const inRun = (a?: CommunityMessage, b?: CommunityMessage) => !!a && !!b && !a.hidden && !b.hidden && a.senderPubKey === b.senderPubKey && !b.replyTo && a.delivery !== "failed" && b.delivery !== "failed" && b.timestamp >= a.timestamp && b.timestamp - a.timestamp < 300_000 && new Date(a.timestamp).toDateString() === new Date(b.timestamp).toDateString()
-        const continuation = inRun(previous, message), showMetadata = !inRun(message, next) || message.editedAt || message.pinned || message.delivery === "pending" || message.delivery !== next?.delivery
-        const joinedNext = inRun(message, next)
-        const bubbleShape = mine ? `${continuation ? "rounded-tr-[var(--radius-bubble-joined)]" : ""} ${joinedNext ? "rounded-br-[var(--radius-bubble-joined)]" : ""}` : `${continuation ? "rounded-tl-[var(--radius-bubble-joined)]" : ""} ${joinedNext ? "rounded-bl-[var(--radius-bubble-joined)]" : ""}`
-        const quoted = message.replyTo ? byId.get(message.replyTo) : undefined
-        const role = community.owner === message.senderPubKey ? "primary owner" : community.coOwners?.includes(message.senderPubKey) ? "co-owner" : community.moderators.includes(message.senderPubKey) ? "moderator" : ""
-        return <div key={message.id} id={`community-message-${message.id}`} ref={node => { if (node) messageNodes.current.set(message.id, node); else messageNodes.current.delete(message.id) }} data-message-run={continuation ? "continuation" : "start"} className={`group/message ${continuation ? "pt-0.5" : "pt-3"} ${activeMatch === message.id || highlightedId === message.id ? "rounded-xl ring-2 ring-primary/70 ring-offset-2 ring-offset-background" : ""}`}>{selectedMessages !== null && canShareMessage(message) && <label className="mb-1 flex min-h-10 cursor-pointer items-center gap-2 text-xs text-muted-foreground"><input type="checkbox" className="size-4 accent-primary" aria-label={`Select message ${message.id}`} checked={selectedMessages.includes(message.id)} disabled={!selectedMessages.includes(message.id) && selectedMessages.length >= MAX_SHARED_MESSAGES} onChange={() => setSelectedMessages(current => toggleSharedSelection(current || [], message.id))} />Select message</label>}
-          {(!previous || new Date(previous.timestamp).toDateString() !== date.toDateString()) && <p className="flex justify-center pb-3 pt-4"><span className="rounded-full border border-border/60 bg-card/80 px-3 py-1 text-[11px] font-medium text-muted-foreground">{date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</span></p>}
-          <div className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
-            {!continuation && <p className={`mb-0.5 flex max-w-full items-baseline gap-2 text-xs ${mine ? "mr-1" : "ml-1"}`}><span className="truncate font-medium text-primary">{displayName(message.senderPubKey)}</span>{role && <span className="shrink-0 text-[10px] text-muted-foreground">{role}</span>}</p>}
-            <div className={`flex w-full min-w-0 items-start gap-1 ${mine ? "flex-row-reverse" : ""}`}>
-              <div className={`min-w-0 max-w-[calc(100%-2.5rem)] break-words rounded-[var(--radius-bubble)] ${bubbleShape} px-3.5 py-2 text-[15px] leading-[1.45] [overflow-wrap:anywhere] sm:max-w-[min(78%,42rem)] ${mine ? "border border-transparent bg-message-outgoing text-message-outgoing-foreground" : "border border-border/60 bg-message-incoming text-message-incoming-foreground"}`}>
-                {message.hidden ? <p className="text-sm italic text-muted-foreground">Message hidden by a moderator.</p> : <>
-                  {message.replyTo && <button type="button" disabled={!quoted || quoted.hidden} aria-label={quoted && !quoted.hidden ? "Jump to replied message" : "Original message is unavailable"} className="mb-1.5 block w-full rounded-r border-l-2 border-current/40 bg-current/5 px-2 py-1 text-left text-xs" onClick={() => quoted && jumpToMessage(quoted.id)}><span className="block font-medium">{quoted ? displayName(quoted.senderPubKey) : "Reply"}</span><span className="line-clamp-2 opacity-70">{quoted ? displaySummary(quoted) : "Original message is not saved on this device."}</span></button>}
-                  {message.shared ? <SharedMessageBundle bundle={message.shared} /> : !!message.content && !message.poll && <RichMessage text={message.content} highlight={query.trim()} mentions={message.mentions} displayName={displayName} />}
+    <div className="thread-scroll">
+      <RelayPill status={api.status} />
+      <div ref={viewport} role="region" aria-label="Channel messages" tabIndex={0} className="thread-list channel-list" onScroll={event => {
+        const node = event.currentTarget, wasNear = nearBottom.current, box = `${node.clientHeight}:${node.scrollHeight}`
+        // A photo that just took its room moves the end away; the observer above follows it there.
+        if (wasNear && box !== measured.current) { measured.current = box; return }
+        measured.current = box; nearBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 120; setAwayFromBottom(!nearBottom.current); if (nearBottom.current) { setUnseen(0); if (!wasNear) acknowledgeVisible() } }}><div ref={viewportContent}>
+        <div className="thread-start" data-empty={!messages.length || undefined}><div className="thread-intro">
+          <ChannelMark channel={channel} size={72} />
+          <div className="thread-name">{channel.name}</div>
+          {!messages.length && <h3 className="sr-only">No messages in #{channel.name} yet.</h3>}
+          <p>Messages are visible to community members. Your history starts when you join.</p>
+        </div></div>
+        {messages.map((message, index) => {
+          const mine = message.senderPubKey === myPub, previous = messages[index - 1], next = messages[index + 1], time = times.get(message.id)!
+          const continuation = inRun(previous, message), joinedNext = inRun(message, next)
+          const showMetadata = !joinedNext || !!message.editedAt || message.pinned || message.delivery === "pending" || message.delivery !== next?.delivery
+          const quoted = message.replyTo ? byId.get(message.replyTo) : undefined, quotable = !!quoted && !quoted.hidden
+          const kind = message.hidden ? "text" : bubbleKind(message)
+          const loose = message.hidden ? [] : (message.mentions || []).filter(pub => formatMentionText(message.content, [pub], () => "\u0000") === message.content)
+          // Channels share no reads and no deliveries, so a sent message never claims more than that.
+          const shownAs = { ...message, delivery: message.delivery === "delivered" || message.delivery === "read" ? "sent" as const : message.delivery, ...(message.hidden ? { pinned: false, editedAt: undefined } : {}) }
+          const meta = <MessageMeta message={shownAs} mine={mine} self={false} group shown={!!showMetadata} time={time} />
+          return <div key={message.id} id={`community-message-${message.id}`} ref={node => { if (node) messageNodes.current.set(message.id, node); else messageNodes.current.delete(message.id) }} data-message-run={continuation ? "continuation" : "start"} data-mine={mine || undefined} data-last={index === messages.length - 1 || undefined} className="message">
+            {(!previous || times.get(previous.id)!.dayKey !== time.dayKey) && <p className="message-day">{dayLabel(message.timestamp)}</p>}
+            <div className={`message-line ${openedWith.has(message.id) ? "" : `message-enter ${mine ? "origin-bottom-right" : "origin-bottom-left"}`}`}>
+              {selectedMessages !== null && canShareMessage(message) && <label className="message-check"><input type="checkbox" aria-label={`Select message ${message.id}`} checked={selectedMessages.includes(message.id)} disabled={!selectedMessages.includes(message.id) && selectedMessages.length >= MAX_SHARED_MESSAGES} onChange={() => setSelectedMessages(current => toggleSharedSelection(current || [], message.id))} /></label>}
+              {!mine && <span aria-hidden="true" className="message-avatar">{!joinedNext && <IdentityIcon pubKey={message.senderPubKey} name={displayName(message.senderPubKey)} size={32} />}</span>}
+              <div className="bubble" data-kind={kind} data-joined-top={continuation || undefined} data-joined-bottom={joinedNext || undefined} data-tail={(!joinedNext && !(kind === "media" && !message.content)) || undefined} data-found={activeMatch === message.id || highlightedId === message.id || undefined}>
+                {!mine && !continuation ? <MemberName pub={message.senderPubKey} name={displayName(message.senderPubKey)} role={roleOf(message.senderPubKey)} /> : <span className="sr-only">{displayName(message.senderPubKey)}:</span>}
+                {message.hidden ? <BubbleText content="hidden"><span className="bubble-hidden">Message hidden by a moderator.</span>{meta}</BubbleText> : <>
+                  {message.replyTo && <ReplyQuote name={quoted ? displayName(quoted.senderPubKey) : ""} text={quotable ? displaySummary(quoted) : ""} available={quotable} onJump={() => { if (quoted) jumpToMessage(quoted.id) }} />}
                   {attachmentView(message)}
+                  {message.shared && <SharedMessageBundle bundle={message.shared} />}
                   {message.poll && <PollCard question={message.poll.question} options={message.poll.options.map((text, i) => ({ id: String(i), text }))} votes={Object.fromEntries(Object.entries(message.poll.votes).map(([pub, option]) => [pub, String(option)]))} myPub={myPub} disabled={!usable} onVote={option => api.vote(community.id, channel.id, message.id, Number(option))} />}
-                  {!!message.mentions?.length && <p className="mt-1 text-xs opacity-65">Mentioned: {message.mentions.map(displayName).join(", ")}</p>}
+                  {!!message.mentions?.length && <p className={loose.length ? "bubble-note" : "sr-only"}>Mentioned: {message.mentions.map(displayName).join(", ")}</p>}
+                  {!message.shared && !message.poll && message.content
+                    ? <BubbleText content={[message.content, searchTerm, !!showMetadata, message.delivery, message.pinned, message.editedAt].join("\n")}><RichMessage text={message.content} highlight={query.trim()} mentions={message.mentions} displayName={displayName} />{meta}</BubbleText> : meta}
                 </>}
               </div>
-              <DropdownMenu><DropdownMenuTrigger asChild><button type="button" aria-label="Message actions" className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/message:opacity-100 data-[state=open]:bg-muted data-[state=open]:opacity-100 [@media(pointer:coarse)]:opacity-60"><MoreHorizontal className="size-4" /></button></DropdownMenuTrigger><DropdownMenuContent align={mine ? "end" : "start"} onCloseAutoFocus={event => { const action = afterMenuClose.current; if (action) { event.preventDefault(); afterMenuClose.current = null; action() } }}>
-                <div className="px-2 py-1.5 text-xs text-muted-foreground"><time dateTime={date.toISOString()}>{date.toLocaleString()}</time></div>
-                {!message.hidden && <><DropdownMenuItem onSelect={() => void act(() => navigator.clipboard.writeText(summary(message)), "Message copied.")}><Copy />Copy</DropdownMenuItem><DropdownMenuItem disabled={!canPost} onSelect={() => { afterMenuClose.current = () => { setReplyTo(message.id); input.current?.focus() } }}><Reply />Reply</DropdownMenuItem>{mine && !!message.content && !message.attachment && !message.poll && !message.shared && <DropdownMenuItem disabled={!canPost || actionBusy} onSelect={() => { afterMenuClose.current = () => setEditing(message) }}><Pencil />Edit</DropdownMenuItem>}<DropdownMenuItem disabled={!canPost || actionBusy} onSelect={() => void act(() => api.pinMessage(community.id, channel.id, message.id, !message.pinned), message.pinned ? "Message unpinned." : "Message pinned.")}>{message.pinned ? <PinOff /> : <Pin />}{message.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>{mine && message.delivery === "failed" && <DropdownMenuItem disabled={sending} onSelect={() => void retryMessages([message])}><RotateCw />Retry message</DropdownMenuItem>}<DropdownMenuSeparator /><DropdownMenuItem onSelect={() => { afterMenuClose.current = () => onReport(message) }}><Flag />Report message</DropdownMenuItem>{moderator && <DropdownMenuItem disabled={actionBusy} onSelect={() => onHide(message)}><Shield />Hide message</DropdownMenuItem>}</>}
-                <DropdownMenuSeparator /><DropdownMenuItem variant="destructive" disabled={sending || deleting} onSelect={() => { afterMenuClose.current = () => { deleteMenu.current = messageNodes.current.get(message.id)?.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]') || null; setDeleteError(""); setDeleteTarget(message) } }}><Trash2 />Delete for me…</DropdownMenuItem>
-              </DropdownMenuContent></DropdownMenu>
+              <MessageActions align={mine ? "end" : "start"} onReply={canPost && !message.hidden ? () => { setReplyTo(message.id); input.current?.focus() } : undefined} onCloseAutoFocus={event => { const action = afterMenuClose.current; if (action) { event.preventDefault(); afterMenuClose.current = null; action() } }}>
+                <div className="px-2.5 py-1.5 text-[13px] text-muted-foreground"><time dateTime={time.iso}>{time.full}</time></div>
+                {!message.hidden && <>
+                  <DropdownMenuItem disabled={!canPost} onSelect={() => { afterMenuClose.current = () => { setReplyTo(message.id); input.current?.focus() } }}><Reply />Reply</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void act(() => navigator.clipboard.writeText(summary(message)), "Message copied.")}><Copy />Copy</DropdownMenuItem>
+                  {!!message.content && !message.shared && !message.poll && <DropdownMenuItem className="touch-only" onSelect={() => { afterMenuClose.current = () => selectMessageText(messageNodes.current.get(message.id)) }}><TextFormat />Select text</DropdownMenuItem>}
+                  {mine && !!message.content && !message.attachment && !message.poll && !message.shared && <DropdownMenuItem disabled={!canPost || actionBusy} onSelect={() => { afterMenuClose.current = () => setEditing(message) }}><Pencil />Edit</DropdownMenuItem>}
+                  <DropdownMenuItem disabled={!canPost || actionBusy} onSelect={() => void act(() => api.pinMessage(community.id, channel.id, message.id, !message.pinned), message.pinned ? "Message unpinned." : "Message pinned.")}>{message.pinned ? <PinOff /> : <Pin />}{message.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>
+                  {mine && message.delivery === "failed" && <DropdownMenuItem disabled={sending} onSelect={() => void retryMessages([message])}><RotateCw />Retry message</DropdownMenuItem>}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => { afterMenuClose.current = () => onReport(message) }}><Flag />Report message</DropdownMenuItem>
+                  {moderator && <DropdownMenuItem disabled={actionBusy} onSelect={() => onHide(message)}><Shield />Hide message</DropdownMenuItem>}
+                </>}
+                <DropdownMenuItem variant="destructive" disabled={sending || deleting} onSelect={() => { afterMenuClose.current = () => { deleteMenu.current = messageNodes.current.get(message.id)?.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]') || null; setDeleteError(""); setDeleteTarget(message) } }}><Trash2 />Delete for me…</DropdownMenuItem>
+              </MessageActions>
             </div>
-            <div className={showMetadata ? "mt-0.5 flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-4 tabular-nums text-muted-foreground" : "sr-only"}><time title={date.toLocaleString()} dateTime={date.toISOString()}>{date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>{message.editedAt && !message.hidden && <span title={`Edited ${new Date(message.editedAt).toLocaleString()}`}>edited</span>}{message.pinned && !message.hidden && <Pin className="size-3 text-primary" aria-label="Pinned message" />}{mine && (message.delivery === "failed" ? <button type="button" disabled={sending} onClick={() => void retryMessages([message])} className="flex min-h-7 items-center gap-1 text-destructive"><RotateCw className={`size-3 ${retrying === message.id ? "animate-spin" : ""}`} />{retrying === message.id ? "Retrying" : "Failed · Retry"}</button> : <span className="flex items-center gap-1">{message.delivery === "pending" ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}{({ pending: "Queued", sent: "Sent", delivered: "Sent", read: "Sent", received: "Received", failed: "Failed" })[message.delivery]}</span>)}</div>
-            {message.error && <p className="max-w-full break-words text-xs text-destructive">{message.error}</p>}
+            {mine && message.delivery === "failed" && <button type="button" disabled={sending} title={message.error} className="message-retry" onClick={() => void retryMessages([message])}><RotateCw className={retrying === message.id ? "animate-spin" : ""} />{retrying === message.id ? "Retrying" : "Failed · Retry"}</button>}
+            {message.error && <p className="message-error">{message.error}</p>}
           </div>
-        </div>
-      })}
-    </div></div>
-    {awayFromBottom && <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-4"><Button size="sm" variant="outline" className={`pointer-events-auto h-9 rounded-full border-border/80 bg-popover/95 shadow-[var(--float-shadow)] backdrop-blur animate-in fade-in zoom-in-95 slide-in-from-bottom-2 hover:bg-popover ${unseen ? "border-primary/40 text-primary" : ""}`} onClick={jumpToLatest}><ArrowDown className="size-4" />{unseen ? `${unseen} new message${unseen === 1 ? "" : "s"}` : "Jump to latest"}</Button></div>}
+        })}
+      </div></div>
+      {(awayFromBottom || unseen > 0) && <button type="button" className="thread-jump" title="Jump to latest" onClick={jumpToLatest}><ArrowDown />{unseen > 0 && <span aria-hidden="true" className="count-badge">{unseen > 99 ? "99+" : unseen}</span>}<span className="sr-only" aria-live="polite">{unseen ? `${unseen} new message${unseen === 1 ? "" : "s"}` : "Jump to latest"}</span></button>}
     </div>
-    {failed.length > 1 && <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border/70 px-3 py-1 text-xs"><span className="text-destructive">{batchProgress || `${failed.length} messages need another delivery attempt`}</span><Button size="sm" variant="ghost" disabled={sending} onClick={() => void retryMessages([...failed])}>Retry all</Button></div>}
-    {canPost ? <footer className="shrink-0 bg-background px-2 py-2 sm:px-4">
-      {replyTo && byId.get(replyTo) && <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2 text-xs"><Reply className="size-3 shrink-0" /><div className="min-w-0 flex-1"><span className="text-primary">Replying to {displayName(byId.get(replyTo)!.senderPubKey)}</span><p className="truncate text-muted-foreground">{displaySummary(byId.get(replyTo)!)}</p></div><Button size="icon-sm" variant="ghost" aria-label="Cancel reply" onClick={() => setReplyTo(undefined)}><X className="size-3" /></Button></div>}
-      <form onSubmit={event => { event.preventDefault(); void submit() }}><div className="rounded-[1.375rem] border border-border/80 bg-card p-1 shadow-xs transition-[border-color,box-shadow] duration-200 focus-within:border-primary/45 focus-within:ring-4 focus-within:ring-primary/10"><AttachmentComposer scopeKey={`${myPub}:${community.id}:${channel.id}`} owner={myPub} captureRef={chatRoot} pasteRef={input} composerRef={attachmentComposer} onStateChange={setAttachmentState} maxFileBytes={attachmentFileLimit(attachmentGroup)} toolbarId="community-message-tools" toolbarVisible={toolsOpen} disabled={!canPost || !draftReady} extraActions={<><MessageFormattingTools content={content} inputRef={input} disabled={!canPost || sending || !draftReady} onInsert={insertFormatting} /><Button type="button" size="sm" variant="ghost" disabled={!canPost || sending} onClick={() => setPollOpen(true)}><BarChart3 className="size-4" />Poll</Button><Button type="button" size="sm" variant="ghost" disabled={!canPost || sending} aria-expanded={mentionOpen} onClick={() => { setMentionQuery(findMentionQuery(content, input.current?.selectionStart ?? content.length, input.current?.selectionEnd ?? content.length)); setMentionIndex(0); setMentionOpen(!mentionOpen); if (!mentionOpen) requestAnimationFrame(() => document.getElementById("community-mention-0")?.focus()); else input.current?.focus() }}><AtSign className="size-4" />Mention</Button></>} onSelectGif={url => {
+    <footer className="chat-composer">
+      <div className="composer">
+        {(failed.length > 1 || batchProgress) && <div className="composer-note text-destructive"><span role="status">{batchProgress || `${failed.length} messages need another delivery attempt`}</span><Button type="button" size="sm" variant="ghost" disabled={sending} onClick={() => void retryMessages([...failed])}><RotateCw className={batchProgress ? "animate-spin" : ""} />Retry all</Button></div>}
+        {canPost ? <>
+          <form aria-label="Message composer" onSubmit={event => { event.preventDefault(); if (event.target === event.currentTarget) void submit() }}>
+            <div className="composer-field">
+              {replyTo && byId.get(replyTo) && <div className="composer-reply"><Reply aria-hidden="true" /><p><span>Replying to {byId.get(replyTo)!.senderPubKey === myPub ? "yourself" : displayName(byId.get(replyTo)!.senderPubKey)}</span><span>{displaySummary(byId.get(replyTo)!)}</span></p><button type="button" className="tray-action" aria-label="Cancel reply" title="Cancel reply" onClick={() => setReplyTo(undefined)}><X /></button></div>}
+              <AttachmentComposer scopeKey={`${myPub}:${community.id}:${channel.id}`} owner={myPub} captureRef={chatRoot} pasteRef={input} composerRef={attachmentComposer} onStateChange={setAttachmentState} maxFileBytes={attachmentFileLimit(attachmentGroup)} toolbarId="community-message-tools" toolbarVisible={toolsOpen} onToolbarClose={() => setToolsOpen(false)} voiceTool={!!content.trim()} disabled={!canPost || !draftReady} extraActions={<>
+                <button type="button" className="tool" disabled={!canPost || sending} onClick={() => setPollOpen(true)}><BarChart3 /><span>Poll</span></button>
+                <button type="button" className="tool" disabled={!canPost || sending} onClick={() => { setMentionQuery(findMentionQuery(content, input.current?.selectionStart ?? content.length, input.current?.selectionEnd ?? content.length)); setMentionIndex(0); setMentionOpen(!mentionOpen); if (!mentionOpen) requestAnimationFrame(() => document.getElementById("community-mention-0")?.focus()); else input.current?.focus() }}><AtSign /><span>Mention</span></button>
+                <MessageFormattingTools content={content} inputRef={input} disabled={!canPost || sending || !draftReady} onInsert={insertFormatting} />
+              </>} onSelectGif={url => {
         if (!canPost || sending || !draftReady) return
         const next = content.trim() ? `${content}\n${url}` : url
         if (next.length > MAX_MESSAGE_LENGTH) { setError("Send or shorten your draft before adding this GIF."); return }
@@ -383,15 +511,23 @@ function CommunityTextConversation({ api, community, channel, onReport, onHide }
         const id = await sendAttachment((_id, eventKind, payload) => api.sendEvent(community.id, channel.id, eventKind, payload), community.id, file, kind, onProgress, caption ? replyTo : undefined, attachmentGroup, caption)
         if (mounted.current) jumpToLatest()
         return id
-      }}>{messageInput}</AttachmentComposer></div></form>
-      <MessageFormattingPreview content={content} />
-      {mentionOpen && <div id="community-mention-options" role="listbox" aria-label="Mention suggestions" className="mt-1 max-h-40 overflow-y-auto rounded-xl border border-border/70 bg-popover p-1 shadow-[var(--float-shadow)]" onKeyDown={event => {
+      }}>{messageInput}</AttachmentComposer>
+            </div>
+          </form>
+          {mentionOpen && <div id="community-mention-options" role="listbox" aria-label="Mention suggestions" className="mention-list" onKeyDown={event => {
         if (event.key === "Escape") { event.preventDefault(); setMentionOpen(false); input.current?.focus() }
         if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) && mentionCandidates.length) { event.preventDefault(); const current = mentionCandidates.findIndex((_, i) => document.activeElement?.id === `community-mention-${i}`), next = event.key === "Home" ? 0 : event.key === "End" ? mentionCandidates.length - 1 : (current + (event.key === "ArrowDown" ? 1 : mentionCandidates.length - 1)) % mentionCandidates.length; setMentionIndex(next); document.getElementById(`community-mention-${next}`)?.focus() }
-      }}>{mentionCandidates.map((pub, i) => <button key={pub} id={`community-mention-${i}`} type="button" role="option" aria-selected={i === selectedMentionIndex} onPointerDown={event => event.preventDefault()} onClick={() => chooseMention(pub)} className={`flex min-w-0 w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm ${i === selectedMentionIndex ? "bg-primary/10 text-primary" : "hover:bg-muted"}`}><span className="truncate">@{displayName(pub)}</span><span className="shrink-0 font-mono text-xs text-muted-foreground">{shortAddress(pub)}</span></button>)}{!mentionCandidates.length && <p className="px-3 py-2 text-xs text-muted-foreground">No matching members.</p>}</div>}
-      {mentions.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{mentions.map(pub => <button key={pub} type="button" disabled={sending} aria-label={`Remove mention of ${displayName(pub)}`} className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-1 text-xs text-primary" onClick={() => removeMention(pub)}>@{displayName(pub)}<X className="size-3" /></button>)}</div>}
-      <div className={toolsOpen || !draftSaved ? "mt-1 flex flex-wrap justify-between gap-1 text-[11px] text-muted-foreground" : "sr-only"}><span>Enter to send · Shift + Enter for a new line · Math and Code in message tools</span><span className={!draftSaved ? "text-destructive" : ""}>{!draftSaved ? draftIssue === "read" ? "Saved draft could not be loaded" : draftIssue === "clear" ? "Sent draft cleanup is pending" : "Draft is only in this tab · Do not close it" : content ? "Draft saved on this browser" : "History saved on this browser"}</span></div>{!draftSaved && <Button type="button" size="sm" variant="ghost" onClick={retryDraftSave}>{draftIssue === "read" ? "Try loading draft again" : draftIssue === "clear" ? "Retry draft cleanup" : "Try saving draft again"}</Button>}
-    </footer> : <p className="shrink-0 border-t border-border/70 bg-muted/20 px-4 py-3 text-xs text-muted-foreground">{membershipPending ? "A member left. Messaging resumes when the owner opens Serotine and updates membership." : "Only owners and moderators can post in this announcement channel."}</p>}
+      }}>
+            {mentionCandidates.map((pub, i) => <button key={pub} id={`community-mention-${i}`} type="button" role="option" aria-selected={i === selectedMentionIndex} onPointerDown={event => event.preventDefault()} onClick={() => chooseMention(pub)}><IdentityIcon pubKey={pub} name={displayName(pub)} size={28} /><span>@{displayName(pub)}</span><span>{shortAddress(pub)}</span></button>)}
+            {!mentionCandidates.length && <p>No matching members.</p>}
+          </div>}
+          <MessageFormattingPreview content={content} />
+          {mentions.length > 0 && <div className="composer-mentions">{mentions.map(pub => <button key={pub} type="button" disabled={sending} aria-label={`Remove mention of ${displayName(pub)}`} title="Remove mention" onClick={() => removeMention(pub)}>@{displayName(pub)}<X /></button>)}</div>}
+          <div className={!draftSaved ? "composer-note text-destructive" : "sr-only"}><span>{!draftSaved ? draftIssue === "read" ? "Saved draft could not be loaded" : draftIssue === "clear" ? "Sent draft cleanup is pending" : "Draft is only in this tab · Do not close it" : content ? "Draft saved on this browser" : "History saved on this browser"}</span>{!draftSaved && <Button type="button" size="sm" variant="ghost" onClick={retryDraftSave}>{draftIssue === "read" ? "Try loading draft again" : draftIssue === "clear" ? "Retry draft cleanup" : "Try saving draft again"}</Button>}</div>
+          {content.length > MAX_MESSAGE_LENGTH - 1000 && <p className="composer-count">{content.length.toLocaleString()} / {MAX_MESSAGE_LENGTH.toLocaleString()}</p>}
+        </> : <p className="composer-note" data-closed="">{membershipPending ? "A member left. Messaging resumes when the owner opens Serotine and updates membership." : "Only owners and moderators can post in this announcement channel."}</p>}
+      </div>
+    </footer>
     {summaryOpen && summaryAllowed && api.identity && <AiSummaryDialog key={`summary:${myPub}:${key}`} identity={api.identity} conversationId={community.id} messages={summaryMessages}
       isAllowed={() => mounted.current && summaryAccess.current && plugins.getPluginAvailability(AI_SUMMARY_PLUGIN_ID, community.id).available}
       onClose={() => setSummaryOpen(false)} canSend={canPost}
@@ -403,18 +539,27 @@ function CommunityTextConversation({ api, community, channel, onReport, onHide }
       }} />}
     <PollCreator open={pollOpen && canPost} onOpenChange={setPollOpen} onCreate={async (question, options) => { if (!canPost) throw new Error("You cannot post in this channel."); await api.createPoll(community.id, channel.id, question, options); if (mounted.current) jumpToLatest() }} />
     <EditMessageDialog message={canPost ? editing : null} onClose={() => setEditing(null)} onSave={(id, value) => api.editMessage(community.id, channel.id, id, value)} />
-    <Dialog open={!!deleteTarget} onOpenChange={open => { if (!open && !deleting) setDeleteTarget(null) }}><DialogContent onOpenAutoFocus={event => { event.preventDefault(); cancelDelete.current?.focus() }} onCloseAutoFocus={event => { event.preventDefault(); if (deleteMenu.current?.isConnected) deleteMenu.current.focus(); else if (input.current && !input.current.disabled) input.current.focus(); else viewport.current?.focus() }}><DialogHeader><DialogTitle>Delete this message for you?</DialogTitle><DialogDescription>This removes the message and its attachment from saved history on this device. Other participants and linked devices keep their copies. This cannot be undone here.</DialogDescription></DialogHeader>{deleteTarget && <p className="line-clamp-3 break-words rounded-xl bg-muted p-3 text-sm text-muted-foreground">{displaySummary(deleteTarget)}</p>}{deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}<DialogFooter><Button ref={cancelDelete} variant="outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>Cancel</Button><Button variant="destructive" disabled={deleting} onClick={async () => {
+    <Dialog open={!!deleteTarget} onOpenChange={open => { if (!open && !deleting) setDeleteTarget(null) }}><DialogContent onOpenAutoFocus={event => { event.preventDefault(); cancelDelete.current?.focus() }} onCloseAutoFocus={event => { event.preventDefault(); if (deleteMenu.current?.isConnected) deleteMenu.current.focus(); else if (input.current && !input.current.disabled) input.current.focus(); else viewport.current?.focus() }}><DialogHeader><DialogTitle>Delete this message for you?</DialogTitle><DialogDescription>This removes the message and its attachment from saved history on this device. Other participants and linked devices keep their copies. This cannot be undone here.</DialogDescription></DialogHeader>{deleteTarget && <p className="line-clamp-3 break-words rounded-xl bg-muted p-3 text-sm text-muted-foreground [overflow-wrap:anywhere]">{displaySummary(deleteTarget)}</p>}{deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}<DialogFooter><Button ref={cancelDelete} variant="outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>Cancel</Button><Button variant="destructive" disabled={deleting} onClick={async () => {
       if (!deleteTarget || deleting) return
       setDeleting(true); setDeleteError("")
       try { await api.deleteMessage(community.id, channel.id, deleteTarget.id); if (mounted.current) { setDeleteTarget(null); setAnnouncement("Message deleted for you on this device.") } }
       catch (cause) { if (mounted.current) setDeleteError(failure(cause)) }
       finally { if (mounted.current) setDeleting(false) }
     }}>{deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}Delete for me</Button></DialogFooter></DialogContent></Dialog>
-    <Dialog open={infoOpen} onOpenChange={setInfoOpen}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"><DialogHeader><DialogTitle>#{channel.name}</DialogTitle><DialogDescription>Channel settings and everything shared here.</DialogDescription></DialogHeader><div role="tablist" aria-label="Channel details" className="grid grid-cols-4 gap-1 rounded-xl bg-muted/60 p-1">{detailTabs.map(([tab, label], i) => <button type="button" key={tab} id={`channel-details-${tab}`} role="tab" aria-selected={infoTab === tab} tabIndex={infoTab === tab ? 0 : -1} aria-controls={`channel-panel-${tab}`} className={`rounded-lg px-2 py-2 text-sm transition-colors ${infoTab === tab ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`} onClick={() => setInfoTab(tab)} onKeyDown={event => { const next = event.key === "ArrowRight" ? detailTabs[(i + 1) % 4][0] : event.key === "ArrowLeft" ? detailTabs[(i + 3) % 4][0] : event.key === "Home" ? "settings" : event.key === "End" ? "pins" : null; if (next) { event.preventDefault(); setInfoTab(next); document.getElementById(`channel-details-${next}`)?.focus() } }}>{label}</button>)}</div><div role="tabpanel" id={`channel-panel-${infoTab}`} aria-labelledby={`channel-details-${infoTab}`} className="min-h-32 space-y-3">
-      {infoTab === "settings" && <div className="space-y-4"><div className="space-y-2"><Label htmlFor="channel-notifications" className="flex items-center gap-2"><Bell className="size-4" />Channel notifications</Label><select id="channel-notifications" value={api.preferences.notifications[key] ?? community.notificationMode} disabled={actionBusy} onChange={event => void act(() => api.setNotificationMode(key, event.target.value as NotificationMode))} className="h-10 w-full rounded-lg border border-border/70 bg-card px-3 text-sm"><option value="all">All messages</option><option value="mentions">Mentions only</option><option value="muted">Muted</option></select><p className="text-xs text-muted-foreground">Browser notifications work while Serotine is open. Enable them in the inbox settings.</p></div><div className="space-y-2"><Label htmlFor="community-all-notifications">Community notifications</Label><select id="community-all-notifications" value={community.notificationMode} disabled={actionBusy} onChange={event => void act(() => api.setNotificationMode(community.id, event.target.value as NotificationMode))} className="h-10 w-full rounded-lg border border-border/70 bg-card px-3 text-sm"><option value="all">All messages</option><option value="mentions">Mentions only</option><option value="muted">Muted</option></select></div><p className="text-xs leading-relaxed text-muted-foreground">New members see messages sent after they join. Channel history stays on this browser.</p></div>}
-      {infoTab === "files" && (files.length ? [...files].reverse().map(message => <div key={message.id} className="space-y-2 rounded-xl border border-border/70 p-3">{attachmentView(message)}<button type="button" className="text-xs text-primary hover:underline" onClick={() => openMessageFromInfo(message.id)}>View message · {new Date(message.timestamp).toLocaleDateString()}</button></div>) : <p className="py-6 text-sm text-muted-foreground">Files and voice messages will appear here.</p>)}
-      {infoTab === "links" && (links.length ? links.map(({ message, url }, i) => <div key={`${message.id}:${i}`} className="space-y-2 rounded-xl border border-border/70 p-3"><a href={url} target="_blank" rel="noopener noreferrer" className="flex items-start gap-2 break-all text-sm text-primary underline"><ExternalLink className="mt-0.5 size-4 shrink-0" />{url}</a><button type="button" className="text-xs text-muted-foreground" onClick={() => openMessageFromInfo(message.id)}>View message · {displayName(message.senderPubKey)}</button></div>) : <p className="py-6 text-sm text-muted-foreground">Links from this channel will appear here.</p>)}
-      {infoTab === "pins" && (pinned.length ? [...pinned].reverse().map(message => <div key={message.id} className="rounded-xl border border-border/70 p-3"><button type="button" className="w-full text-left" onClick={() => openMessageFromInfo(message.id)}><span className="text-xs text-primary">{displayName(message.senderPubKey)}</span><p className="mt-1 line-clamp-4 whitespace-pre-wrap break-words text-sm">{displaySummary(message)}</p><span className="mt-2 block text-xs text-muted-foreground">Jump to message</span></button><Button size="sm" variant="ghost" disabled={!canPost || actionBusy} onClick={() => void act(() => api.pinMessage(community.id, channel.id, message.id, false))}><PinOff className="size-3" />Unpin</Button></div>) : <p className="py-6 text-sm text-muted-foreground">Pin a message to find it quickly here.</p>)}
-    </div>{error && <p role="alert" className="text-sm text-destructive">{error}</p>}</DialogContent></Dialog>
+    <Dialog open={infoOpen} onOpenChange={setInfoOpen}><DialogContent className="details max-h-[90dvh] overflow-y-auto">
+      <DialogHeader><ChannelMark channel={channel} size={72} /><DialogTitle>{channel.name}</DialogTitle><DialogDescription className="break-words">{community.name} · {memberCount(community)}</DialogDescription></DialogHeader>
+      <div role="tablist" aria-label="Channel details" className="segmented">{detailTabs.map(([tab, label], i) => <button type="button" key={tab} id={`channel-details-${tab}`} role="tab" aria-selected={infoTab === tab} tabIndex={infoTab === tab ? 0 : -1} aria-controls={`channel-panel-${tab}`} onClick={() => setInfoTab(tab)} onKeyDown={event => { const next = event.key === "ArrowRight" ? detailTabs[(i + 1) % 4][0] : event.key === "ArrowLeft" ? detailTabs[(i + 3) % 4][0] : event.key === "Home" ? "settings" : event.key === "End" ? "pins" : null; if (next) { event.preventDefault(); setInfoTab(next); document.getElementById(`channel-details-${next}`)?.focus() } }}>{label}</button>)}</div>
+      <div role="tabpanel" id={`channel-panel-${infoTab}`} aria-labelledby={`channel-details-${infoTab}`} className="details-panel" data-tab={infoTab}>
+        {infoTab === "settings" && <>
+          <div className="details-row"><Bell /><label htmlFor="channel-notifications">Channel notifications</label><select id="channel-notifications" value={api.preferences.notifications[key] ?? community.notificationMode} disabled={actionBusy} onChange={event => void act(() => api.setNotificationMode(key, event.target.value as NotificationMode))}><option value="all">All messages</option><option value="mentions">Mentions only</option><option value="muted">Muted</option></select></div>
+          <div className="details-row"><Bell /><label htmlFor="community-all-notifications">Community notifications</label><select id="community-all-notifications" value={community.notificationMode} disabled={actionBusy} onChange={event => void act(() => api.setNotificationMode(community.id, event.target.value as NotificationMode))}><option value="all">All messages</option><option value="mentions">Mentions only</option><option value="muted">Muted</option></select></div>
+          <p className="community-note px-3 pt-3">New members see messages sent after they join. Channel history stays on this browser.</p>
+        </>}
+        {infoTab === "files" && (files.length ? [...files].reverse().map(message => <div key={message.id} className="details-item">{attachmentView(message)}<button type="button" className="details-jump" onClick={() => openMessageFromInfo(message.id)}>View message · {new Date(message.timestamp).toLocaleDateString()}</button></div>) : <p className="details-empty">Files and voice messages will appear here.</p>)}
+        {infoTab === "links" && (links.length ? links.map(({ message, url }, i) => <div key={`${message.id}:${i}`} className="details-item"><a href={url} target="_blank" rel="noopener noreferrer">{url}</a><button type="button" className="details-jump" onClick={() => openMessageFromInfo(message.id)}>View message · {displayName(message.senderPubKey)}</button></div>) : <p className="details-empty">Links from this channel will appear here.</p>)}
+        {infoTab === "pins" && (pinned.length ? [...pinned].reverse().map(message => <div key={message.id} className="details-item details-pin"><button type="button" title="Jump to message" onClick={() => openMessageFromInfo(message.id)}><b>{displayName(message.senderPubKey)}</b><span className="line-clamp-4">{displaySummary(message)}</span></button><Button size="sm" variant="ghost" disabled={!canPost || actionBusy} onClick={() => void act(() => api.pinMessage(community.id, channel.id, message.id, false))}><PinOff className="size-4" />Unpin</Button></div>) : <p className="details-empty">Pin a message to find it quickly here.</p>)}
+      </div>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    </DialogContent></Dialog>
   </div>
 }

@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process')
 const http = require('node:http')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
+const { chooseFromAccount } = require('./inbox-smoke-support.cjs')
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3121'
 assert.match(port, /^\d+$/)
@@ -105,7 +106,7 @@ async function main() {
 
     const settings = target => target.getByRole('dialog', { name: 'Notifications and privacy', exact: true })
     async function openSettings(target) {
-      await target.getByRole('button', { name: 'Notification and privacy settings', exact: true }).click()
+      await chooseFromAccount(target, 'Notifications and privacy')
       await settings(target).waitFor()
     }
     const nickname = 'Private test nickname'

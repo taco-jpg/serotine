@@ -19,6 +19,7 @@ import {
   type ColorTheme,
   type ThemePreferences,
 } from '@/lib/themes'
+import { FIRST_PAINT_KEY } from '@/lib/first-paint.mjs'
 
 type PaletteContextValue = {
   preferences: ThemePreferences
@@ -28,6 +29,8 @@ type PaletteContextValue = {
   saveCustomTheme: (theme: ColorTheme) => void
   deleteCustomTheme: (id: string) => void
   resetPalette: () => void
+  /** The default palette is showing, but this browser has not kept the change yet. */
+  resetUnsaved: boolean
 }
 
 const PaletteContext = React.createContext<PaletteContextValue | null>(null)
@@ -41,6 +44,7 @@ export function usePalette() {
 function PaletteProvider({ children }: { children: React.ReactNode }) {
   const [preferences, setPreferences] = React.useState<ThemePreferences>(defaultThemePreferences)
   const [ready, setReady] = React.useState(false)
+  const [resetUnsaved, setResetUnsaved] = React.useState(false)
   const current = React.useRef(preferences)
   const { resolvedTheme } = useTheme()
 
@@ -66,7 +70,8 @@ function PaletteProvider({ children }: { children: React.ReactNode }) {
     const root = document.documentElement
     // Read the actual class as next-themes changes it, including system and
     // cross-tab updates. Only color properties belong to a palette.
-    let appliedKeys: string[] = []
+    // The page may have started with the colours from last time; those count as applied.
+    let appliedKeys = Object.keys(themeVariables(PRESET_THEMES[0].light))
     const apply = () => {
       for (const key of appliedKeys) root.style.removeProperty(key)
       const mode = root.classList.contains('dark') ? 'dark' : 'light'
@@ -76,6 +81,10 @@ function PaletteProvider({ children }: { children: React.ReactNode }) {
       root.dataset.palette = palette.id
     }
     apply()
+    try {
+      if (palette.id === DEFAULT_THEME_ID) window.localStorage.removeItem(FIRST_PAINT_KEY)
+      else window.localStorage.setItem(FIRST_PAINT_KEY, JSON.stringify({ light: themeVariables(palette.light), dark: themeVariables(palette.dark) }))
+    } catch { /* Without storage the page starts in the default palette. */ }
     const observer = new MutationObserver(apply)
     observer.observe(root, { attributes: true, attributeFilter: ['class'] })
     return () => {
@@ -89,6 +98,7 @@ function PaletteProvider({ children }: { children: React.ReactNode }) {
     try { window.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(next)) } catch {
       throw new Error('Could not save your theme. Browser storage may be full or disabled.')
     }
+    setResetUnsaved(false)
     current.current = next
     setPreferences(next)
   }
@@ -128,11 +138,13 @@ function PaletteProvider({ children }: { children: React.ReactNode }) {
     current.current = next
     setPreferences(next)
     try { window.localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(next)) } catch {
+      setResetUnsaved(true)
       throw new Error('Default palette restored for this session. Browser storage is unavailable, so the change could not be saved.')
     }
+    setResetUnsaved(false)
   }
 
-  return <PaletteContext.Provider value={{ preferences, palette, ready, selectPalette, saveCustomTheme, deleteCustomTheme, resetPalette }}>{children}</PaletteContext.Provider>
+  return <PaletteContext.Provider value={{ preferences, palette, ready, selectPalette, saveCustomTheme, deleteCustomTheme, resetPalette, resetUnsaved }}>{children}</PaletteContext.Provider>
 }
 
 function BrowserThemeColor() {

@@ -28,16 +28,14 @@ function NicknameEditor({ owner }: { owner: string }) {
     }
   }
 
-  return <section className="space-y-2">
-    <label htmlFor={id} className="text-sm font-medium">Private nickname</label>
-    <p id={`${id}-description`} className="text-sm text-muted-foreground">Only you see this; saved in this browser and never sent to other people.</p>
-    <form className="space-y-2" onSubmit={event => { event.preventDefault(); save(value) }}>
+  return <section className="nickname field">
+    <label htmlFor={id} className="text-xs font-medium">Private nickname</label>
+    <form className="field-row" onSubmit={event => { event.preventDefault(); save(value) }}>
       <Input id={id} value={value} placeholder="You" maxLength={MAX_LOCAL_NICKNAME_LENGTH} autoComplete="off" spellCheck={false} disabled={!owner} aria-describedby={`${id}-description`} onChange={event => { setDraft({ base: nickname, value: event.target.value }); setStatus(null) }} />
-      <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={!owner || normalizeLocalNickname(value) === nickname}>Save</Button>
-        <Button type="button" size="sm" variant="outline" disabled={!owner || (!nickname && !value)} onClick={() => save("")}>Reset</Button>
-      </div>
+      <Button type="submit" disabled={!owner || normalizeLocalNickname(value) === nickname}>Save</Button>
+      <Button type="button" variant="secondary" disabled={!owner || (!nickname && !value)} onClick={() => save("")}>Reset</Button>
     </form>
-    {status && <p role={status.error ? "alert" : "status"} className={`text-sm ${status.error ? "text-destructive" : "text-muted-foreground"}`}>{status.message}</p>}
+    <p id={`${id}-description`} className="help">Only you see this; saved in this browser and never sent to other people.</p>
+    {status && <p role={status.error ? "alert" : "status"} className={status.error ? undefined : "help"}>{status.message}</p>}
   </section>
 }

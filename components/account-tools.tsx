@@ -1,20 +1,19 @@
 "use client"
 
 import { useEffect, useId, useState } from "react"
-import { Download, HardDriveDownload, Loader2, MonitorSmartphone, Upload } from "lucide-react"
+import { Loader2 } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { IdentityConflictError, loadArchivedIdentities, shortAddress, type ArchivedIdentity, type Identity } from "@/lib/identity"
 import { backupFileLimit, exportFullBackup, restoreBackup } from "@/lib/full-backup"
 import { RestoreConfirmation } from "@/components/auth/restore-confirmation"
 import { IdentitySecurity } from "@/components/identity-security"
 import { saveDownload } from "@/lib/save-download"
 
-export function AccountTools({ identity }: { identity: Identity }) {
+export function AccountTools({ identity, open, onOpenChange }: { identity: Identity; open: boolean; onOpenChange: (open: boolean) => void }) {
   const id = useId()
-  const [open, setOpen] = useState(false)
   const [mode, setMode] = useState<"backup" | "link" | "restore" | "security">("backup")
   const [password, setPassword] = useState("")
   const [confirmation, setConfirmation] = useState("")
@@ -63,50 +62,47 @@ export function AccountTools({ identity }: { identity: Identity }) {
   }
   return <Dialog open={open} onOpenChange={value => {
     if (busy) return
-    setOpen(value); setError(null); setStatus(null)
+    onOpenChange(value); setError(null); setStatus(null)
     if (!value) { setPassword(""); setConfirmation(""); setFile(null); setShowPassword(false); setConflict(null); setSource(null) }
   }}>
-    <DialogTrigger asChild><Button variant="ghost" size="icon" title="Backups and linked devices" aria-label="Backups and linked devices"><HardDriveDownload className="size-4" /></Button></DialogTrigger>
     <DialogContent className="max-h-[90dvh] overflow-y-auto">
       <DialogHeader><DialogTitle>{mode === "security" ? "Identity security" : mode === "link" ? "Link another device" : mode === "restore" ? "Restore a backup" : source ? "Back up a previous identity" : "Back up your conversations"}</DialogTitle>
-        <DialogDescription>{mode === "security" ? "Compare encryption keys or retire an exposed address." : mode === "link" ? "Use the same Serotine identity on your computer and phone." : mode === "restore" ? "Restore a backup or switch to the identity from your other device. Conversations stay separate for each identity." : "Save an encrypted copy of your identity, contacts, messages, polls, files, voice messages and chat settings."}</DialogDescription>
+        <DialogDescription>{mode === "security" ? "Compare encryption keys or retire an exposed address." : mode === "link" ? "Use the same Serotine identity on your computer and phone." : mode === "restore" ? "Recover a backup, or switch to the identity from your other device." : "Your identity, contacts, messages, files and settings, encrypted."}</DialogDescription>
       </DialogHeader>
-      <div className="flex flex-wrap gap-2" aria-label="Backup actions">
-        {(["backup", "link", "restore", "security"] as const).map(value => <Button key={value} size="sm" variant={mode === value ? "secondary" : "ghost"} aria-pressed={mode === value} disabled={busy} onClick={() => {
+      <div className="segmented" role="group" aria-label="Backup actions">
+        {(["backup", "link", "restore", "security"] as const).map(value => <button key={value} type="button" data-state={mode === value ? "checked" : "unchecked"} aria-pressed={mode === value} disabled={busy} onClick={() => {
           setMode(value); setError(null); setStatus(null); setPassword(""); setConfirmation(""); setShowPassword(false); setConflict(null); setSource(null); setFile(null)
-        }}>{value === "backup" ? "Backup" : value === "link" ? "Link another device" : value === "security" ? "Security" : "Restore"}</Button>)}
+        }}>{value === "backup" ? "Backup" : value === "link" ? <span>Link<span className="sr-only"> another device</span></span> : value === "security" ? "Security" : "Restore"}</button>)}
       </div>
-      {(mode === "backup" || mode === "link") && !source && <p className="rounded-md border p-3 text-sm">
-        After the first device upgrades and connects, save a fresh backup there. Restore it on other devices to keep the same post-quantum keys.
-      </p>}
-      {mode === "link" && <ol className="list-decimal space-y-2 pl-5 text-sm text-muted-foreground">
-        <li>Choose a password below and download your encrypted backup.</li>
-        <li>Transfer that file to your other device.</li>
-        <li>Open Serotine there, choose <strong>I have a backup</strong>, and restore the file with your password. If you already created another identity, open <strong>Backups and linked devices → Restore</strong> and confirm the switch.</li>
-        <li>Keep Serotine open to receive new messages on either device. This backup carries your existing history.</li>
+      {mode === "link" && <ol className="steps">
+        <li><span>Choose a password and download your encrypted backup.</span></li>
+        <li><span>Move that file to your other device.</span></li>
+        <li><span>Open Serotine there, choose <strong>I have a backup</strong> and restore the file with your password. If that device already has another identity, use <strong>Backups and linked devices → Restore</strong> and confirm the switch.</span></li>
+        <li><span>The backup carries your existing history. Keep Serotine open on either device to receive new messages.</span></li>
       </ol>}
-      {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
-      {status && <p role="status" className="rounded-md border border-primary/30 bg-primary/10 p-3 text-sm text-primary">{status}</p>}
+      {error && <p role="alert">{error}</p>}
+      {status && <p role="status" className="well text-sm">{status}</p>}
       {mode === "security" ? <IdentitySecurity identity={identity} onBusyChange={setBusy} /> : <>
-      {source && mode === "backup" && <p className="text-sm text-muted-foreground">Previous address: <span className="font-mono">{shortAddress(source.publicKey)}</span>. {source.retired && "This address is retired. This backup preserves its history but cannot restore relay access."} Choose a fresh password for this file.</p>}
+      {source && mode === "backup" && <p className="help">Previous address: <span className="font-mono">{shortAddress(source.publicKey)}</span>. {source.retired && "This address is retired. This backup preserves its history but cannot restore relay access."} Choose a fresh password for this file.</p>}
       {conflict && <RestoreConfirmation conflict={conflict} busy={busy} onConfirm={() => void run(conflict.existingPublicKey)} onCancel={() => { setConflict(null); setSource(null) }} />}
-      <form className="space-y-4" onSubmit={event => { event.preventDefault(); if (!conflict) void run() }}>
-        {mode === "restore" && <div className="space-y-2"><Label htmlFor={`${id}-file`}>Serotine backup</Label><Input id={`${id}-file`} type="file" accept=".json,application/json" required disabled={busy} onChange={event => { setFile(event.target.files?.[0] ?? null); setSource(null); setConflict(null) }} /><p className="text-xs text-muted-foreground">Older backups can recover saved history. Use a backup made after the upgrade to link a device.{Number.isFinite(backupFileLimit()) ? " Maximum file size is 100 MiB." : ""} A backup of your current identity merges its history.</p></div>}
-        <div className="space-y-2"><Label htmlFor={`${id}-password`}>Backup password</Label><Input id={`${id}-password`} type={showPassword ? "text" : "password"} autoComplete={mode === "restore" ? "current-password" : "new-password"} minLength={mode === "restore" ? undefined : 12} maxLength={1024} required={mode !== "restore"} disabled={busy} value={password} onChange={event => { setPassword(event.target.value); setConflict(null) }} />
-          <label className="flex items-center gap-2 text-sm text-muted-foreground"><input type="checkbox" checked={showPassword} onChange={event => setShowPassword(event.target.checked)} />Show password</label>
-          <p className="text-xs text-muted-foreground">{mode === "restore" ? "Leave blank only for an older unencrypted identity export." : "At least 12 characters. You need this password to restore the file."}</p>
+      <form className="stack" onSubmit={event => { event.preventDefault(); if (!conflict) void run() }}>
+        {mode === "restore" && <div className="field"><Label htmlFor={`${id}-file`}>Serotine backup</Label><Input id={`${id}-file`} type="file" accept=".json,application/json" required disabled={busy} onChange={event => { setFile(event.target.files?.[0] ?? null); setSource(null); setConflict(null) }} /><p className="help">A backup of your current identity merges its history. Another identity keeps its own conversations. To link a device, use a backup made after the upgrade; older ones still recover saved history.{Number.isFinite(backupFileLimit()) ? " Maximum file size is 100 MiB." : ""}</p></div>}
+        <div className="field"><Label htmlFor={`${id}-password`}>Backup password</Label><Input id={`${id}-password`} type={showPassword ? "text" : "password"} autoComplete={mode === "restore" ? "current-password" : "new-password"} minLength={mode === "restore" ? undefined : 12} maxLength={1024} required={mode !== "restore"} disabled={busy} value={password} aria-describedby={`${id}-password-help`} onChange={event => { setPassword(event.target.value); setConflict(null) }} />
+          <p id={`${id}-password-help`} className="help">{mode === "restore" ? "Leave blank only for an older unencrypted identity export." : "At least 12 characters. You need this password to restore the file."}</p>
         </div>
-        {mode !== "restore" && <div className="space-y-2">
+        {mode !== "restore" && <div className="field">
           <Label htmlFor={`${id}-confirmation`}>Confirm password</Label>
           <Input id={`${id}-confirmation`} type={showPassword ? "text" : "password"} autoComplete="new-password" aria-describedby={`${id}-confirmation-help`} required maxLength={1024} disabled={busy} value={confirmation} onChange={event => setConfirmation(event.target.value)} onPaste={event => event.preventDefault()} onDrop={event => event.preventDefault()} />
-          <p id={`${id}-confirmation-help`} className="text-xs text-muted-foreground">Retype your password to confirm it. Pasting and dropping text are disabled here. You can still copy from either box.</p>
+          <p id={`${id}-confirmation-help`} className="help">Type it again. Pasting is off here, copying still works.</p>
         </div>}
-        <Button type="submit" className="w-full" disabled={busy || !!conflict || (mode === "restore" ? !file : password.length < 12 || !confirmation)}>
-          {busy ? <Loader2 className="mr-2 size-4 animate-spin" /> : mode === "restore" ? <Upload className="mr-2 size-4" /> : mode === "link" ? <MonitorSmartphone className="mr-2 size-4" /> : <Download className="mr-2 size-4" />}
+        <label className="check"><input type="checkbox" checked={showPassword} onChange={event => setShowPassword(event.target.checked)} />Show password</label>
+        <Button type="submit" className="dialog-main" disabled={busy || !!conflict || (mode === "restore" ? !file : password.length < 12 || !confirmation)}>
+          {busy && <Loader2 className="size-4 animate-spin" />}
           {busy ? (mode === "restore" ? "Restoring…" : "Encrypting backup…") : mode === "restore" ? "Restore backup" : mode === "link" ? "Download device transfer" : "Download encrypted backup"}
         </Button>
       </form>
-      {mode === "restore" && (archives.length > 0 || archiveError) && <div className="space-y-3 border-t pt-4"><h3 className="text-sm font-medium">Previous identities on this browser</h3>{archiveError && <p role="alert" className="text-sm text-destructive">{archiveError}</p>}{archives.map(archived => <div key={archived.publicKey} className="space-y-2 rounded-md border p-3"><p className="break-all font-mono text-xs">{archived.publicKey}</p>{archived.retired && <p className="text-xs text-muted-foreground">Retired address. Saved history remains available to back up; relay access is disabled.</p>}<div className="flex flex-wrap gap-2">{!archived.retired && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setSource(archived); setFile(null); setPassword(""); setShowPassword(false); setConflict(null); void run(undefined, archived) }}>Use saved identity</Button>}<Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { setSource(archived); setMode("backup"); setPassword(""); setConfirmation(""); setShowPassword(false); setConflict(null); setError(null); setStatus(null) }}>Back up saved history</Button></div></div>)}</div>}
+      {(mode === "backup" || mode === "link") && !source && <p className="help">After the first device upgrades and connects, save a fresh backup there. Restore it on other devices to keep the same post-quantum keys.</p>}
+      {mode === "restore" && (archives.length > 0 || archiveError) && <div className="set rule"><h3>Previous identities on this browser</h3>{archiveError && <p role="alert">{archiveError}</p>}<div className="rows">{archives.map(archived => <div key={archived.publicKey} className="set"><p className="code">{archived.publicKey}</p>{archived.retired && <p className="help">Retired address. Saved history remains available to back up; relay access is disabled.</p>}<div className="flex flex-wrap gap-2">{!archived.retired && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { setSource(archived); setFile(null); setPassword(""); setShowPassword(false); setConflict(null); void run(undefined, archived) }}>Use saved identity</Button>}<Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { setSource(archived); setMode("backup"); setPassword(""); setConfirmation(""); setShowPassword(false); setConflict(null); setError(null); setStatus(null) }}>Back up saved history</Button></div></div>)}</div></div>}
       </>}
     </DialogContent>
   </Dialog>

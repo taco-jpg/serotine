@@ -1,7 +1,7 @@
 "use client"
 
 import { useDeferredValue, useEffect, useId, useRef, useState, type RefObject } from "react"
-import { Code2, Sigma } from "lucide-react"
+import { Code2, Sigma } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -58,10 +58,10 @@ export function MessageFormattingTools({ content, inputRef, disabled = false, on
   }
 
   return <>
-    <Button type="button" variant="ghost" size="sm" disabled={disabled} onPointerDown={event => event.preventDefault()} onClick={() => open("math")}><Sigma className="size-4" />Math</Button>
-    <Button type="button" variant="ghost" size="sm" disabled={disabled} onPointerDown={event => event.preventDefault()} onClick={() => open("code")}><Code2 className="size-4" />Code</Button>
+    <button type="button" className="tool" disabled={disabled} onPointerDown={event => event.preventDefault()} onClick={() => open("math")}><Sigma /><span>Math</span></button>
+    <button type="button" className="tool" disabled={disabled} onPointerDown={event => event.preventDefault()} onClick={() => open("code")}><Code2 /><span>Code</span></button>
     <Dialog open={!!session && !disabled} onOpenChange={value => { if (!value) setSession(null) }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl" onOpenAutoFocus={event => { event.preventDefault(); sourceInput.current?.focus() }} onCloseAutoFocus={event => {
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" onOpenAutoFocus={event => { event.preventDefault(); sourceInput.current?.focus() }} onCloseAutoFocus={event => {
         event.preventDefault()
         const node = inputRef.current
         if (!node?.isConnected || node.disabled) return
@@ -69,15 +69,15 @@ export function MessageFormattingTools({ content, inputRef, disabled = false, on
         if (restoreCaret.current !== null) node.setSelectionRange(restoreCaret.current, restoreCaret.current)
       }}>
         <DialogHeader><DialogTitle>{session?.kind === "math" ? "Add math" : "Add code"}</DialogTitle><DialogDescription>{session?.kind === "math" ? "Type a LaTeX formula and check the preview as you type." : "Paste or type code and check exactly how it will appear."}</DialogDescription></DialogHeader>
-        <div className="min-w-0 space-y-3" onKeyDown={event => {
+        <div className="stack" onKeyDown={event => {
           if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); insert() }
         }}>
-          {session?.kind === "math" ? <div className="flex flex-wrap items-center gap-2"><Label htmlFor={displayId}>Layout</Label><select id={displayId} value={display ? "block" : "inline"} onChange={event => setDisplay(event.target.value === "block")} className="h-9 rounded-lg border border-input bg-background px-2 text-sm"><option value="block">On its own line</option><option value="inline">In text</option></select></div> : <div className="space-y-1"><Label htmlFor={languageId}>Language (optional)</Label><Input id={languageId} value={language} maxLength={30} placeholder="e.g. javascript or python" onChange={event => setLanguage(event.target.value)} /></div>}
-          <div className="space-y-1"><Label htmlFor={sourceId}>{session?.kind === "math" ? "LaTeX formula" : "Code"}</Label><Textarea id={sourceId} ref={sourceInput} value={source} rows={5} maxLength={session?.kind === "math" ? 2000 : MAX_MESSAGE_LENGTH} autoComplete="off" autoCorrect="off" spellCheck={false} className="max-h-64 resize-y font-mono text-base md:text-sm" placeholder={session?.kind === "math" ? "\\frac{x^2}{2}" : "Paste your code here"} onChange={event => setSource(event.target.value)} /></div>
-          <div role="region" aria-label="Formatting preview" className="min-w-0 rounded-xl border border-border/70 bg-muted/30 p-3"><p className="mb-2 text-xs font-medium text-muted-foreground">Live preview</p><div className="max-h-60 overflow-auto">{preview ? <RichMessage preview text={preview} /> : <p className="text-sm text-muted-foreground">{session?.kind === "math" ? "Your formula will appear here." : "Your code will appear here."}</p>}</div></div>
-          {issue && <p role="alert" className="text-sm text-destructive">{issue}</p>}
+          {session?.kind === "math" ? <div className="field"><Label htmlFor={displayId}>Layout</Label><select id={displayId} value={display ? "block" : "inline"} onChange={event => setDisplay(event.target.value === "block")}><option value="block">On its own line</option><option value="inline">In text</option></select></div> : <div className="field"><Label htmlFor={languageId}>Language (optional)</Label><Input id={languageId} value={language} maxLength={30} placeholder="e.g. javascript or python" onChange={event => setLanguage(event.target.value)} /></div>}
+          <div className="field"><Label htmlFor={sourceId}>{session?.kind === "math" ? "LaTeX formula" : "Code"}</Label><Textarea id={sourceId} ref={sourceInput} value={source} rows={5} maxLength={session?.kind === "math" ? 2000 : MAX_MESSAGE_LENGTH} autoComplete="off" autoCorrect="off" spellCheck={false} className="!min-h-32 max-h-64 resize-y font-mono" placeholder={session?.kind === "math" ? "\\frac{x^2}{2}" : "Paste your code here"} onChange={event => setSource(event.target.value)} /></div>
+          <div role="region" aria-label="Formatting preview" className="well"><p className="help mb-1">Live preview</p><div className="max-h-60 overflow-auto">{preview ? <RichMessage preview text={preview} /> : <p className="text-muted-foreground">{session?.kind === "math" ? "Your formula will appear here." : "Your code will appear here."}</p>}</div></div>
+          {issue && <p role="alert">{issue}</p>}
         </div>
-        <DialogFooter><Button type="button" variant="outline" onClick={() => setSession(null)}>Cancel</Button><Button type="button" disabled={disabled || !!issue || !formatted} onClick={insert}>Insert {session?.kind === "math" ? "math" : "code"}</Button></DialogFooter>
+        <DialogFooter><Button type="button" variant="secondary" onClick={() => setSession(null)}>Cancel</Button><Button type="button" disabled={disabled || !!issue || !formatted} onClick={insert}>Insert {session?.kind === "math" ? "math" : "code"}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </>
@@ -86,5 +86,5 @@ export function MessageFormattingTools({ content, inputRef, disabled = false, on
 export function MessageFormattingPreview({ content }: { content: string }) {
   const deferred = useDeferredValue(content)
   if (!hasRichFormatting(content)) return null
-  return <div role="region" aria-label="Message preview" className="mt-2 min-w-0 rounded-xl border border-border/70 bg-muted/20 px-3 py-2"><p className="mb-1 text-[11px] font-medium text-muted-foreground">Live preview</p><div className="max-h-40 overflow-auto text-sm"><RichMessage preview text={deferred} /></div></div>
+  return <div role="region" aria-label="Message preview" className="composer-preview"><p>Live preview</p><div className="max-h-40 overflow-auto"><RichMessage preview text={deferred} /></div></div>
 }

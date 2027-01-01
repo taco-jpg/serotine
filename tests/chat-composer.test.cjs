@@ -63,12 +63,15 @@ function harness(options = {}) {
         retryDraftSave() {}, draftReady: true, draftSaved: true, draftIssue: null,
       }) }
       if (specifier === '@/hooks/use-local-nickname') return { useLocalNickname: () => '' }
+      if (specifier === '@/lib/focus') return { focusMessageField() {} }
+      if (specifier === '@/hooks/use-today') return { useToday: () => new Date().toDateString() }
       if (specifier === '@/hooks/use-mention-draft') return { useMentionDraft: () => ({ mentionSpans: spans, saveMentionDraft(_value, next) { spans = next } }) }
       if (specifier === '@/lib/composer-mentions') return load('lib/composer-mentions.ts')
       if (specifier === '@/lib/shared-messages') return { canShareMessage: () => true, MAX_SHARED_MESSAGES: 20 }
       if (specifier === '@/lib/plugins') return load('lib/plugins.ts')
       if (specifier === '@/lib/identity') return { shortAddress: pub => pub }
       if (specifier === '@/lib/protocol') return { MAX_MESSAGE_LENGTH: 8000 }
+      if (specifier === '@/lib/message-dates') return load('lib/message-dates.ts')
       if (specifier === '@/lib/mention-display') return { formatMentionText: text => text }
       if (specifier === '@/components/message-text') return { literalSearch: () => null }
       if (specifier === '@/lib/attachments') return {

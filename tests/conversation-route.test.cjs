@@ -86,7 +86,9 @@ test('community inbox rows have ordinary chat sizing and retain channel, unread,
   const sharedRow = CommunityRow({ community, owner, selected: true, archived: true })
   const row = sharedRow.type(sharedRow.props)
   const link = row.props.children[0]
-  assert.match(link.props.className, /min-h-12/)
+  const ordinary = ConversationRow({ conversation: { id: owner, kind: 'direct', name: 'Cameron', members: [owner], unreadCount: 0, notificationMode: 'all' }, owner, selected: true })
+  assert.equal(link.props.className, ordinary.props.children[0].props.className)
+  assert.equal(row.props.className, ordinary.props.className)
   assert.equal(link.props['aria-current'], 'page')
   assert.equal(new URLSearchParams(link.props.href.split('#')[1]).get('id'), id)
   const html = require('react-dom/server').renderToStaticMarkup(row)

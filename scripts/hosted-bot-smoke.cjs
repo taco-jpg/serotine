@@ -12,6 +12,7 @@ const { spawn } = require('node:child_process')
 const { chromium } = require('playwright')
 const { bundle, isolatedPage, pageController } = require('../hosted-bot/runtime.cjs')
 const { makeServer } = require('../hosted-bot/connector.cjs')
+const { chooseFromStart } = require('./inbox-smoke-support.cjs')
 const root = path.resolve(__dirname, '..')
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const notice = 'Moshenic is Bowen’s managed assistant; messages are end-to-end encrypted and the owner may review DMs.'
@@ -75,7 +76,7 @@ async function main() {
       await page.getByRole('button', { name: 'Create my identity', exact: true }).click()
       await page.waitForURL(origin + '/chat')
       await page.locator('[title="Inbox connected"]').waitFor()
-      await page.getByRole('button', { name: 'Share my QR code', exact: true }).click()
+      await page.locator('main').getByRole('button', { name: 'Invite a friend', exact: true }).click()
       const invite = await page.getByLabel('Your invite link', { exact: true }).inputValue()
       const address = new URLSearchParams(new URL(invite).hash.slice(1)).get('invite')
       assert.match(address, /^04[0-9a-f]{128}$/)
@@ -84,7 +85,7 @@ async function main() {
       return { page, address }
     }
     async function add(page, address, label) {
-      await page.locator('#serotine-sidebar').getByRole('button', { name: 'Add contact', exact: true }).click()
+      await chooseFromStart(page, 'Add contact')
       const dialog = page.getByRole('dialog')
       await dialog.getByLabel('Address or invite link', { exact: true }).fill(address)
       await dialog.locator('#contact-name').fill(label)
@@ -170,7 +171,7 @@ async function main() {
     await send(owner.page, marker + ' unrelated human private')
     assert.deepEqual(await agent('pending'), { pending: false })
     await add(owner.page, bot, 'Moshenic')
-    await owner.page.getByRole('button', { name: 'Create group chat', exact: true }).click()
+    await chooseFromStart(owner.page, 'Create group chat')
     const groupDialog = owner.page.getByRole('dialog', { name: 'Create a group chat', exact: true })
     await groupDialog.getByLabel('Group name', { exact: true }).fill('Synthetic managed group')
     await groupDialog.getByRole('checkbox', { name: /Moshenic/ }).check()

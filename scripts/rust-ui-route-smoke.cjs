@@ -4,6 +4,7 @@
  * Run alongside the existing, much broader rust-browser-smoke suite. */
 const assert = require('node:assert/strict')
 const { chromium } = require('playwright')
+const { chooseFromStart } = require('./inbox-smoke-support.cjs')
 
 async function main() {
   const value = process.env.SEROTINE_TEST_URL
@@ -29,14 +30,14 @@ async function main() {
     const engine = async (p, expected = 'rust-wasm') => {
       await p.waitForFunction(name => document.documentElement.dataset.serotineRouteEngine === name, expected)
     }
-    const landing = () => page.getByRole('heading', { name: /Only.*can read it\./, level: 1 })
+    const landing = () => page.getByRole('heading', { name: /The server only gets the shadow\./, level: 1 })
     await page.goto(origin)
     await landing().waitFor()
     await engine(page)
     await page.evaluate(() => { window.__routeSmokeDocument = true })
-    await page.getByRole('link', { name: 'How it works', exact: true }).focus()
+    await page.getByRole('link', { name: 'Try it', exact: true }).focus()
     await page.keyboard.press('Enter')
-    await page.waitForURL(origin + '/#how-it-works')
+    await page.waitForURL(origin + '/#try')
     await page.getByRole('link', { name: 'Create your identity', exact: true }).first().click()
     await page.waitForURL(origin + '/login')
     await page.getByRole('heading', { name: 'Join Serotine', exact: true }).waitFor()
@@ -46,19 +47,19 @@ async function main() {
     await page.waitForURL(origin + '/chat')
     await page.locator('[title="Inbox connected"]').waitFor()
     await engine(page)
-    await page.getByRole('button', { name: 'Share my QR code', exact: true }).click()
+    await page.locator('main').getByRole('button', { name: 'Invite a friend', exact: true }).click()
     const invite = await page.getByLabel('Your invite link', { exact: true }).inputValue()
     const address = new URLSearchParams(new URL(invite).hash.slice(1)).get('invite')
     assert.match(address, /^04[0-9a-f]{128}$/)
     await page.keyboard.press('Escape')
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
-    await page.locator('a[href="/chat/' + address + '"]:visible').first().click()
+    await chooseFromStart(page, 'Message yourself')
     await page.waitForURL(origin + '/chat/' + address)
     await page.getByRole('textbox', { name: 'Message', exact: true }).waitFor()
     await engine(page)
     const draft = 'Synthetic navigation draft'
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill(draft)
-    await page.getByRole('link', { name: 'Create or join a community', exact: true }).click()
+    await chooseFromStart(page, 'Create or join a community')
     await page.waitForURL(origin + '/chat/communities')
     await page.getByRole('heading', { name: 'Communities', exact: true }).waitFor()
     await engine(page)
@@ -95,7 +96,7 @@ async function main() {
     })
     const fallbackPage = await fallback.newPage()
     await fallbackPage.goto(origin)
-    await fallbackPage.getByRole('heading', { name: /Only.*can read it\./, level: 1 }).waitFor()
+    await fallbackPage.getByRole('heading', { name: /The server only gets the shadow\./, level: 1 }).waitFor()
     await engine(fallbackPage, 'typescript')
     await fallbackPage.getByRole('link', { name: 'Create your identity', exact: true }).first().click()
     await fallbackPage.getByRole('heading', { name: 'Join Serotine', exact: true }).waitFor()

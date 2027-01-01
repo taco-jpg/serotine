@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Loader2, Share2, X } from "lucide-react"
+import { Loader2, Share2, X } from "@/components/ui/icons"
 import { useCommunities, useMessaging } from "@/components/messaging-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -21,10 +21,10 @@ export function MessageSelectionToolbar({ source, messages, selected, onCancel }
   onCancel: () => void
 }) {
   const [open, setOpen] = useState(false)
-  return <><div role="region" aria-label="Message selection" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-3 py-2">
-    <span role="status" className="min-w-0 flex-1 text-sm">{selected.length}/{MAX_SHARED_MESSAGES} selected</span>
-    <Button size="sm" disabled={!selected.length} onClick={() => setOpen(true)}><Share2 className="size-4" />Share selected</Button>
-    <Button size="sm" variant="ghost" onClick={onCancel}><X className="size-4" />Cancel selection</Button>
+  return <><div role="region" aria-label="Message selection" className="thread-select">
+    <span role="status" className="min-w-0 flex-1">{selected.length}/{MAX_SHARED_MESSAGES} selected</span>
+    <Button size="sm" disabled={!selected.length} onClick={() => setOpen(true)}><Share2 />Share<span className="sr-only"> selected</span></Button>
+    <Button size="sm" variant="ghost" onClick={onCancel}><X />Cancel<span className="sr-only"> selection</span></Button>
   </div>{open && <ShareMessagesDialog source={source} messages={messages} selected={selected} onClose={() => setOpen(false)} onComplete={onCancel} />}</>
 }
 
@@ -64,14 +64,14 @@ function ShareMessagesDialog({ source, messages, selected, onClose, onComplete }
     } catch (cause) { if (mounted.current) setError(cause instanceof Error ? cause.message : "These messages could not be shared.") }
     finally { if (mounted.current) setBusy(false) }
   }
-  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}><DialogContent className="max-h-[90dvh] overflow-y-auto">
     <DialogHeader><DialogTitle>Share selected messages</DialogTitle><DialogDescription>Review the copy and choose who will receive it. Source edits or deletion will not change a copy already shared.</DialogDescription></DialogHeader>
-    {snapshot.bundle && <div className="max-h-[40dvh] overflow-y-auto"><SharedMessageBundle bundle={snapshot.bundle} /></div>}
-    <p className="text-xs leading-relaxed text-muted-foreground">Only selected text, sender address labels, timestamps, and file names/sizes are copied. File bytes and access keys are excluded. Local contact names and optional profile fields are not shared.</p>
-    <label className="space-y-2 text-sm font-medium">Destination<select aria-label="Share destination" className="mt-2 h-10 w-full min-w-0 rounded-lg border border-border bg-background px-2 text-sm" disabled={busy} value={destinationKey} onChange={event => setDestinationKey(event.target.value)}><option value="">Choose a conversation or channel</option>{destinations.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
-    {!destinations.length && <p className="text-sm text-muted-foreground">There are no available destinations. Accept or create a conversation first.</p>}
+    <label className="field"><span>Destination</span><select aria-label="Share destination" disabled={busy} value={destinationKey} onChange={event => setDestinationKey(event.target.value)}><option value="">Choose a conversation or channel</option>{destinations.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}</select></label>
+    {!destinations.length && <p className="help">There are no available destinations. Accept or create a conversation first.</p>}
     {destination && <p className="break-words text-sm">Send this copy to <strong>{destination.label}</strong>.</p>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    <DialogFooter><Button variant="outline" disabled={busy} onClick={onClose}>Cancel</Button><Button disabled={busy || !snapshot.bundle || !destination || !messaging.ready} onClick={() => void send()}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Share2 className="size-4" />}Send shared copy</Button></DialogFooter>
+    {snapshot.bundle && <div className="well max-h-[40dvh] overflow-y-auto"><SharedMessageBundle bundle={snapshot.bundle} /></div>}
+    <p className="help">Only selected text, sender address labels, timestamps, and file names/sizes are copied. File bytes and access keys are excluded. Local contact names and optional profile fields are not shared.</p>
+    {error && <p role="alert">{error}</p>}
+    <DialogFooter><Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button><Button disabled={busy || !snapshot.bundle || !destination || !messaging.ready} onClick={() => void send()}>{busy && <Loader2 className="size-4 animate-spin" />}Send shared copy</Button></DialogFooter>
   </DialogContent></Dialog>
 }

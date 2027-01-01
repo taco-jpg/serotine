@@ -26,18 +26,21 @@ export function WakeBridgeSettings() {
     } catch { setError("Wake preferences could not be updated. Stop the local companion if you need to revoke delivery.") }
     finally { setBusy(false) }
   }
-  return <section className="space-y-3 border-t border-border pt-4" aria-label="Local wake bridge" data-revision={revision}>
-    <h3 className="text-sm font-medium">Local wake bridge</h3>
-    <p className="text-sm text-muted-foreground">A verified email destination was selected in the local companion terminal. This optional bridge sends a generic activity notice only, not message text, files, contact names, or identities. It is not permission to execute instructions or read or forward encrypted messages.</p>
-    <p className="text-sm text-muted-foreground">{status.active ? "The companion is running." : "Setup only — no wake notifications are sent."} Keep this trusted companion running when your regular browser is closed. Only this companion's mute, block and acceptance settings apply; linked browsers do not synchronize these preferences.</p>
-    {candidates.length === 0 && <p className="text-sm text-muted-foreground">No eligible direct conversations.</p>}
-    {candidates.map(c => <label key={c.id} className="flex items-start gap-3 text-sm">
-      <input type="checkbox" className="mt-0.5 size-4 accent-primary" aria-label={"Wake for " + c.name}
+  return <section className="set" aria-label="Local wake bridge" data-revision={revision}>
+    <h3>Local wake bridge</h3>
+    <p className="help">{status.active ? "The companion is running." : "Setup only — no wake notifications are sent."} It sends a generic activity notice to the verified email chosen in the local companion terminal, not message text, files, contact names, or identities.</p>
+    {candidates.length === 0 && <p className="help">No eligible direct conversations.</p>}
+    {candidates.map(c => <label key={c.id} className="setting">
+      <span className="break-words">{c.name}{!eligibleWakeConversation(c, owner, preferences, contacts) && <small>Paused by conversation policy</small>}</span>
+      <input type="checkbox" className="switch" aria-label={"Wake for " + c.name}
         checked={enabled(c.id)} disabled={busy || (!enabled(c.id) && !eligibleWakeConversation(c, owner, preferences, contacts))}
         onChange={event => void change(c.id, event.target.checked)} />
-      <span className="min-w-0 break-words">{c.name}{!eligibleWakeConversation(c, owner, preferences, contacts) && " (paused by conversation policy)"}</span>
     </label>)}
-    <Button type="button" variant="outline" disabled={busy} onClick={() => void change()}>Revoke all wake permissions for this identity</Button>
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    <details className="more"><summary>How the wake bridge works</summary><div>
+      <p>It is not permission to execute instructions or read or forward encrypted messages.</p>
+      <p>Keep this trusted companion running when your regular browser is closed. Only this companion&apos;s mute, block and acceptance settings apply; linked browsers do not synchronize these preferences.</p>
+    </div></details>
+    <Button type="button" variant="secondary" className="h-auto min-h-9 justify-self-start whitespace-normal py-2 text-left" disabled={busy} onClick={() => void change()}>Revoke all wake permissions for this identity</Button>
+    {error && <p role="alert">{error}</p>}
   </section>
 }

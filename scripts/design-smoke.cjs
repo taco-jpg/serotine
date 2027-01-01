@@ -84,7 +84,7 @@ async function main() {
     assert.deepEqual(await order(), baseline, 'reload restores the route without promotion')
     console.log('PASS activity-only ordering across click, read, navigation and reload')
 
-    const filter = page.getByRole('textbox', { name: 'Filter conversations', exact: true })
+    const filter = page.getByRole('searchbox', { name: 'Search chats and messages', exact: true })
     await filter.fill('Bob')
     assert.deepEqual(await order(), [bob.publicKey])
     await filter.fill('')
@@ -160,7 +160,7 @@ async function main() {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto(origin)
     const sealBefore = await page.locator('[data-seal-output]').textContent()
-    await page.getByRole('textbox', { name: 'You write', exact: true }).fill('Hello from the local demo')
+    await page.getByRole('textbox', { name: 'Your message to Mara', exact: true }).fill('Hello from the local demo')
     await page.waitForFunction(previous => document.querySelector('[data-seal-output]').textContent !== previous, sealBefore)
     assert.ok(!(await page.locator('[data-seal-output]').textContent()).includes('Hello'))
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)

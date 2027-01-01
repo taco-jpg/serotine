@@ -42,6 +42,7 @@
     "test:d1": "node --test tests/d1-storage.test.cjs tests/relay-payload-migration.test.cjs",
     "measure:d1": "node tests/support/d1-workload.cjs --optimized",
     "test:direct": "node scripts/direct-smoke.cjs",
+    "icons": "node scripts/app-icons.mjs",
     "native:build": "node scripts/native-build.mjs",
     "native:test": "node --test tests/native-*.test.cjs native/desktop/*.test.cjs",
     "native:smoke": "node scripts/native-smoke.cjs",

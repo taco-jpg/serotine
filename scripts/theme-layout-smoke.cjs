@@ -8,6 +8,7 @@ const http = require('node:http')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
 const { localBrowserEnvironment } = require('./local-browser-support.cjs')
+const { chooseAppearance } = require('./inbox-smoke-support.cjs')
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3111'
 assert.match(port, /^\d+$/)
@@ -121,11 +122,10 @@ async function main() {
       async function resolvedTheme(target, expected) {
         await target.waitForFunction(value => document.documentElement.classList.contains(value) && document.documentElement.style.colorScheme === value, expected)
         const chrome = await target.locator('meta[name="theme-color"]').evaluateAll(nodes => nodes.map(node => node.content))
-        assert.ok(chrome.length && chrome.every(color => color.toLowerCase() === (expected === 'dark' ? '#0e0e10' : '#f7f7f8')), `Browser chrome follows ${expected}: ${chrome}`)
+        assert.ok(chrome.length && chrome.every(color => color.toLowerCase() === (expected === 'dark' ? '#08151b' : '#c5dcd9')), `Browser chrome follows ${expected}: ${chrome}`)
       }
       async function chooseTheme(target, label) {
-        await target.getByRole('button', { name: /^Theme: / }).click()
-        await target.getByRole('menuitemradio', { name: label, exact: true }).click()
+        await chooseAppearance(target, label)
         assert.equal(await target.evaluate(() => localStorage.getItem('theme')), label.toLowerCase())
       }
       async function contrastSamples(theme) {
@@ -135,7 +135,7 @@ async function main() {
           const rgba = color => { drawing.clearRect(0, 0, 1, 1); drawing.fillStyle = color; drawing.fillRect(0, 0, 1, 1); return Array.from(drawing.getImageData(0, 0, 1, 1).data) }
           const blend = (top, base) => top.slice(0, 3).map((value, index) => value * top[3] / 255 + base[index] * (1 - top[3] / 255))
           const luminance = rgb => rgb.map(value => { const channel = value / 255; return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4 }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0)
-          return Object.entries({ message: `#message-${simple} .whitespace-pre-wrap`, link: `#message-${rich} a`, code: `#message-${rich} pre code`, poll: `#message-${poll} button span.relative` }).map(([label, selector]) => {
+          return Object.entries({ message: `#message-${simple} .whitespace-pre-wrap`, link: `#message-${rich} a`, code: `#message-${rich} pre code`, poll: `#message-${poll} button .poll-text` }).map(([label, selector]) => {
             const node = document.querySelector(selector)
             if (!node) return { label, missing: selector }
             let background = [255, 255, 255]
@@ -163,7 +163,7 @@ async function main() {
       await growsAndRecovers(page, 'desktop')
       const grouped = await page.evaluate(ids => ids.map(id => {
         const row = document.getElementById(`message-${id}`), time = row.querySelector('time')
-        return { continuation: row.dataset.messageRun === 'continuation', timestampHidden: time.parentElement.getBoundingClientRect().height <= 1, dateTime: time.dateTime, fullTime: new Date(time.dateTime).toLocaleString() }
+        return { continuation: row.dataset.messageRun === 'continuation', timestampHidden: time.parentElement.getBoundingClientRect().height <= 1, dateTime: time.dateTime, fullTime: new Date(time.dateTime).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) }
       }), fixture.quickNotes)
       assert.ok(grouped.slice(1).every(row => row.continuation), 'consecutive notes share a message run')
       assert.deepEqual(grouped.map(row => row.timestampHidden), [true, true, true, true, false], 'only the final note repeats a visible timestamp')
@@ -180,11 +180,14 @@ async function main() {
       await toolsToggle.press('Enter')
       await page.locator('#message-tools').waitFor({ state: 'visible' })
       assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'true')
-      for (const name of ['Attach files', 'Search GIFs', 'Open Backpack', 'Record voice message', 'Poll']) {
+      for (const name of ['Attach files', 'Search GIFs', 'Open Backpack', 'Poll']) {
         const control = page.locator('#message-tools').getByRole('button', { name, exact: true })
         assert.equal(await control.isVisible(), true, `${name} is accessible in the expanded toolbar`)
         assert.equal(await control.isEnabled(), true, `${name} remains available`)
       }
+      const record = page.getByRole('form', { name: 'Message composer', exact: true }).getByRole('button', { name: 'Record voice message', exact: true })
+      assert.equal(await record.isVisible(), true, 'voice messages start in the message field, without opening the tools')
+      assert.equal(await record.isEnabled(), true, 'voice messages remain available')
       await toolsToggle.press('Enter')
       await page.locator('#message-tools').waitFor({ state: 'hidden' })
       assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false')
@@ -252,6 +255,9 @@ async function main() {
       await page.keyboard.press('Escape')
       await mentionOptions.waitFor({ state: 'hidden' })
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message')
+      // Choosing a tool closes the list of tools, so the second try opens it again.
+      assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false')
+      await toolsToggle.press('Enter')
       await mentionButton.press('Enter')
       await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'option')
       await page.keyboard.press('End')
@@ -261,7 +267,7 @@ async function main() {
       assert.match(await message.inputValue(), /^@Study partner /, 'keyboard toolbar mention inserts the selected contact')
       await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Message')
       await message.fill('')
-      await page.getByRole('button', { name: 'More message tools', exact: true }).press('Enter')
+      assert.equal(await toolsToggle.getAttribute('aria-expanded'), 'false', 'the tools close behind the mention')
       console.log('PASS keyboard Mention activation, focus, Escape, navigation and insertion')
       await inbox.locator(`a[href="/chat/${owner.publicKey}"]:visible`).click()
       await message.waitFor()
@@ -294,10 +300,9 @@ async function main() {
       await page.getByRole('button', { name: 'Original message is unavailable', exact: true }).waitFor()
       await page.reload(); await message.waitFor()
       assert.equal(await page.locator(`#${sentId}`).count(), 0)
-      await inbox.getByRole('button', { name: /Search all messages/ }).click()
-      await page.getByRole('textbox', { name: 'Search messages, links, and files', exact: true }).fill('Edited browser check')
-      await page.getByRole('dialog').getByText('No matching messages.', { exact: true }).waitFor()
-      await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
+      await inbox.getByRole('searchbox', { name: 'Search chats and messages', exact: true }).fill('Edited browser check')
+      await inbox.getByRole('navigation', { name: 'Search results', exact: true }).getByText('No matching messages.', { exact: true }).waitFor()
+      await inbox.getByRole('button', { name: 'Clear search', exact: true }).click()
       await page.locator(`#message-${fixture.poll}`).getByRole('button', { name: /^Limits/ }).click()
       await page.waitForFunction(id => document.querySelector(`#message-${id} button[aria-pressed="true"]`)?.textContent.includes('Limits'), fixture.poll)
       console.log('PASS actual text send, edit, reply, deletion cancel/confirm, reload, deleted search exclusion and voting')

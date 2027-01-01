@@ -1,18 +1,20 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Loader2, Search } from "lucide-react"
+import { Gif, Loader2, Search } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { fetchGiphyPage, giphyPageUrl, type GiphyGif } from "@/lib/giphy"
 import { GiphyAttribution } from "./giphy-attribution"
+import { focusAfterPicker } from "./tool-menu"
 
 export function GifPicker({ disabled = false, onSelectGif }: { disabled?: boolean; onSelectGif: (url: string) => void }) {
   const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><Button type="button" variant="ghost" size="sm" disabled={disabled} aria-label="Search GIFs" title="Search GIFs" className="font-bold">GIF</Button></DialogTrigger>
-    <DialogContent className="max-w-xl">
+    <DialogTrigger asChild><button ref={trigger} type="button" className="tool" disabled={disabled} aria-label="Search GIFs"><Gif aria-hidden="true" /><span>GIFs</span></button></DialogTrigger>
+    <DialogContent className="max-w-xl" onCloseAutoFocus={event => focusAfterPicker(event, trigger.current)}>
       <DialogHeader>
         <DialogTitle>Find a GIF</DialogTitle>
         <DialogDescription>Choose a GIF to add to your message, then press Send.</DialogDescription>
@@ -63,28 +65,27 @@ function GifSearch({ disabled, onSelect }: { disabled: boolean; onSelect: (url: 
     setSearch(previous => ({ query: value, offset: 0, attempt: (previous?.attempt || 0) + 1 }))
   }
 
-  return <div className="min-w-0 space-y-3">
-    <p className="text-xs text-muted-foreground">GIPHY can see your searches and the GIFs you load. Your conversations are not sent to GIPHY.</p>
+  return <div className="stack">
     <>
-      <form className="flex gap-2" onSubmit={event => { event.preventDefault(); startSearch(query) }}>
-        <Input value={query} onChange={event => setQuery(event.target.value)} maxLength={50} placeholder="Search GIPHY" aria-label="Search GIPHY" disabled={disabled} className="min-w-0" />
-        <Button type="submit" disabled={disabled} aria-label="Search"><Search aria-hidden="true" /></Button>
+      <form className="relative" onSubmit={event => { event.preventDefault(); startSearch(query) }}>
+        <Input value={query} onChange={event => setQuery(event.target.value)} maxLength={50} placeholder="Search GIPHY" aria-label="Search GIPHY" disabled={disabled} className="!pr-12" />
+        <button type="submit" className="round absolute inset-y-0 right-1 my-auto !mx-0" disabled={disabled} aria-label="Search" title="Search"><Search aria-hidden="true" /></button>
       </form>
-      {!search && <div className="rounded-xl border border-dashed border-border/70 p-5 text-center">
-        <p className="mb-3 text-sm text-muted-foreground">Search for a reaction, or browse trending GIFs.</p>
-        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => { setQuery(""); startSearch("") }}>Browse trending</Button>
+      {!search && <div className="picks-empty">
+        <p>Search for a reaction, or browse trending GIFs.</p>
+        <Button type="button" variant="secondary" disabled={disabled} onClick={() => { setQuery(""); startSearch("") }}>Browse trending</Button>
       </div>}
-      <div aria-busy={busy} className="max-h-[min(45dvh,24rem)] min-w-0 overflow-y-auto overscroll-contain">
-        {gifs.length > 0 && <div className="grid grid-cols-2 items-start gap-2 sm:grid-cols-3">{gifs.map((gif, index) => <button key={`${gif.id}-${index}`} type="button" disabled={disabled || busy} className="group overflow-hidden rounded-xl border border-border/70 bg-muted/30 text-left focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50" aria-label={`Choose ${gif.title}`} onClick={() => onSelect(giphyPageUrl(gif.id))}>
-          <img src={gif.previewUrl} alt={gif.alt} referrerPolicy="no-referrer" loading="lazy" decoding="async" className="h-32 w-full object-contain transition-opacity group-hover:opacity-80" />
-          {gif.creator && <span className="block truncate px-2 py-1 text-xs text-muted-foreground">@{gif.creator}</span>}
+      <div aria-busy={busy} className="picks">
+        {gifs.length > 0 && <div className="tiles">{gifs.map((gif, index) => <button key={`${gif.id}-${index}`} type="button" disabled={disabled || busy} className="tile" aria-label={`Choose ${gif.title}`} onClick={() => onSelect(giphyPageUrl(gif.id))}>
+          <span className="tile-picture"><img src={gif.previewUrl} alt={gif.alt} referrerPolicy="no-referrer" loading="lazy" decoding="async" /></span>
+          {gif.creator && <span className="tile-note mt-1">@{gif.creator}</span>}
         </button>)}</div>}
-        {busy && <p role="status" className="flex items-center justify-center gap-2 p-4 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" aria-hidden="true" />Loading GIFs…</p>}
-        {search && !busy && !error && !gifs.length && <p role="status" className="p-5 text-center text-sm text-muted-foreground">No GIFs found. Try another search.</p>}
+        {busy && <p role="status" className="help flex items-center justify-center gap-2 p-4"><Loader2 className="size-4 animate-spin" aria-hidden="true" />Loading GIFs…</p>}
+        {search && !busy && !error && !gifs.length && <p role="status" className="picks-empty">No GIFs found. Try another search.</p>}
       </div>
-      {error && <div role="alert" className="space-y-2 text-sm"><p className="text-destructive">{error}</p><Button type="button" size="sm" variant="outline" disabled={disabled || busy} onClick={() => setSearch(previous => previous && { ...previous, attempt: previous.attempt + 1 })}>Try again</Button></div>}
-      {nextOffset !== null && !error && <Button type="button" variant="outline" size="sm" disabled={busy || disabled} onClick={() => setSearch(previous => previous && { ...previous, offset: nextOffset, attempt: previous.attempt + 1 })}>Load more</Button>}
+      {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2"><p>{error}</p><Button type="button" size="sm" variant="secondary" disabled={disabled || busy} onClick={() => setSearch(previous => previous && { ...previous, attempt: previous.attempt + 1 })}>Try again</Button></div>}
+      {nextOffset !== null && !error && <Button type="button" variant="secondary" className="justify-self-center" disabled={busy || disabled} onClick={() => setSearch(previous => previous && { ...previous, offset: nextOffset, attempt: previous.attempt + 1 })}>Load more</Button>}
     </>
-    <a href="https://giphy.com" target="_blank" rel="noopener noreferrer" className="inline-block"><GiphyAttribution /></a>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2"><a href="https://giphy.com" target="_blank" rel="noopener noreferrer" className="shrink-0"><GiphyAttribution /></a><p className="help flex-[1_1_14rem]">GIPHY can see your searches and the GIFs you load. Your conversations are not sent to GIPHY.</p></div>
   </div>
 }

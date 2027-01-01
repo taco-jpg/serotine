@@ -136,6 +136,7 @@ async function main() {
     console.log('PASS useful inline image size, touch enlargement, original download and native WebM playback')
 
     const openBank = async () => {
+      if (!await page.getByRole('button', { name: 'Open Backpack', exact: true }).isVisible()) await page.getByRole('button', { name: 'More message tools', exact: true }).click()
       await page.getByRole('button', { name: 'Open Backpack', exact: true }).click()
       const bank = page.getByRole('dialog', { name: 'Backpack', exact: true })
       await bank.waitFor()

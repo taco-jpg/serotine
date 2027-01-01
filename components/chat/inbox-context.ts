@@ -6,4 +6,7 @@ export const InboxContext = createContext<{
   unread: number
   addContact: () => void
   invite: () => void
+  search: () => void
+  /** The keys that open search on this computer, once known. */
+  shortcut: string
 } | null>(null)

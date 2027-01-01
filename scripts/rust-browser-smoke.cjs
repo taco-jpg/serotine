@@ -12,6 +12,7 @@ const { once } = require('node:events')
 const { randomBytes } = require('node:crypto')
 const { chromium } = require('playwright')
 const { runRuntimeProbes } = require('./rust-runtime-perf.cjs')
+const { chooseFromAccount, chooseFromRow, chooseFromStart } = require('./inbox-smoke-support.cjs')
 
 const root = path.resolve(__dirname, '..')
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -100,7 +101,7 @@ async function createIdentity(page, visit = true) {
   await page.waitForURL(`${origin}/chat`)
   await page.getByRole('heading', { name: 'Start a conversation', exact: true }).waitFor()
   await page.locator('[title="Inbox connected"]').waitFor()
-  await page.getByRole('button', { name: 'Share my QR code', exact: true }).click()
+  await page.locator('main').getByRole('button', { name: 'Invite a friend', exact: true }).click()
   const invite = await page.getByLabel('Your invite link', { exact: true }).inputValue()
   const address = new URLSearchParams(new URL(invite).hash.slice(1)).get('invite')
   assert.match(address, /^04[0-9a-f]{128}$/)
@@ -109,7 +110,7 @@ async function createIdentity(page, visit = true) {
   return address
 }
 async function addContact(page, address, name) {
-  await page.getByRole('button', { name: 'Add a friend', exact: true }).click()
+  await chooseFromStart(page, 'Add contact')
   const dialog = page.getByRole('dialog')
   await dialog.getByLabel('Address or invite link', { exact: true }).fill(address)
   await dialog.locator('#contact-name').fill(name)
@@ -183,12 +184,12 @@ async function main() {
   browser = await launchBrowser()
   const a = await newPage()
   await a.goto(origin)
-  await a.getByRole('heading', { name: /Only.*can read it\./, level: 1 }).waitFor()
+  await a.getByRole('heading', { name: /The server only gets the shadow\./, level: 1 }).waitFor()
   assert.equal(await a.locator('link[data-serotine-tab-icon]').getAttribute('href'), '/serotine-icon.svg')
   const initialIcon = await a.request.get(origin + '/serotine-icon.svg')
   assert.ok(initialIcon.ok(), 'plain favicon is served with the browser app')
   assert.match(initialIcon.headers()['content-type'] || '', /image\/svg\+xml/)
-  assert.match(await a.locator('body').evaluate(element => getComputedStyle(element).fontFamily), /DM Sans/)
+  assert.match(await a.locator('body').evaluate(element => getComputedStyle(element).fontFamily), /Hanken Grotesk/)
   const marker = `document-${Date.now()}`
   await a.evaluate(value => { window.__serotineSmokeDocument = value }, marker)
   const modified = await a.getByRole('link', { name: 'Create your identity', exact: true }).first().evaluate(element => {
@@ -226,7 +227,7 @@ async function main() {
     return { address: saved.publicKey, seedBytes: atob(saved.privateKey.serotinePQ).length }
   })
   assert.deepEqual(migrated, { address: bob, seedBytes: 64 })
-  await b.getByRole('button', { name: 'Backups and linked devices', exact: true }).click()
+  await chooseFromAccount(b, 'Backups and linked devices')
   const security = b.getByRole('dialog')
   await security.getByRole('button', { name: 'Security', exact: true }).click()
   await security.getByRole('button', { name: 'Check key registration', exact: true }).click()
@@ -248,7 +249,7 @@ async function main() {
   // separately persisted unread counter. The same synthetic identities suffice.
   await a.bringToFront()
   await tabBadge(a, false)
-  await a.locator(`a[href="/chat/${alice}"]:visible`).first().click()
+  await chooseFromStart(a, 'Message yourself')
   await a.waitForURL(`${origin}/chat/${alice}`)
   await b.bringToFront()
   await send(b, 'Synthetic unread badge one')
@@ -256,7 +257,7 @@ async function main() {
   await send(b, 'Synthetic unread badge two')
   await a.getByRole('heading', { name: 'Chats · 2 unread', exact: true }).waitFor({ state: 'attached' })
   assert.equal(await tabBadge(a, true), badge, 'second unread message does not redraw or reveal a count')
-  await a.getByRole('link', { name: 'Create or join a community', exact: true }).click()
+  await chooseFromStart(a, 'Create or join a community')
   await a.waitForURL(`${origin}/chat/communities`)
   assert.equal(await tabBadge(a, true), badge, 'unrelated chat routes retain the global indicator')
   // Exercise the existing account lifecycle events without changing or deleting
@@ -270,7 +271,7 @@ async function main() {
     history.pushState(history.state, '', '/')
     window.dispatchEvent(new PopStateEvent('popstate'))
   })
-  await a.getByRole('heading', { name: /Only.*can read it\./, level: 1 }).waitFor()
+  await a.getByRole('heading', { name: /The server only gets the shadow\./, level: 1 }).waitFor()
   await a.waitForFunction(() => document.title === 'Serotine — Private messaging for the people you choose' &&
     !decodeURIComponent(document.querySelector('link[data-serotine-tab-icon]').getAttribute('href')).includes('<circle '))
   assert.equal(await a.evaluate(() => window.__serotineSmokeDocument), marker)
@@ -285,15 +286,24 @@ async function main() {
 
   const draft = 'Unsent navigation draft'
   await a.getByRole('textbox', { name: 'Message', exact: true }).fill(draft)
+  const bobRow = a.locator('.chat-row', { has: a.locator(`a[href="/chat/${bob}"]`) })
+  await bobRow.hover()
+  await chooseFromRow(a, bobRow, 'Archive chat')
   await a.getByRole('button', { name: 'Archived', exact: true }).click()
-  await a.locator(`a[href="/chat/${alice}"]:visible`).first().click()
+  const archivedView = a.getByRole('heading', { name: 'Archived', exact: true, level: 3 })
+  await archivedView.waitFor()
+  await bobRow.getByRole('link').click()
+  await a.waitForURL(`${origin}/chat/${bob}`)
+  await chooseFromStart(a, 'Message yourself')
   await a.waitForURL(`${origin}/chat/${alice}`)
-  assert.equal(await a.getByRole('button', { name: 'Archived', exact: true }).getAttribute('aria-pressed'), 'true', 'chat layout state survives conversation navigation')
+  await archivedView.waitFor() // The chat layout keeps its state while conversations change.
   await a.goBack()
   await a.waitForURL(`${origin}/chat/${bob}`)
-  assert.equal(await a.getByRole('button', { name: 'Archived', exact: true }).getAttribute('aria-pressed'), 'true')
+  await archivedView.waitFor()
   assert.equal(await a.getByRole('textbox', { name: 'Message', exact: true }).inputValue(), draft)
   assert.equal(await a.evaluate(() => window.__serotineSmokeDocument), marker)
+  await bobRow.hover()
+  await chooseFromRow(a, bobRow, 'Restore to inbox')
   await a.getByRole('button', { name: 'Inbox', exact: true }).click()
   await a.getByRole('textbox', { name: 'Message', exact: true }).fill('')
   passed('persistent chat provider, Back navigation, preserved local drafts')
@@ -311,7 +321,7 @@ async function main() {
   assert.deepEqual(await downloadBytes(b, filename), original)
   passed('staged encrypted file upload, byte-exact download, reload and cached-file persistence')
 
-  await a.getByRole('link', { name: 'Create or join a community', exact: true }).click()
+  await chooseFromStart(a, 'Create or join a community')
   await a.waitForURL(`${origin}/chat/communities`)
   await a.getByRole('heading', { name: 'Communities', exact: true }).waitFor()
   await a.getByRole('button', { name: 'Create', exact: true }).click()

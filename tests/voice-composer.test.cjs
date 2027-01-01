@@ -361,7 +361,7 @@ test('selecting a file starts staging while the composer stays available and pub
   assert.equal(h.getState().unavailable, false, 'uploading does not disable typing or adding files')
   assert.equal(published.length, 0, 'selection cannot publish metadata')
   report(42)
-  assert.match(h.text(), /Preparing \/ uploading · 42%/)
+  assert.match(h.text(), /Uploading · 42%/)
   const caption = { content: 'Caption after typing', mentions: ['friend'] }
   const sending = h.submit(caption, () => { cleared++ })
   caption.content = 'Later draft'; caption.mentions.push('other')

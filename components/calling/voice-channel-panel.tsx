@@ -1,13 +1,15 @@
 "use client"
 
-import { Mic, MicOff, Phone, PhoneOff, Settings2, Users, Video } from "lucide-react"
+import type { ReactNode } from "react"
+import { Mic, MicOff, PhoneOff, Settings2, Video, Volume2 } from "@/components/ui/icons"
 import { useCalling } from "@/components/calling-provider"
 import { directCallActive, roomCallActive } from "@/components/calling/room-call-actions"
 import { Button } from "@/components/ui/button"
+import { IdentityIcon } from "@/components/ui/identity-icon"
 import { communityStateSnapshot } from "@/lib/community-protocol"
 import type { CommunityChannel, CommunityRecord } from "@/lib/community-types"
 
-export function VoiceChannelPanel({ community, channel, disabled, restriction }: { community: CommunityRecord; channel: CommunityChannel; disabled?: boolean; restriction?: string }) {
+export function VoiceChannelPanel({ community, channel, disabled, restriction, me = "", header, mark, pill }: { community: CommunityRecord; channel: CommunityChannel; disabled?: boolean; restriction?: string; me?: string; header?: ReactNode; mark?: ReactNode; pill?: ReactNode }) {
   const { roomEngine, roomSnapshot, snapshot, run, setSettingsOpen } = useCalling()
   const active = roomCallActive(roomSnapshot?.phase)
   const target = roomSnapshot?.target
@@ -15,29 +17,32 @@ export function VoiceChannelPanel({ community, channel, disabled, restriction }:
   const occupied = active || directCallActive(snapshot?.phase)
   const unavailable = disabled || !roomEngine || !roomSnapshot?.supported || occupied
   const join = () => { if (roomEngine) void run(() => roomEngine.prepare({ kind: "channel", community: communityStateSnapshot(community), channelId: channel.id }, "audio")) }
-  return <section aria-label={`Voice channel ${channel.name}`} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-4 sm:p-6">
-    <div className="mx-auto w-full max-w-3xl space-y-6">
-      <div className="space-y-3">
-        <span className="flex size-12 items-center justify-center rounded-md border border-border bg-card text-primary"><Mic className="size-6" /></span>
-        <div><p className="mb-1 text-xs text-muted-foreground">Voice channel</p><h2 className="break-words text-2xl font-medium tracking-tight">{channel.name}</h2></div>
-        <p className="max-w-xl text-sm leading-6 text-muted-foreground">Join a live conversation with members of {community.name}. Review your microphone before joining. Voice channels use audio only. Up to 8 people can be in the channel at once.</p>
-        <div className="flex flex-wrap gap-2">
-          {here ? <Button type="button" variant="destructive" className="min-h-11" onClick={() => { if (roomEngine) void run(() => roomEngine.leave()) }}><PhoneOff />Leave voice channel</Button> : <Button type="button" className="min-h-11" disabled={unavailable} onClick={join}><Phone />Join voice channel</Button>}
-          <Button type="button" variant="outline" className="min-h-11" onClick={() => setSettingsOpen(true)}><Settings2 />Call settings</Button>
+  const inside = here && roomSnapshot && ["joining", "joined"].includes(roomSnapshot.phase)
+  return <section aria-label={`Voice channel ${channel.name}`} className="thread">
+    {header}
+    <div className="thread-scroll">
+      {pill}
+      <div className="voice-room">
+        <div className="thread-intro">
+          {mark}
+          <div className="thread-name">{channel.name}</div>
+          <p>{here ? "The call stays open while you browse channels." : "Live audio for up to 8 people. Nobody is rung when you join."}</p>
         </div>
-        {disabled && <p role="status" className="text-sm text-muted-foreground">{restriction || "You need current channel access to join this voice channel."}</p>}
-        {!disabled && !roomSnapshot?.supported && <p role="status" className="text-sm text-muted-foreground">This browser does not support calling.</p>}
-        {!disabled && occupied && !here && <p role="status" className="text-sm text-muted-foreground">Leave your current call before joining this channel.</p>}
+        {inside && <section className="voice-people" aria-label={`In this channel, ${roomSnapshot.participants.length + 1} of 8`}>
+          <h3>In this channel<span>{roomSnapshot.participants.length + 1}/8</span></h3>
+          <ul>
+            <li>{me && <IdentityIcon pubKey={me} size={36} />}<p><span>You</span></p>{roomSnapshot.cameraEnabled && <Video aria-label="Camera on" />}{roomSnapshot.microphoneMuted ? <MicOff aria-label="Microphone muted" /> : <Mic aria-label="Microphone on" />}</li>
+            {roomSnapshot.participants.map(participant => <li key={`${participant.publicKey}:${participant.sessionId}`}><IdentityIcon pubKey={participant.publicKey} name={participant.label} size={36} /><p><span>{participant.label}</span><span>{participant.phase === "connected" ? "Connected" : participant.phase === "reconnecting" ? "Reconnecting…" : participant.phase === "failed" ? "Connection failed" : "Connecting…"}</span></p>{participant.cameraEnabled && <Video aria-label="Camera on" />}{participant.microphoneMuted ? <MicOff aria-label="Microphone muted" /> : <Mic aria-label="Microphone on" />}</li>)}
+          </ul>
+        </section>}
+        <div className="voice-actions">
+          {here ? <Button type="button" variant="destructive" size="lg" className="rounded-full max-md:h-11 pointer-coarse:h-11" onClick={() => { if (roomEngine) void run(() => roomEngine.leave()) }}><PhoneOff />Leave voice channel</Button> : <Button type="button" size="lg" className="rounded-full max-md:h-11 pointer-coarse:h-11" disabled={unavailable} onClick={join}><Volume2 />Join voice channel</Button>}
+          <button type="button" className="thread-action" aria-label="Call settings" title="Call settings" onClick={() => setSettingsOpen(true)}><Settings2 /></button>
+        </div>
+        {disabled && <p role="status" className="voice-note">{restriction || "You need current channel access to join this voice channel."}</p>}
+        {!disabled && !roomSnapshot?.supported && <p role="status" className="voice-note">This browser does not support calling.</p>}
+        {!disabled && occupied && !here && <p role="status" className="voice-note">Leave your current call before joining this channel.</p>}
       </div>
-      {here && roomSnapshot && ["joining", "joined"].includes(roomSnapshot.phase) && <div className="space-y-3 border-t border-border pt-5">
-        <h3 className="flex items-center gap-2 text-sm font-medium"><Users className="size-4" />In this channel · {roomSnapshot.participants.length + 1}/8</h3>
-        <ul className="grid min-w-0 gap-2 sm:grid-cols-2">
-          <li className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-card p-3 text-sm">{roomSnapshot.microphoneMuted ? <MicOff aria-label="Microphone muted" className="size-4 shrink-0 text-muted-foreground" /> : <Mic aria-label="Microphone on" className="size-4 shrink-0 text-primary" />}<span className="min-w-0 flex-1 truncate">You</span>{roomSnapshot.cameraEnabled && <Video aria-label="Camera on" className="size-4 shrink-0 text-muted-foreground" />}</li>
-          {roomSnapshot.participants.map(participant => <li key={`${participant.publicKey}:${participant.sessionId}`} className="flex min-w-0 items-center gap-2 rounded-md border border-border bg-card p-3 text-sm">{participant.microphoneMuted ? <MicOff aria-label="Microphone muted" className="size-4 shrink-0 text-muted-foreground" /> : <Mic aria-label="Microphone on" className="size-4 shrink-0 text-primary" />}<span className="min-w-0 flex-1"><span className="block truncate">{participant.label}</span><span className="text-xs text-muted-foreground">{participant.phase === "connected" ? "Connected" : participant.phase === "reconnecting" ? "Reconnecting…" : participant.phase === "failed" ? "Connection failed" : "Connecting…"}</span></span>{participant.cameraEnabled && <Video aria-label="Camera on" className="size-4 shrink-0 text-muted-foreground" />}</li>)}
-        </ul>
-        <p className="text-xs leading-5 text-muted-foreground">The call stays open while you browse channels. Use the call bar to see video, change devices, or leave.</p>
-      </div>}
-      {!here && <p className="border-t border-border pt-5 text-xs leading-5 text-muted-foreground">Joining opens the shared voice room without ringing other members. Keep Serotine open during the call.</p>}
     </div>
   </section>
 }

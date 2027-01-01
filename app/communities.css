@@ -1,0 +1,154 @@
+/* Communities: the list of places, a place's channels and a channel's conversation.
+ * Selectors stay flat, as in messenger.css, which draws everything a channel shares with a
+ * direct chat: header, messages, composer, notes. */
+
+/* Like a conversation, a community lies on the field and its parts float there. */
+.chat-main:has(> .community) { margin: 0; overflow: visible; border-radius: 0; background: none; box-shadow: none; }
+.community { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; container: community / inline-size; }
+.community-loading { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; color: var(--field-foreground); font-size: .875rem; }
+
+/* ── The place and its channels ────────────────────────────────────────────── */
+
+/* Without room beside the conversation, its header opens the channels over it. */
+.community-panel { position: absolute; z-index: 20; top: calc(var(--edge) + var(--bar) + 8px); left: var(--edge); display: none; flex-direction: column; width: min(344px, 100% - 2 * var(--edge)); min-width: 0; max-height: calc(100% - 2 * var(--edge) - var(--bar) - 8px); overflow: hidden; border-radius: 22px; background: var(--popover); box-shadow: var(--float-shadow); transform-origin: 40px 0; animation: thread-jump-in var(--motion-panel) var(--motion-ease); }
+.community[data-open] > .community-panel { display: flex; }
+.community-head { display: flex; flex: none; align-items: center; gap: 2px; padding: 8px; }
+.community-switch { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 48px; padding: 6px 4px 6px 6px; border-radius: 14px; text-align: left; }
+.community-switch > span:nth-of-type(2) { display: -webkit-box; flex: 0 1 auto; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: var(--t3); font-weight: 600; line-height: 1.125rem; letter-spacing: -.006em; overflow-wrap: anywhere; }
+.community-switch > svg, .thread-about-more { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
+.community-switch:focus-visible, .channel-row:focus-visible { outline-offset: -2px; }
+.community-switch[aria-expanded="true"] { background: var(--press); }
+.community-panel > nav { display: grid; flex: 1; align-content: start; gap: 2px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 8px; }
+.channel-row { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 40px; padding: 0 10px 0 14px; border-radius: 12px; color: var(--muted-foreground); font-size: var(--t3); text-align: left; transition: background-color var(--motion-feedback), color var(--motion-feedback); }
+.channel-row > svg { flex: none; width: 20px; height: 20px; }
+.channel-row > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-row[data-unread], .channel-row[aria-current] { color: var(--foreground); }
+.channel-row[data-unread] > span:first-of-type { font-weight: 600; }
+.channel-row[aria-current] { background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); font-weight: 560; }
+@media (hover: hover) { .community-switch:hover, .channel-row:not([aria-current]):hover { background: var(--hover); color: var(--foreground); } }
+.community-switch:active, .channel-row:not([aria-current]):active { background: var(--press); }
+
+@container community (max-width: 659.98px) { .community-wide { display: none !important; } }
+@container community (min-width: 660px) {
+  .community-narrow { display: none !important; }
+  .community-panel { position: relative; top: auto; left: auto; display: flex; flex: none; width: clamp(232px, 24cqi, 256px); max-height: none; margin: var(--edge) 0 var(--edge) var(--edge); background: var(--sidebar); box-shadow: var(--lift); animation: none; }
+}
+
+/* ── A channel ─────────────────────────────────────────────────────────────── */
+
+.channel-mark { display: grid; flex: none; place-items: center; background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); }
+.channel-mark > svg { width: 52%; height: 52%; }
+.thread-intro > .channel-mark, .welcome > .channel-mark { background: var(--card); color: var(--primary); box-shadow: var(--lift); }
+.community .thread-about h1, .thread-about h2 { overflow: hidden; font-size: var(--t3); font-weight: 600; line-height: 1.1875rem; letter-spacing: -.006em; text-overflow: ellipsis; white-space: nowrap; }
+.thread-about h2 { display: flex; align-items: center; gap: 3px; }
+.thread-about h2 > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.thread-about h2 svg { width: 16px; height: 16px; color: var(--muted-foreground); }
+.community .thread-actions .thread-action[aria-pressed="true"] { background: var(--press); color: var(--foreground); }
+
+/* A channel keeps all its messages in the page, so this list finds its own way to the bottom. */
+.channel-list { display: flex; flex-direction: column; overflow: hidden auto; }
+.channel-list > div { flex: none; width: 100%; }
+.channel-list > div > .thread-start[data-empty] { padding-top: var(--under); }
+.thread:has(.composer-note[data-closed]) .thread-scroll { margin-bottom: 0; }
+.composer-note[data-closed] { padding-block: 6px 10px; }
+.bubble-sender > small { margin-left: 6px; color: var(--message-incoming-muted); font-size: var(--t1); font-weight: 400; }
+.bubble-hidden { opacity: .78; font-style: italic; }
+
+/* Several notes of one kind share a capsule. */
+.community-notes { display: block; max-height: min(13rem, 34dvh); overflow-y: auto; }
+.community-notes > div { display: flex; align-items: center; gap: 8px; }
+.community-notes > div + div { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.community-notes p { flex: 1; min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
+.community-notes p > strong { display: block; font-weight: 600; }
+.community-notes p > span { color: var(--muted-foreground); font-size: var(--t2); }
+
+/* ── Voice ─────────────────────────────────────────────────────────────────── */
+
+.voice-room { display: flex; flex: 1; flex-direction: column; align-items: center; min-height: 0; overflow-y: auto; padding: calc(var(--under) + 24px) 20px calc(var(--under) + 24px); color: var(--field-foreground); }
+.voice-room::before, .voice-room::after { content: ""; flex: 1 0 0; }
+.voice-actions { display: flex; align-items: center; gap: 8px; margin-top: 22px; }
+.voice-actions > .thread-action { background: var(--card); box-shadow: var(--lift); }
+.voice-note { max-width: 40ch; margin-top: 14px; font-size: .875rem; line-height: 1.1875rem; text-align: center; text-wrap: balance; }
+.voice-people { width: min(100%, 400px); margin-top: 24px; padding: 14px 8px 8px; border-radius: 22px; background: var(--card); box-shadow: var(--lift); color: var(--card-foreground); }
+.voice-people h3 { display: flex; justify-content: space-between; padding: 0 12px 6px; color: var(--muted-foreground); font-size: var(--t2); font-weight: 600; }
+.voice-people h3 > span { font-weight: 400; font-variant-numeric: tabular-nums; }
+.voice-people li { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 12px 0 8px; }
+.voice-people li > p { flex: 1; min-width: 0; }
+.voice-people li > p > span { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.voice-people li > p > span + span { color: var(--muted-foreground); font-size: var(--t2); font-weight: 400; line-height: 1.0625rem; }
+.voice-people li > svg { flex: none; width: 20px; height: 20px; color: var(--muted-foreground); }
+
+/* ── Nothing joined yet ────────────────────────────────────────────────────── */
+
+.community .welcome h2 { margin-top: 18px; color: var(--foreground); font-size: 1.3125rem; font-weight: 650; line-height: 1.6875rem; letter-spacing: -.018em; text-align: center; }
+.community-title .thread-about { padding-left: 2px; }
+@media (min-width: 768px) {
+  /* Beside the inbox the page speaks for itself; the title stays for screen readers. */
+  .community-title { position: absolute; width: 1px; min-height: 0; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .community-title .thread-about, .community-title .thread-about > div, .community-title h1 { flex: none; width: 1px; height: 1px; padding: 0; }
+}
+
+/* ── Creating, joining and looking after a community ───────────────────────── */
+
+.community-form { display: grid; gap: 18px; min-width: 0; font-size: var(--t3); }
+.community-form > *, .community-field > * { min-width: 0; }
+.community-field { display: grid; gap: 7px; }
+.community-note { color: var(--muted-foreground); font-size: var(--t2); line-height: 1.125rem; text-wrap: pretty; }
+.community-section { display: grid; gap: 12px; min-width: 0; padding-top: 20px; border-top: 1px solid var(--line); }
+.community-section > h3, .community-form h3, .community-form legend { font-size: var(--t3); font-weight: 600; letter-spacing: -.006em; }
+.community-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.community-check { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+
+.community-tabs > [aria-current="page"] { background: var(--popover); color: var(--popover-foreground); box-shadow: 0 0 0 .5px var(--line), 0 1px 2px rgb(0 0 0 / .12); }
+.dark .community-tabs > [aria-current="page"] { background: color-mix(in oklab, var(--foreground) 16%, var(--popover)); }
+.community-tabs > button { font-weight: 500; white-space: nowrap; }
+.community-tabs .count-badge { min-width: 1.125rem; height: 1.125rem; padding: 0 .3125rem; line-height: 1.125rem; }
+/* One height for every section, so the sheet stays still while you look through them. */
+.community-settings { align-content: start; min-height: min(38rem, calc(var(--app-height, 100dvh) - 2rem)); }
+
+.serotine-dialog .community-field [data-slot="textarea"] { min-height: 88px; padding-block: 11px !important; }
+.channel-editor { display: grid; grid-template-columns: 20px minmax(0, 1fr) 208px 36px; align-items: center; gap: 8px; padding: 6px 0; }
+.channel-editor > svg { width: 20px; height: 20px; }
+.channel-editor > :is(svg, .thread-action) { color: var(--muted-foreground); }
+
+.person-row { display: flex; align-items: center; gap: 12px; min-height: 56px; }
+.person-row > div { flex: 1; min-width: 0; }
+.person-row > div > p { overflow: hidden; font-weight: 600; line-height: 1.25rem; text-overflow: ellipsis; white-space: nowrap; }
+.person-row > div > p + p { color: var(--muted-foreground); font-size: var(--t2); font-weight: 400; line-height: 1.125rem; }
+.community-invite { display: grid; justify-items: center; gap: 14px; }
+.community-invite > .community-field { width: 100%; }
+.community-invite img { max-width: 196px !important; border: 0 !important; border-radius: 14px !important; }
+
+.community-card { display: grid; gap: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
+.community-card > header { display: flex; align-items: center; gap: 12px; }
+.community-card > header > div { min-width: 0; }
+.community-card h3 { overflow-wrap: anywhere; font-size: 1.0625rem; font-weight: 650; line-height: 1.375rem; letter-spacing: -.01em; }
+.community-card header p { color: var(--muted-foreground); font-size: var(--t2); line-height: 1.125rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.community-card dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; font-size: .875rem; line-height: 1.25rem; }
+.community-card dt { color: var(--muted-foreground); }
+.community-card dd { overflow-wrap: anywhere; text-align: right; }
+
+@media (pointer: coarse), (max-width: 767px) {
+  .channel-row { min-height: 44px; }
+  .message-retry { min-height: 44px; margin-top: 0; padding: 0 4px; }
+    .community-check { min-height: 44px; }
+  .channel-editor { grid-template-columns: 20px minmax(0, 1fr) 208px 44px; }
+}
+@media (max-width: 559px) {
+  .channel-editor { grid-template-columns: 20px minmax(0, 1fr) 44px; gap: 6px 8px; padding: 8px 0; }
+  .channel-editor > select { grid-area: 2 / 2; }
+  .channel-editor + .channel-editor { border-top: 1px solid var(--line); }
+  .community-tabs { grid-auto-columns: minmax(max-content, 1fr); overflow-x: auto; scrollbar-width: none; }
+  .community-tabs > button { min-width: max-content; padding: 0 10px !important; }
+  .details-row:has(> select) { min-height: 52px; }
+}
+.community .composer textarea::placeholder { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* More sections than fit: the far edge fades until the last one is in view. */
+@supports (animation-timeline: scroll()) {
+  @media (max-width: 559px) { .community-tabs { mask: linear-gradient(to right, #000 calc(100% - 32px), transparent) no-repeat 0 0 / calc(100% + 32px) 100%; animation: community-tabs-edge linear both; animation-duration: auto !important; animation-timeline: scroll(self inline); } }
+}
+@keyframes community-tabs-edge { from { mask-size: 100% 100%; } }
+@media (forced-colors: active) {
+  .community-panel { border: 1px solid; }
+  .channel-row[aria-current], .community-tabs > [aria-current="page"] { outline: 2px solid; outline-offset: -2px; }
+}

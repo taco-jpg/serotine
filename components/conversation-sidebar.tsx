@@ -3,35 +3,58 @@
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useRef, useState } from "react"
-import { Archive, ArchiveRestore, Bell, BellOff, File, Mic, BarChart3, Users, Bookmark, CheckCheck, Clock3, CircleAlert, Hash, Loader2, MoreHorizontal } from "lucide-react"
+import { Archive, ArchiveRestore, ArchiveSmall, Bell, BellOffSmall, CircleAlertSmall, ClockSmall, FileSmall, ImageSmall, Loader2, MicSmall, MoreHorizontal, PollSmall, Ticks, TimerSmall } from "@/components/ui/icons"
+import { CommunityAvatar, GroupAvatar, NoteAvatar } from "@/components/ui/avatars"
 import { IdentityIcon } from "@/components/ui/identity-icon"
 import { useCommunities } from "@/components/messaging-provider"
-import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { usePressMenu } from "@/hooks/use-press-menu"
+import { useToday } from "@/hooks/use-today"
 import type { ConversationRecord, MessageRecord, NotificationMode } from "@/lib/messaging-types"
 import type { CommunityRecord } from "@/lib/community-types"
 import { formatMentionText } from "@/lib/mention-display"
 import { communityHref, conversationHref } from "@/lib/conversation-route"
+import { clockTime, dayLabel, listTime } from "@/lib/message-dates"
+
+/** A preview for places without the small icon that tells a photo, file or poll from plain words. */
+export function spokenPreview(message?: MessageRecord, displayName?: (pub: string) => string): string {
+  const text = messagePreview(message, displayName)
+  if (!message || message.private) return text
+  if (message.poll) return `Poll: ${text}`
+  return message.attachment && message.content ? `${message.attachment.kind === "voice" ? "Voice message" : message.attachment.name}: ${text}` : text
+}
 
 export function messagePreview(message?: MessageRecord, displayName?: (pub: string) => string): string {
   if (!message) return "Start a conversation"
   if (message.private) return message.expiresAt && message.expiresAt <= Date.now() ? "Private message expired" : message.secret ? "Private access key" : "Private message"
   if (message.attachment?.kind === "voice") return message.content || "Voice message"
-  if (message.attachment) return [message.attachment.name, message.content].filter(Boolean).join(" · ")
-  if (message.poll) return `Poll: ${message.poll.question}`
+  if (message.attachment) return message.content || message.attachment.name
+  if (message.poll) return message.poll.question
   const content = displayName ? formatMentionText(message.content, message.mentions || [], displayName) : message.content
   return content.replace(/\s+/g, " ").trim() || "Message"
 }
 
-function messageTime(timestamp: number) {
-  const date = new Date(timestamp)
-  if (date.toDateString() === new Date().toDateString()) return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-  return date.toLocaleDateString([], { month: "short", day: "numeric" })
+/** What kind of thing the last message was, when words alone would not say. */
+export function PreviewIcon({ message }: { message: MessageRecord }) {
+  if (message.private) return <TimerSmall />
+  if (message.poll) return <PollSmall aria-label="Poll" />
+  if (message.attachment?.kind === "voice") return <MicSmall />
+  if (message.attachment?.mime.startsWith("image/")) return <ImageSmall aria-label="Photo" />
+  if (message.attachment) return <FileSmall aria-label="File" />
+  return null
 }
 
-export function ConversationRow({ conversation, selected, owner, actions, displayName, collapsed = false, href, icon: customIcon, preview }: {
+/** A time today, otherwise the day. It follows midnight by itself. */
+function ListTime({ timestamp }: { timestamp: number }) {
+  useToday()
+  return <time dateTime={new Date(timestamp).toISOString()} title={`${dayLabel(timestamp)}, ${clockTime(timestamp)}`}>{listTime(timestamp)}</time>
+}
+
+const countLabel = (count: number) => count > 99 ? "99+" : String(count)
+
+export function ConversationRow({ conversation, selected, owner, actions, displayName, collapsed = false, href, avatar: customAvatar, place, notice }: {
   conversation: ConversationRecord; selected: boolean; owner: string; actions?: React.ReactNode; displayName?: (pub: string) => string; collapsed?: boolean
-  href?: string; icon?: React.ReactNode; preview?: string
+  href?: string; avatar?: React.ReactNode; place?: string; notice?: string
 }) {
   const last = conversation.lastMessage
   const outgoing = last?.senderPubKey === owner
@@ -39,35 +62,47 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
     ? conversation.members.length === 0 ? "Closed" : "Left group"
     : null
   const name = conversation.kind === "self" ? "Message yourself" : conversation.name
-  const secondaryText = selected ? "text-sidebar-accent-foreground" : "text-muted-foreground"
-  const icon = customIcon || (conversation.kind === "group" ? <span className={`flex ${collapsed ? "size-9" : "size-10"} shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary`}><Users className="size-4" /></span>
-    : conversation.kind === "self" ? <span className={`flex ${collapsed ? "size-9" : "size-10"} shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary`}><Bookmark className="size-4" /></span>
-      : <IdentityIcon pubKey={conversation.id} name={name} size={collapsed ? 34 : 40} />)
-  const rowStyle = selected ? "bg-sidebar-accent/55 text-sidebar-accent-foreground" : "hover:bg-sidebar/70"
+  const size = collapsed ? 40 : 48
+  const avatar = customAvatar || (conversation.kind === "group" ? <GroupAvatar members={conversation.members.filter(pub => pub !== owner)} displayName={displayName} size={size} />
+    : conversation.kind === "self" ? <NoteAvatar size={size} />
+      : <IdentityIcon pubKey={conversation.id} name={name} size={size} />)
+  const muted = conversation.notificationMode === "muted"
   if (collapsed) return <Link
     href={href || conversationHref(conversation.id)}
     aria-current={selected ? "page" : undefined}
     aria-label={`${name}${conversation.archived ? ", archived" : ""}${conversation.unreadCount > 0 ? `, ${conversation.unreadCount} unread messages` : ""}`}
     title={name}
-    className={`relative flex size-11 shrink-0 items-center justify-center rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none ${rowStyle}`}
+    className="rail-chat"
   >
-    {icon}
-    {conversation.unreadCount > 0 && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold leading-4 text-primary-foreground ring-2 ring-card">{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</span>}
+    {avatar}
+    {conversation.unreadCount > 0 && <span aria-hidden="true" className="count-badge" data-muted={muted || undefined}>{countLabel(conversation.unreadCount)}</span>}
   </Link>
-  return <div className={`conversation-row flex items-center rounded-xl transition-colors motion-reduce:transition-none ${rowStyle}`}>
-    <Link href={href || conversationHref(conversation.id)} aria-current={selected ? "page" : undefined} className="flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-xl py-3 pr-1 pl-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-      {icon}
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5"><span className={`truncate text-[15px] text-foreground ${conversation.unreadCount ? "font-bold" : "font-semibold"}`}>{name}</span>{conversation.archived && <Archive className="size-3 shrink-0 text-muted-foreground" aria-label="Archived" />}{conversation.notificationMode === "muted" && <BellOff className="size-3 shrink-0 text-muted-foreground" aria-label="Muted" />}<span className={`ml-auto shrink-0 tabular-nums text-[11px] ${secondaryText}`}>{last ? messageTime(last.timestamp) : ""}</span></span>
-        <span className={`mt-0.5 flex items-center gap-1.5 text-[13px] ${secondaryText}`}>
-          {groupStatus && <span className="shrink-0 text-[10px] text-destructive">{groupStatus} ·</span>}
-          {outgoing && last?.delivery === "pending" && <Clock3 className="size-3 shrink-0" aria-label="Queued" />}
-          {(conversation.sendError || (outgoing && last?.delivery === "failed")) && <CircleAlert className="size-3 shrink-0 text-destructive" aria-label="Delivery issue in this conversation" />}
-          {outgoing && (last?.delivery === "delivered" || last?.delivery === "read") && <CheckCheck className={`size-3 shrink-0 ${last.delivery === "read" ? "text-primary" : ""}`} aria-label={last.delivery} />}
-          {last?.attachment && (last.attachment.kind === "voice" ? <Mic className="size-3 shrink-0" /> : <File className="size-3 shrink-0" />)}
-          {last?.poll && <BarChart3 className="size-3 shrink-0" />}
-          <span className="truncate">{outgoing && conversation.kind !== "self" ? "You: " : ""}{preview ?? (last ? messagePreview(last, displayName) : conversation.kind === "self" ? "Send messages and files to yourself" : conversation.kind === "group" ? `${conversation.members.length} members` : "Start a conversation")}</span>
-          {conversation.unreadCount > 0 && <span aria-label={`${conversation.unreadCount} unread messages`} className="ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 font-semibold tabular-nums text-[11px] text-primary-foreground">{conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}</span>}
+  const failed = !!conversation.sendError || (outgoing && last?.delivery === "failed")
+  const author = !last || notice || conversation.kind === "self" ? "" : outgoing ? "You" : conversation.kind === "group" && !last.private ? (displayName?.(last.senderPubKey) || "").split(" ")[0] : ""
+  const prefix = place ? `${author ? `${author} in ` : ""}${place}: ` : author ? `${author}: ` : ""
+  const empty = conversation.kind === "self" ? "Notes, links and files for yourself" : conversation.kind === "group" ? `${conversation.members.length} members` : "No messages yet"
+  return <div className="chat-row" data-selected={selected || undefined} data-unread={conversation.unreadCount > 0 || undefined}>
+    <Link href={href || conversationHref(conversation.id)} aria-current={selected ? "page" : undefined} className="chat-row-link">
+      {avatar}
+      <span className="chat-row-text">
+        <span className="chat-row-line">
+          <span className="chat-row-name">{name}</span>
+          {conversation.archived && <ArchiveSmall aria-label="Archived" className="chat-row-flag" />}
+          {muted && <BellOffSmall aria-label="Muted" className="chat-row-flag" />}
+          {last && <span className="chat-row-time">
+            {failed ? <CircleAlertSmall className="text-destructive" aria-label="Delivery issue in this conversation" />
+              : outgoing && conversation.kind !== "self" && last.delivery !== "received" && (last.delivery === "pending" ? <ClockSmall aria-label="Queued" /> : <Ticks double={last.delivery !== "sent"} aria-label={last.delivery} data-read={last.delivery === "read" || undefined} />)}
+            <ListTime timestamp={last.timestamp} />
+          </span>}
+        </span>
+        <span className="chat-row-line">
+          <span className="chat-row-preview">
+            {groupStatus && <span className="text-destructive">{groupStatus} · </span>}
+            {prefix && <span>{prefix}</span>}
+            {last && !notice && <PreviewIcon message={last} />}
+            {notice || (last ? messagePreview(last, displayName) : empty)}
+          </span>
+          {conversation.unreadCount > 0 && <span aria-label={`${conversation.unreadCount} unread messages`} className="count-badge" data-muted={muted || undefined}>{countLabel(conversation.unreadCount)}</span>}
         </span>
       </span>
     </Link>
@@ -81,15 +116,14 @@ export function CommunityRow({ community, selected, owner, displayName, collapse
 }) {
   const last = community.lastMessage
   const channel = community.channels.find(item => item.id === last?.channelId)
-  const preview = last ? `${channel ? `#${channel.name} · ` : ""}${last.hidden ? "Message hidden by a moderator." : messagePreview(last, displayName)}` : `${community.effectiveMembers.length} members · ${community.channels.length} channels`
   const conversation: ConversationRecord = {
     id: community.id, name: community.name, kind: "group", members: community.effectiveMembers,
-    unreadCount: community.unreadCount, lastMessage: last?.hidden ? { ...last, attachment: undefined, poll: undefined } : last,
+    unreadCount: community.unreadCount, lastMessage: last,
     updatedAt: community.updatedAt, notificationMode: community.notificationMode, blocked: false, request: false, archived,
   }
   return <ConversationRow conversation={conversation} selected={selected} owner={owner} displayName={displayName} collapsed={collapsed}
-    href={communityHref(community.id)} preview={preview} actions={actions}
-    icon={<span className={`flex ${collapsed ? "size-9" : "size-10"} shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary`}><Hash className="size-4" aria-label="Community" /></span>} />
+    href={communityHref(community.id)} place={last && channel ? `#${channel.name}` : undefined} notice={last?.hidden ? "Message hidden by a moderator." : undefined} actions={actions}
+    avatar={<CommunityAvatar id={community.id} name={community.name} size={collapsed ? 40 : 48} />} />
 }
 
 export function CommunityInboxActions({ community, archived, selected, onError, onNotice }: {
@@ -98,7 +132,10 @@ export function CommunityInboxActions({ community, archived, selected, onError, 
   const api = useCommunities()
   const router = useRouter()
   const [busy, setBusy] = useState(false)
+  const [open, setOpen] = useState(false)
   const locked = useRef(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  usePressMenu(trigger, ".chat-row", () => setOpen(true))
   async function run(action: () => Promise<unknown>, notice: string) {
     if (locked.current) return
     locked.current = true; setBusy(true); onError("")
@@ -106,9 +143,9 @@ export function CommunityInboxActions({ community, archived, selected, onError, 
     catch (cause) { onError(cause instanceof Error ? cause.message : "This community could not be updated. Try again.") }
     finally { locked.current = false; setBusy(false) }
   }
-  return <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="mr-1 size-11 shrink-0 text-muted-foreground md:size-8" aria-label={`Options for ${community.name}`} title="Community options" aria-busy={busy} disabled={busy || !api.ready}>{busy ? <Loader2 className="size-4 animate-spin" /> : <MoreHorizontal className="size-4" />}</Button></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="[&_[role=menuitem]]:min-h-11">
+  return <DropdownMenu open={open} onOpenChange={setOpen}>
+    <DropdownMenuTrigger asChild><button ref={trigger} type="button" className="chat-row-menu" aria-label={`Options for ${community.name}`} title="Community options" aria-busy={busy} disabled={busy || !api.ready}>{busy ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}</button></DropdownMenuTrigger>
+    <DropdownMenuContent align="end">
       <DropdownMenuItem onSelect={() => void run(async () => { await api.archiveCommunity(community.id, !archived); if (!archived && selected) router.replace("/chat") }, archived ? "Community restored to your inbox." : "Community archived. Your membership and messages are saved.")}>{archived ? <ArchiveRestore /> : <Archive />}{archived ? "Restore to inbox" : "Archive community"}</DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuSub><DropdownMenuSubTrigger><Bell />Notifications</DropdownMenuSubTrigger><DropdownMenuSubContent><DropdownMenuRadioGroup value={community.notificationMode} onValueChange={mode => void run(() => api.setNotificationMode(community.id, mode as NotificationMode), "Community notifications updated.")}>

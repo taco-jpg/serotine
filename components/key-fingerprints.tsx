@@ -60,29 +60,35 @@ export function KeyFingerprints({ identity }: { identity: Identity }) {
     } finally { setBusy(false) }
   }
 
-  return <section className="min-w-0 space-y-2.5 text-sm" aria-labelledby={id}>
-    <h3 id={id} className="text-base font-semibold">Post-quantum key fingerprints</h3>
-    <p className="text-[13px] leading-relaxed text-muted-foreground">Compare all groups with your contact in person or over another trusted channel before sharing sensitive information. Stop if they differ.</p>
-    <p className="text-xs font-medium">Your local fingerprint</p>
-    <div className="rounded-lg bg-muted px-3 py-2.5">
+  return <><section className="set" aria-labelledby={id}>
+    <h3 id={id}>Post-quantum key fingerprints</h3>
+    <p className="help">Compare all groups with your contact in person or over another trusted channel before sharing sensitive information. Stop if they differ.</p>
+    <div className="well text-center">
+      <p className="help">Your local fingerprint</p>
       <p className="fingerprint">{own || "Loading…"}</p>
     </div>
-    <p className="text-xs text-muted-foreground">A local fingerprint does not confirm that contacts can find your keys on the relay.</p>
-    <Button type="button" variant="outline" size="sm" disabled={registrationBusy} onClick={() => void checkRegistration()}>
-      {registrationBusy ? "Checking registration…" : "Check key registration"}
-    </Button>
-    {registration && <p role={registration.ok ? "status" : "alert"} className={registration.ok ? "text-xs text-muted-foreground" : "text-xs text-destructive"}>{registration.text}</p>}
-    <label htmlFor={id + "-address"} className="block pt-1 text-xs font-medium">Contact address</label>
-    <Input id={id + "-address"} className="font-mono text-xs" autoComplete="off" spellCheck={false}
-      placeholder="Paste the full address" value={address} disabled={busy}
-      onChange={event => { setAddress(event.target.value); setResult(""); setError("") }} />
-    <Button type="button" variant="outline" size="sm" disabled={busy || !address.trim()} onClick={() => void lookup()}>
+    <div className="setting wrap">
+      <p className="help">This does not confirm that contacts can find your keys on the relay.</p>
+      <Button type="button" variant="secondary" size="sm" disabled={registrationBusy} onClick={() => void checkRegistration()}>
+        {registrationBusy ? "Checking registration…" : "Check key registration"}
+      </Button>
+    </div>
+    {registration && <p role={registration.ok ? "status" : "alert"} className={registration.ok ? "help" : undefined}>{registration.text}</p>}
+  </section>
+  <section className="set">
+    <div className="field">
+      <label htmlFor={id + "-address"} className="text-xs font-medium">Contact address</label>
+      <Input id={id + "-address"} className="font-mono" autoComplete="off" spellCheck={false}
+        placeholder="Paste the full address" value={address} disabled={busy}
+        onChange={event => { setAddress(event.target.value); setResult(""); setError("") }} />
+    </div>
+    <Button type="button" variant="secondary" className="justify-self-start" disabled={busy || !address.trim()} onClick={() => void lookup()}>
       {busy ? "Checking…" : "Show contact fingerprint"}
     </Button>
-    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    {result && <div role="status" className="space-y-2">
-      <p className="text-xs font-medium">Contact fingerprint</p>
-      <div className="rounded-lg bg-muted px-3 py-2.5"><p className="fingerprint">{result}</p></div>
+    {error && <p role="alert">{error}</p>}
+    {result && <div role="status" className="well text-center">
+      <p className="help">Contact fingerprint</p>
+      <p className="fingerprint">{result}</p>
     </div>}
-  </section>
+  </section></>
 }

@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
 const { localBrowserEnvironment } = require('./local-browser-support.cjs')
+const { chooseFromConversation } = require('./inbox-smoke-support.cjs')
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3125'
 assert.match(port, /^\d+$/)
@@ -119,7 +120,7 @@ async function main() {
     ])).every(Boolean), 'mutual private capability exchange')
     console.log('PASS explicit per-plugin consent, one-sided private rejection and mutual signed compatibility')
 
-    await ui.getByRole('button', { name: 'Private chat settings', exact: true }).click()
+    await chooseFromConversation(ui, 'Private chat settings')
     await ui.getByRole('button', { name: 'Check peer support', exact: true }).click()
     await settle(() => ui.locator('#private-chat-duration').isEnabled(), 'UI private compatibility')
     await ui.locator('#private-chat-duration').selectOption('300')

@@ -71,7 +71,7 @@ test('local names render as literal React text, including HTML, URL, math, and m
   assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/)
   assert.ok(html.includes(`https://private.invalid $x^2$ @${bob}`))
   assert.doesNotMatch(html, /<img|<a |class="katex"/)
-  assert.equal((html.match(/bg-primary\/10/g) || []).length, 1)
+  assert.equal((html.match(/class="mention"/g) || []).length, 1)
 })
 
 test('rich rendering replaces ordinary text only, preserving code, math, URL targets, and search highlighting', () => {
@@ -81,7 +81,7 @@ test('rich rendering replaces ordinary text only, preserving code, math, URL tar
     mentions: [alice], displayName, highlight: 'Private',
   }))
   assert.match(html, /<mark[^>]*>Private<\/mark>/)
-  assert.equal((html.match(/bg-primary\/10/g) || []).length, 1)
+  assert.equal((html.match(/class="mention"/g) || []).length, 1)
   assert.ok(html.includes(`href="https://example.com/${token}"`))
   assert.ok(html.includes(`<code>${token}</code>`))
   assert.match(html, /class="katex"/)

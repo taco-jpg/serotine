@@ -6,6 +6,7 @@ const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { chromium } = require('playwright')
 const { localBrowserEnvironment } = require('./local-browser-support.cjs')
+const { chooseFromAccount } = require('./inbox-smoke-support.cjs')
 const { SUBJECT, BODY, dispatcher, bindingForPage } = require('./wake-bridge.cjs')
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3143'
@@ -67,7 +68,7 @@ async function main() {
     const ui = recipient.page
     const settings = () => ui.getByRole('dialog', { name: 'Notifications and privacy', exact: true })
     async function openSettings() {
-      await ui.getByRole('button', { name: 'Notification and privacy settings', exact: true }).click()
+      await chooseFromAccount(ui, 'Notifications and privacy')
       await settings().getByRole('checkbox', { name: 'Wake for Synthetic Bob', exact: true }).waitFor()
     }
     async function closeSettings() { await settings().getByRole('button', { name: 'Close', exact: true }).click() }

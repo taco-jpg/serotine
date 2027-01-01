@@ -3,6 +3,40 @@
 @layer reset, theme, base, astryx-base, astryx-theme, components, utilities;
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "./messenger.css" layer(components);
+@import "./communities.css" layer(components);
+@import "./calls.css" layer(components);
+@import "./dialogs.css" layer(components);
+@import "./site.css" layer(components);
+
+/* One family for everything people read and press. Accented and Vietnamese
+ * letters load only when a page contains them. */
+@font-face {
+  font-family: "Hanken Grotesk";
+  src: url("/fonts/hanken-grotesk.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+20-7E, U+A0-FF, U+131, U+152-153, U+2C6, U+2DA, U+2DC, U+300-301, U+303-304, U+308-309, U+323, U+2013-2014, U+2018-201A, U+201C-201E, U+2022, U+2026, U+2039-203A, U+2044, U+20AC, U+2122, U+2212, U+2215;
+}
+
+@font-face {
+  font-family: "Hanken Grotesk";
+  src: url("/fonts/hanken-grotesk-latin-ext.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+100-130, U+132-151, U+154-17E, U+18F, U+192, U+19D, U+1CD-1D4, U+1E6-1E7, U+1EA-1EB, U+1FA-1FF, U+218-21B, U+232-233, U+237, U+259, U+272, U+2C7, U+2DD, U+2F5-2F6, U+1E20-1E21, U+1E44-1E45, U+1E80-1E85, U+1E9E, U+2020, U+20B1, U+20B3-20B4, U+20B8, U+20BD;
+}
+
+@font-face {
+  font-family: "Hanken Grotesk";
+  src: url("/fonts/hanken-grotesk-vietnamese.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+1A0-1A1, U+1AF-1B0, U+1EA0-1EF9, U+20AB;
+}
 
 @font-face {
   font-family: "DM Sans";
@@ -44,8 +78,9 @@
   --radius-surface: 1rem;
   --radius-bubble: 1.125rem;
   --radius-bubble-joined: 0.375rem;
-  --surface-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 6%, transparent), 0 24px 48px -20px color-mix(in srgb, var(--foreground) 30%, transparent);
-  --float-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 8%, transparent), 0 8px 24px -8px color-mix(in srgb, var(--foreground) 28%, transparent);
+  /* A hairline and a soft shadow lift menus and dialogs off the page. */
+  --surface-shadow: 0 0 0 .5px color-mix(in srgb, var(--foreground) 14%, transparent), 0 4px 12px color-mix(in srgb, var(--foreground) 8%, transparent), 0 32px 72px color-mix(in srgb, var(--foreground) 22%, transparent);
+  --float-shadow: 0 0 0 .5px color-mix(in srgb, var(--foreground) 14%, transparent), 0 2px 6px color-mix(in srgb, var(--foreground) 8%, transparent), 0 16px 40px color-mix(in srgb, var(--foreground) 18%, transparent);
   --motion-feedback: 120ms;
   --motion-enter: 160ms;
   --motion-list: 200ms;
@@ -53,88 +88,108 @@
   --motion-modal: 180ms;
   --motion-ease: cubic-bezier(0.2, 0.7, 0.3, 1);
   /* Canvas, raised surfaces, and sidebar remain distinct in both themes. */
-  --background: #f7f7f8;
-  --foreground: #18181b;
+  --background: #c5dcd9;
+  --foreground: #0b2734;
   --card: #ffffff;
-  --card-foreground: #18181b;
+  --card-foreground: #0b2734;
   --popover: #ffffff;
-  --popover-foreground: #18181b;
-  --primary: #1d4ed8;
-  --primary-foreground: #ffffff;
-  --secondary: #efefef;
-  --secondary-foreground: #18181b;
-  --muted: #efefef;
-  --muted-foreground: #5f5f68;
-  --accent: #d2dcf7;
-  --accent-foreground: #1d4ed8;
-  --destructive: #b91c1c;
+  --popover-foreground: #0b2734;
+  --primary: #02546d;
+  --primary-foreground: #f3fafc;
+  --secondary: #eef0f1;
+  --secondary-foreground: #0b2734;
+  --muted: #eef0f1;
+  --muted-foreground: #465f69;
+  --signal: #01627c;
+  --accent: #e1eaed;
+  --accent-foreground: #02546d;
+  --destructive: #b3261e;
   --destructive-foreground: #ffffff;
-  --border: #d8d8d9;
-  --input: #cacacc;
-  --ring: #1d4ed8;
-  --chart-1: #1d4ed8;
-  --chart-2: #1c41a9;
-  --chart-3: #1b337a;
-  --chart-4: #5478e0;
-  --chart-5: #8aa3e8;
+  --border: #c8d6d6;
+  --input: #b7c6c7;
+  --ring: #02546d;
+  --chart-1: #02546d;
+  --chart-2: #04495f;
+  --chart-3: #073e51;
+  --chart-4: #337688;
+  --chart-5: #6498a3;
   --radius: 0.625rem;
-  --sidebar: #f0f0f2;
-  --sidebar-foreground: #18181b;
-  --sidebar-primary: #1d4ed8;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #bdc9ec;
-  --sidebar-accent-foreground: #000000;
-  --sidebar-border: #d2d2d4;
-  --sidebar-ring: #1d4ed8;
+  --sidebar: #f9fbfb;
+  --sidebar-foreground: #0b2734;
+  --sidebar-primary: #02546d;
+  --sidebar-primary-foreground: #f3fafc;
+  --sidebar-accent: #d8e7e5;
+  --sidebar-accent-foreground: #0b2734;
+  --sidebar-border: #e1e6e7;
+  --sidebar-ring: #02546d;
   --message-incoming: #ffffff;
-  --message-incoming-foreground: #18181b;
-  --message-outgoing: #dbe6fe;
-  --message-outgoing-foreground: #172554;
-  --theme-chrome: #f7f7f8;
+  --message-incoming-foreground: #0b2734;
+  --message-outgoing: #02546d;
+  --message-outgoing-foreground: #f3fafc;
+  --message-outgoing-quote: #04485e;
+  --message-incoming-muted: #465f69;
+  --message-outgoing-muted: #c3d9df;
+  --mark: #9ce2f5;
+  --mark-foreground: #0b2734;
+  --field-lit: #e8f1f0;
+  --field-deep: #9ac1c5;
+  --field-foreground: #25404b;
+  --theme-chrome: #c5dcd9;
 }
 
 .dark {
-  --background: #0e0e10;
-  --foreground: #f4f4f5;
-  --card: #18181b;
-  --card-foreground: #f4f4f5;
-  --popover: #18181b;
-  --popover-foreground: #f4f4f5;
-  --primary: #7aa2ff;
+  --surface-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--foreground) 16%, transparent), 0 4px 12px rgb(0 0 0 / .3), 0 32px 72px rgb(0 0 0 / .5);
+  --float-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--foreground) 16%, transparent), 0 2px 6px rgb(0 0 0 / .24), 0 18px 44px rgb(0 0 0 / .44);
+  --background: #08151b;
+  --foreground: #e6eff1;
+  --card: #1b2e36;
+  --card-foreground: #e6eff1;
+  --popover: #1b2e36;
+  --popover-foreground: #e6eff1;
+  --primary: #84cbdb;
   --primary-foreground: #000000;
-  --secondary: #27272a;
-  --secondary-foreground: #f4f4f5;
-  --muted: #27272a;
-  --muted-foreground: #a1a1aa;
-  --accent: #2c3449;
-  --accent-foreground: #7aa2ff;
-  --destructive: #fb7185;
+  --secondary: #293c43;
+  --secondary-foreground: #e6eff1;
+  --muted: #293c43;
+  --muted-foreground: #99aeb5;
+  --signal: #84cbdb;
+  --accent: #28414a;
+  --accent-foreground: #84cbdb;
+  --destructive: #ff8c8f;
   --destructive-foreground: #000000;
-  --border: #2e2e30;
-  --input: #3c3c3e;
-  --ring: #7aa2ff;
-  --chart-1: #7aa2ff;
-  --chart-2: #99b7fd;
-  --chart-3: #b7cbfa;
-  --chart-4: #5f7dc3;
-  --chart-5: #445888;
-  --sidebar: #131315;
-  --sidebar-foreground: #f4f4f5;
-  --sidebar-primary: #7aa2ff;
+  --border: #2b3b41;
+  --input: #3c4b51;
+  --ring: #84cbdb;
+  --chart-1: #84cbdb;
+  --chart-2: #9dd4e1;
+  --chart-3: #b5dde6;
+  --chart-4: #659eab;
+  --chart-5: #46707b;
+  --sidebar: #16272e;
+  --sidebar-foreground: #e6eff1;
+  --sidebar-primary: #84cbdb;
   --sidebar-primary-foreground: #000000;
-  --sidebar-accent: #2c354d;
-  --sidebar-accent-foreground: #7aa2ff;
-  --sidebar-border: #333334;
-  --sidebar-ring: #7aa2ff;
-  --message-incoming: #1f1f23;
-  --message-incoming-foreground: #f4f4f5;
-  --message-outgoing: #1e3166;
-  --message-outgoing-foreground: #eef3ff;
-  --theme-chrome: #0e0e10;
+  --sidebar-accent: #293940;
+  --sidebar-accent-foreground: #e6eff1;
+  --sidebar-border: #2b3b42;
+  --sidebar-ring: #84cbdb;
+  --message-incoming: #223841;
+  --message-incoming-foreground: #e6eff1;
+  --message-outgoing: #0a5a70;
+  --message-outgoing-foreground: #f1fafc;
+  --message-outgoing-quote: #094759;
+  --message-incoming-muted: #99aeb5;
+  --message-outgoing-muted: #c3dae0;
+  --mark: #84cbdb;
+  --mark-foreground: #08151b;
+  --field-lit: #092731;
+  --field-deep: #0e1e25;
+  --field-foreground: #c7d0d3;
+  --theme-chrome: #08151b;
 }
 
 @theme inline {
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-serif: "Newsreader", ui-serif, Georgia, serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --color-background: var(--background);
@@ -156,6 +211,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-signal: var(--signal);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -226,21 +282,16 @@
   padding-right: env(safe-area-inset-right);
 }
 
-.chat-shell * {
-  scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
+@layer base {
+  .chat-shell * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--foreground) 22%, transparent) transparent;
+  }
 }
 
-.chat-bottom {
-  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
-}
-
-.chat-composer.chat-bottom {
-  padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
-}
-
-.chat-composer {
-  max-height: calc(var(--app-height, 100dvh) * 0.55);
+.chat-composer { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+@media (max-width: 767px) {
+  .chat-composer { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
 }
 
 .serotine-dialog {
@@ -262,13 +313,17 @@
   }
 }
 
-@media (pointer: coarse) {
-  button, [data-slot="button"], [data-slot="dialog-close"] {
-    min-height: 2.75rem;
-    min-width: 2.75rem;
+@layer base {
+  @media (pointer: coarse) {
+    button, [data-slot="button"], [data-slot="dialog-close"] {
+      min-height: 2.75rem;
+      min-width: 2.75rem;
+    }
   }
+}
+@media (pointer: coarse) {
   input:not([type="checkbox"]):not([type="radio"]), textarea, select {
-    font-size: 16px;
+    font-size: max(16px, 1rem);
   }
   input:not([type="checkbox"]):not([type="radio"]), select {
     min-height: 2.75rem;
@@ -276,6 +331,11 @@
 }
 
 /* Shared vocabulary for the public page and authenticated surfaces. */
+@layer components {
+  .app-logo { display: inline-flex; flex: none; align-items: center; gap: 10px; }
+  .app-logo-mark { flex: none; width: 30px; height: 30px; color: var(--primary); }
+  .app-logo-word { color: var(--foreground); font-size: 24px; font-weight: 650; line-height: 1; letter-spacing: -.022em; }
+}
 .app-eyebrow {
   color: var(--muted-foreground);
   font-family: inherit;
@@ -328,7 +388,7 @@
 }
 @keyframes product-disclose { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 /* Mounted only when these controls become visible, never on route replacement. */
-.chat-shell [role="search"], .chat-shell #message-tools:not(.hidden),
+.chat-shell [role="search"], .chat-shell .tool-menu:not(.hidden),
 .serotine-dialog details[open] > :not(summary) { animation: product-disclose var(--motion-panel) var(--motion-ease); }
 @media (prefers-reduced-motion: reduce) {
   :root { --motion-feedback: 0ms; --motion-enter: 0ms; --motion-list: 0ms; --motion-panel: 0ms; --motion-modal: 0ms; }
@@ -342,43 +402,6 @@
 }
 .message-enter { animation: message-in 280ms var(--motion-ease) both; }
 
-/* Keep the lake's framing at narrow widths without stretching the artwork. */
-.lakeside {
-  position: relative;
-  isolation: isolate;
-  overflow: clip;
-}
-.lakeside > svg {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: -1;
-  width: 100%;
-  min-width: 42rem;
-  max-width: 118rem;
-  pointer-events: none;
-  color: color-mix(in srgb, var(--primary) 68%, var(--foreground));
-  --lake-moon: color-mix(in srgb, var(--primary) 18%, var(--background));
-  --lake-light: var(--background);
-  --lake-ridge: currentColor;
-  --lake-shore: currentColor;
-}
-.dark .lakeside > svg {
-  --lake-moon: color-mix(in srgb, var(--primary) 22%, var(--foreground));
-  --lake-light: var(--primary);
-  --lake-ridge: color-mix(in srgb, var(--primary) 35%, var(--background));
-  --lake-shore: color-mix(in srgb, var(--primary) 8%, var(--background));
-}
-.lakeside::before {
-  content: "";
-  position: absolute;
-  inset: auto 0 0;
-  height: clamp(11rem, 22vw, 25rem);
-  background: linear-gradient(transparent, color-mix(in srgb, var(--primary) 8%, transparent));
-  pointer-events: none;
-  z-index: -2;
-}
 .app-surface .display-title, .chat-shell .display-title {
   font-family: var(--font-serif);
   font-weight: 490;
@@ -386,55 +409,6 @@
   line-height: 1.1;
   text-wrap: balance;
 }
-.dark .lakeside::before {
-  background: linear-gradient(transparent, color-mix(in srgb, var(--primary) 24%, transparent));
-}
-@media (min-width: 118rem) {
-  .lakeside > svg { mask-image: linear-gradient(to right, transparent, black 10% 90%, transparent); }
-}
-@media (forced-colors: active) {
-  .lakeside > svg, .lakeside::before { display: none; }
-}
-
-.inbox-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: .35rem;
-  min-height: 3rem;
-  color: var(--muted-foreground);
-  font-size: .875rem;
-  font-weight: 550;
-  border-bottom: 2px solid transparent;
-}
-.inbox-tab[aria-pressed="true"] {
-  color: var(--foreground);
-  font-weight: 650;
-  border-color: var(--primary);
-}
-.inbox-tab:hover { color: var(--primary); }
-.inbox-tab:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-
-@media (hover: hover) and (pointer: fine) {
-  .conversation-row:not(:hover, :focus-within) > button[aria-expanded="false"] { opacity: 0; }
-}
-
-.profile-initials {
-  background-color: hsl(var(--avatar-hue) 53% 91%);
-  color: hsl(var(--avatar-hue) 46% 28%);
-}
-.dark .profile-initials {
-  background-color: hsl(var(--avatar-hue) 30% 24%);
-  color: hsl(var(--avatar-hue) 65% 85%);
-}
-.chat-toolbar > button { margin: 0; border-radius: 50%; }
-.chat-toolbar > button:hover { color: var(--foreground); }
-.chat-toolbar > button[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); }
-.chat-toolbar > button > svg { width: 1.125rem; height: 1.125rem; }
-@media (max-width: 39.99rem) {
-  .chat-toolbar > button { width: 2.5rem; height: 2.75rem; }
-  .chat-composer.chat-bottom { padding-bottom: max(.5rem, env(safe-area-inset-bottom)); }
-}
-
 /* Four 8-character groups per row, with the original selectable text intact. */
 .fingerprint {
   max-width: 35ch;

@@ -2,7 +2,6 @@
 
 import * as React from "react"
 import { Carousel, CarouselContent, CarouselItem, type CarouselApi } from "@/components/ui/carousel"
-import { Card, CardContent } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
 
 const facts = [
@@ -52,15 +51,8 @@ export function AuthFacts({ className }: { className?: string }) {
         <CarouselContent>
           {facts.map((fact, index) => (
             <CarouselItem key={index}>
-              <div className="p-1">
-                <Card className="rounded-none border-x-0 border-y border-border bg-transparent shadow-none">
-                  <CardContent className="flex flex-col p-6 space-y-4">
-                    <p className="app-eyebrow">FROM THE ARCHIVE / 0{index + 1}</p>
-                    <h3 className="text-2xl font-normal tracking-[-0.04em] text-foreground">{fact.title}</h3>
-                    <p className="text-muted-foreground text-sm leading-7">{fact.description}</p>
-                  </CardContent>
-                </Card>
-              </div>
+              <h3 className="site-title">{fact.title}</h3>
+              <p className="site-lead">{fact.description}</p>
             </CarouselItem>
           ))}
         </CarouselContent>

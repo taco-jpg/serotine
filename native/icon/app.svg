@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The wall, the floor and the shadow go on beyond the tile, for platforms that show more of it. -->
+  <path fill="#02546d" d="M-1024-1024H2048V577H-1024Z"/>
+  <path fill="#ffdcc4" d="M-1024 576H2048V2048H-1024Z"/>
+  <path fill="#02546d" d="M448 576H768L-73.143 2048H-1024Z"/>
+  <path fill="#ffb385" d="M768 576 700.811 418.557A182 182 0 1 0 515.189 418.557L448 576Z"/>
+</svg>

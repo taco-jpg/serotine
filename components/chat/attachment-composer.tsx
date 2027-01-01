@@ -1,14 +1,19 @@
 "use client"
 
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from "react"
-import { File as FileIcon, FolderPlus, Mic, Paperclip, Settings2, Square, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { FileTile } from "@/components/ui/file-tile"
+import { Check, FolderPlus, Loader2, Mic, Paperclip, Play, RotateCw, Settings2, Square, X } from "@/components/ui/icons"
+import { AudioPlayer } from "./audio-player"
 import { MAX_FILE_BYTES, attachmentFileLimit, attachmentPreviewKind, formatFileSize, safeFilename, validateAttachmentFile, type AttachmentCaption, type AttachmentKind, type AttachmentProgress, type PreparedAttachment } from "@/lib/attachments"
 import { bindFileInputEvents } from "./file-input-events"
 import { compactAttachment } from "@/lib/compact-attachment"
 import { AutoCompactFilesSetting, useAutoCompactFiles } from "./use-auto-compact-files"
+import { closeFromBackdrop } from "./attachment-view"
 import { FileBankPicker } from "./file-bank-picker"
 import { GifPicker } from "./gif-picker"
+import { ToolMenu } from "./tool-menu"
 import { saveBankFiles } from "@/lib/file-bank"
 
 const RECORDING_LIMIT_SECONDS = 300
@@ -32,6 +37,7 @@ type PendingFile = { id: number; file: File; kind: AttachmentKind; originalBytes
 export type AttachmentComposerState = { count: number; unavailable: boolean }
 export type AttachmentComposerHandle = {
   getState: () => AttachmentComposerState
+  record: () => void
   sendAll: (caption: AttachmentCaption, onFirstSent: () => void) => Promise<void>
 }
 
@@ -45,13 +51,19 @@ function AttachmentPreview({ item }: { item: PendingFile }) {
     return () => URL.revokeObjectURL(objectUrl)
   }, [item.file, previewKind])
 
-  if (url && previewKind === "image") return <img src={url} alt={safeFilename(item.file.name)} className="h-24 w-full rounded object-contain" />
-  if (url && previewKind === "video") return <video controls playsInline preload="metadata" src={url} aria-label={`Preview ${safeFilename(item.file.name)}`} className="h-24 w-full rounded object-contain" />
-  if (url && previewKind === "audio") return <audio controls preload="metadata" src={url} aria-label={`Preview ${safeFilename(item.file.name)}`} className="h-10 w-full" />
-  return <div className="flex h-12 items-center justify-center text-muted-foreground"><FileIcon aria-hidden="true" className="size-7" /></div>
+  const name = safeFilename(item.file.name)
+  if (url && previewKind === "audio") return <AudioPlayer blob={item.file} cacheKey={`draft:${item.file.name}:${item.file.size}`} voice={item.kind === "voice"}><audio preload="metadata" src={url} aria-label={item.kind === "voice" ? "Preview voice message" : `Preview ${name}`} /></AudioPlayer>
+  if (url && previewKind) return <Dialog>
+    <DialogTrigger asChild><button type="button" className="tray-open" aria-label={`Preview ${name}`}>{previewKind === "image" ? <img src={url} alt="" className="tray-image" /> : <><video muted playsInline preload="metadata" src={url} aria-hidden="true" className="tray-image" /><Play aria-hidden="true" /></>}</button></DialogTrigger>
+    <DialogContent className="lightbox" onClick={closeFromBackdrop}>
+      <DialogHeader><DialogTitle>{name}</DialogTitle><DialogDescription>{formatFileSize(item.file.size)}</DialogDescription></DialogHeader>
+      {previewKind === "image" ? <img src={url} alt={name} /> : <video controls autoPlay playsInline src={url} aria-label={`Play ${name}`} />}
+    </DialogContent>
+  </Dialog>
+  return <FileTile name={name} mime={item.file.type} />
 }
 
-export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false, maxFileBytes = attachmentFileLimit(), captureRef, pasteRef, composerRef, onStateChange, onSend, onStage, onPublish, onDiscard, onSelectGif, extraActions, toolbarHint, toolbarVisible = true, toolbarId, children }: {
+export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false, maxFileBytes = attachmentFileLimit(), captureRef, pasteRef, composerRef, onStateChange, onSend, onStage, onPublish, onDiscard, onSelectGif, extraActions, toolbarVisible = true, toolbarId, onToolbarClose, voiceTool = true, children }: {
   owner?: string
   scopeKey?: string
   disabled?: boolean
@@ -66,9 +78,11 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
   onDiscard?: (prepared: PreparedAttachment) => Promise<unknown>
   onSelectGif?: (url: string) => void
   extraActions?: ReactNode
-  toolbarHint?: ReactNode
   toolbarVisible?: boolean
   toolbarId?: string
+  onToolbarClose?: () => void
+  /** Off where the message field has its own microphone button. */
+  voiceTool?: boolean
   children?: ReactNode
 }) {
   const input = useRef<HTMLInputElement>(null)
@@ -93,7 +107,6 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
   const discardRecording = useRef(false)
   const requestId = useRef(0)
   const [queue, setQueue] = useState<PendingFile[]>([])
-  const selected = queue[0]
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
@@ -103,8 +116,8 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
   const [dragging, setDragging] = useState(false)
   const [preparing, setPreparing] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [savingToBank, setSavingToBank] = useState(false)
-  const [savedToBank, setSavedToBank] = useState<File | null>(null)
+  const [savingToBank, setSavingToBank] = useState<File | null>(null)
+  const [savedToBank, setSavedToBank] = useState<readonly File[]>([])
   const [autoCompact, setAutoCompact] = useAutoCompactFiles()
 
   const refreshQueue = useCallback(() => { if (mounted.current) setQueue([...queueRef.current]) }, [])
@@ -334,7 +347,6 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
         const file = new File(pieces, `voice-${new Date().toISOString().replace(/[:.]/g, "-")}.${extension}`, { type })
         replaceQueue([addStage({ id: nextFileId.current++, file, kind: "voice" })])
         pumpStages()
-        pasteRef?.current?.focus()
       }
       instance.start(500)
       setSeconds(0)
@@ -411,70 +423,82 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
     }
   }, [getState, maxFileBytes, onSend, onPublish, refreshQueue, discardStage])
 
-  useImperativeHandle(composerRef, () => ({ getState, sendAll }), [getState, sendAll])
+  // The message field is hidden while recording, so it gets the focus back once it is there again.
+  const wasRecording = useRef(false)
+  useEffect(() => {
+    if (wasRecording.current && !recording) pasteRef?.current?.focus()
+    wasRecording.current = recording
+  }, [recording, pasteRef])
 
-  async function saveSelectedToBank() {
-    if (!owner || !selected || savingToBank) return
-    setSavingToBank(true); setError("")
+  // The button that starts a recording can sit outside this component.
+  const record = useRef(startRecording)
+  record.current = startRecording
+  useImperativeHandle(composerRef, () => ({ getState, sendAll, record: () => { void record.current() } }), [getState, sendAll])
+
+  async function saveToBank(file: File) {
+    if (!owner || savingToBank) return
+    setSavingToBank(file); setError("")
     try {
-      await saveBankFiles(owner, [selected.file])
-      if (mounted.current) setSavedToBank(selected.file)
+      await saveBankFiles(owner, [file])
+      if (mounted.current) setSavedToBank(saved => [...saved, file])
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : "Unable to save this file to your Backpack.")
-    } finally { if (mounted.current) setSavingToBank(false) }
+    } finally { if (mounted.current) setSavingToBank(null) }
   }
 
   const unavailable = disabled || busy || preparing || recording || requesting
-  return <div ref={localTarget} className={`flex min-w-0 flex-col gap-2 rounded-lg ${dragging ? "bg-accent ring-2 ring-primary" : ""}`}>
+  return <div ref={localTarget} className="attachments" data-dragging={dragging || undefined} data-recording={requesting || recording || undefined}>
     <input ref={input} type="file" multiple className="hidden" aria-label="Choose attachments" disabled={unavailable} onChange={event => { void chooseFiles(Array.from(event.target.files || [])); event.target.value = "" }} />
-    {preparing && <p role="status" className="text-xs text-muted-foreground">Preparing attachments…</p>}
-    {dragging && <p role="status" className="text-sm font-medium">Drop files to preview before sending</p>}
-    {(requesting || recording) && <div className="flex flex-wrap items-center gap-2 rounded-lg border p-2">
-      <p role="status" className="mr-auto text-sm">{requesting ? "Waiting for microphone permission…" : `Recording ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</p>
-      {recording && <Button type="button" size="sm" variant="outline" onClick={() => { if (recorder.current?.state === "recording") recorder.current.stop() }}><Square aria-hidden="true" />Stop & preview</Button>}
-      <Button type="button" size="sm" variant="ghost" onClick={cancelRecording}><X aria-hidden="true" />Cancel</Button>
-    </div>}
-    {!!queue.length && <div className="space-y-2">
-      <ul aria-label="Pending attachments" className="flex max-h-64 gap-2 overflow-auto pb-1">
-        {queue.map(item => <li key={item.id} className="relative w-40 shrink-0 space-y-1 rounded-lg border border-border bg-muted/40 p-2">
-          <Button type="button" variant="secondary" size="icon" className="absolute right-1 top-1 z-10 size-6 rounded-full" disabled={item.publishing || preparing || recording || requesting || (busy && !item.stage)} aria-label={`Remove ${safeFilename(item.file.name)}`} onClick={() => {
-            if (item.publishing) return
-            if (item.stage) discardStage(item.stage)
-            replaceQueue(queueRef.current.filter(pending => pending !== item)); pumpStages(); setError(""); pasteRef?.current?.focus()
-          }}><X aria-hidden="true" className="size-3" /></Button>
-          <AttachmentPreview item={item} />
-          <p className="truncate text-xs font-medium" title={safeFilename(item.file.name)}>{item.kind === "voice" ? "Voice message" : safeFilename(item.file.name)}</p>
-          <p className="text-xs text-muted-foreground">{formatFileSize(item.file.size)}</p>
-          {item.stage && <div className="space-y-1 text-xs">
-            <p role="status" className={item.stage.status === "failed" ? "text-destructive" : "text-muted-foreground"}>{item.publishing ? "Sending…" : item.stage.status === "waiting" ? "Waiting to upload…" : item.stage.status === "uploading" ? `Preparing / uploading · ${item.stage.percent}%` : item.stage.status === "ready" ? item.stage.prepared?.storage === "remote" ? "Uploaded · ready to send" : "Prepared · uploads when sent" : item.stage.error}</p>
-            {item.stage.status === "uploading" && <progress className="h-1 w-full" value={item.stage.percent} max={100} aria-label={`Upload ${safeFilename(item.file.name)}`} />}
-            {item.stage.status === "failed" && <Button type="button" size="sm" variant="outline" disabled={busy || disabled} aria-label={`Retry ${safeFilename(item.file.name)}`} onClick={() => { if (item.stage) discardStage(item.stage); addStage(item); refreshQueue(); pumpStages(); setError("") }}>Retry upload</Button>}
-          </div>}
-          {item.originalBytes !== undefined && <p className="text-xs text-muted-foreground">Compacted from {formatFileSize(item.originalBytes)} · extract .gz to open</p>}
-        </li>)}
+    {dragging && <p role="status" className="attachments-drop">Drop files to preview before sending</p>}
+    {!!queue.length && <div className="tray">
+      <ul aria-label="Pending attachments">
+        {queue.map(item => {
+          const name = safeFilename(item.file.name), stage = item.stage, kept = savedToBank.includes(item.file)
+          return <li key={item.id} data-voice={item.kind === "voice" || undefined}>
+            <AttachmentPreview item={item} />
+            <div className="tray-text">
+              <p title={name}><span>{item.kind === "voice" ? "Voice message" : name}</span>{stage && <small>{formatFileSize(item.file.size)}</small>}</p>
+              {stage
+                ? <p role="status" className={stage.status === "failed" ? "text-destructive" : ""}>{item.publishing ? "Sending…" : stage.status === "waiting" ? "Waiting to upload…" : stage.status === "uploading" ? `Uploading · ${stage.percent}%` : stage.status === "ready" ? stage.prepared?.storage === "remote" ? "Uploaded · ready to send" : "Prepared · uploads when sent" : stage.error}</p>
+                : <p>{formatFileSize(item.file.size)}</p>}
+              {item.originalBytes !== undefined && <p>Compacted from {formatFileSize(item.originalBytes)} · extract .gz to open</p>}
+              {stage?.status === "uploading" && <progress value={stage.percent} max={100} aria-label={`Upload ${name}`} />}
+            </div>
+            {stage?.status === "failed" && <button type="button" className="tray-action" disabled={busy || disabled} aria-label={`Retry ${name}`} title="Retry upload" onClick={() => { if (item.stage) discardStage(item.stage); addStage(item); refreshQueue(); pumpStages(); setError("") }}><RotateCw aria-hidden="true" /><span className="sr-only">Retry upload</span></button>}
+            {owner && <button type="button" className="tray-action" disabled={!!savingToBank || kept} aria-label={kept ? `${name} is in your Backpack` : `Save ${name} to Backpack`} title={kept ? "Saved to Backpack" : "Save to Backpack"} onClick={() => void saveToBank(item.file)}>{savingToBank === item.file ? <Loader2 aria-hidden="true" className="animate-spin" /> : kept ? <Check aria-hidden="true" /> : <FolderPlus aria-hidden="true" />}</button>}
+            <button type="button" className="tray-action" disabled={item.publishing || preparing || recording || requesting || (busy && !stage)} aria-label={`Remove ${name}`} title="Remove" onClick={() => {
+              if (item.publishing) return
+              if (item.stage) discardStage(item.stage)
+              replaceQueue(queueRef.current.filter(pending => pending !== item)); pumpStages(); setError(""); pasteRef?.current?.focus()
+            }}><X aria-hidden="true" /></button>
+          </li>
+        })}
       </ul>
-      <div className="flex flex-wrap items-center gap-2">
-        <p role="status" className="text-xs text-muted-foreground">{queue.some(item => item.stage) ? "Keep typing while files prepare and upload. Send shares the files and your text." : `${queue.length} ${queue.length === 1 ? "attachment" : "attachments"} ready · add text or send as is`}</p>
-        {owner && selected && <Button type="button" size="sm" variant="ghost" disabled={savingToBank || savedToBank === selected.file} onClick={() => void saveSelectedToBank()}><FolderPlus aria-hidden="true" />{savingToBank ? "Saving…" : savedToBank === selected.file ? "Saved to Backpack" : "Save to Backpack"}</Button>}
-      </div>
+      <p role="status" className={busy ? "tray-note" : "sr-only"}>{!busy ? `${queue.length} ${queue.length === 1 ? "attachment" : "attachments"} ready · add text or send as is`
+        : queue.some(item => item.stage) ? "Sending when uploads finish. Your submitted text is attached."
+        : <>Sending attachments · {progress}% <progress value={progress} max={100} aria-label="File prepared for sending" /></>}</p>
     </div>}
-    {busy && <div role="status" className="text-xs">{queue.some(item => item.stage) ? <span>Sending when uploads finish. Your submitted text is attached.</span> : <><span>Sending attachments · {progress}%</span><progress className="h-1 w-full" value={progress} max={100} aria-label="File prepared for sending" /></>}</div>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    {preparing && <p role="status" className="attachments-note">Preparing attachments…</p>}
+    {error && <p role="alert" className="attachments-note text-destructive">{error}</p>}
+    {(requesting || recording) && <div className="recorder" data-live={recording || undefined}>
+      <span aria-hidden="true" className="recorder-dot" />
+      <p role="status">{requesting ? "Waiting for microphone permission…" : `Recording ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</p>
+      <Button type="button" size="sm" variant="ghost" onClick={cancelRecording}>Cancel</Button>
+      {recording && <Button type="button" size="sm" onClick={() => { if (recorder.current?.state === "recording") recorder.current.stop() }}><Square aria-hidden="true" />Stop & preview</Button>}
+    </div>}
     {children}
-    <div id={toolbarId} className={`${toolbarVisible ? "flex" : "hidden"} flex-wrap items-center gap-1`}>
-      <Button type="button" variant="ghost" size="icon" aria-label="Attach files" title="Attach files" disabled={unavailable} onClick={() => input.current?.click()}><Paperclip aria-hidden="true" className="size-4" /></Button>
+    <ToolMenu id={toolbarId} open={toolbarVisible} onClose={onToolbarClose}>
+      <button type="button" className="tool" aria-label="Attach files" disabled={unavailable} onClick={() => input.current?.click()}><Paperclip aria-hidden="true" /><span>Attach files</span></button>
       {onSelectGif && <GifPicker disabled={unavailable} onSelectGif={onSelectGif} />}
       {owner && <FileBankPicker owner={owner} disabled={unavailable} onSelectFile={async file => { if (!await chooseFiles([file])) throw new Error("Unable to queue this file. Send or remove a queued file, then try again.") }} />}
-      <Button type="button" variant="ghost" size="icon" aria-label="Record voice message" title="Record voice message" disabled={unavailable || queue.length > 0} onClick={() => void startRecording()}><Mic aria-hidden="true" className="size-4" /></Button>
-      <Button type="button" variant="ghost" size="icon" aria-label="Attachment settings" title="Attachment settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}><Settings2 aria-hidden="true" className="size-4" /></Button>
+      {voiceTool && <button type="button" className="tool" aria-label="Record voice message" disabled={unavailable || queue.length > 0} onClick={() => void startRecording()}><Mic aria-hidden="true" /><span>Voice message</span></button>}
       {extraActions}
-      {!!queue.length && <span className="ml-1 text-xs text-muted-foreground">{queue.length} queued</span>}
-      {toolbarHint && <div className="ml-auto text-xs text-muted-foreground">{toolbarHint}</div>}
-    </div>
-    <div className={settingsOpen && toolbarVisible ? "space-y-2 rounded-lg border border-border bg-card p-3" : "hidden"}>
-      <p className="text-xs text-muted-foreground">Files up to {formatFileSize(maxFileBytes)} each{maxFileBytes < attachmentFileLimit() ? " in this group" : ""}. You can also drop files into the chat or paste them into the message box.</p>
-      {maxFileBytes < attachmentFileLimit() && <p className="text-xs text-muted-foreground">Larger groups have a smaller limit because files are sent separately to each member. Direct chats support {formatFileSize(attachmentFileLimit())}.</p>}
-      <AutoCompactFilesSetting enabled={autoCompact} onChange={setAutoCompact} disabled={unavailable} />
-    </div>
+      <button type="button" className="tool" data-keep-open="" aria-label="Attachment settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}><Settings2 aria-hidden="true" /><span>Attachment settings</span></button>
+      <div className={settingsOpen && toolbarVisible ? "tool-settings" : "hidden"}>
+        <p>Files up to {formatFileSize(maxFileBytes)} each{maxFileBytes < attachmentFileLimit() ? " in this group" : ""}. You can also drop files into the chat or paste them into the message box.</p>
+        {maxFileBytes < attachmentFileLimit() && <p>Larger groups have a smaller limit because files are sent separately to each member. Direct chats support {formatFileSize(attachmentFileLimit())}.</p>}
+        <AutoCompactFilesSetting enabled={autoCompact} onChange={setAutoCompact} disabled={unavailable} />
+      </div>
+    </ToolMenu>
   </div>
 }

@@ -6,31 +6,27 @@ import sharp from 'sharp'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const at = (...parts) => path.join(root, ...parts)
-const source = await readFile(at('native/icon/app.svg'), 'utf8')
-const shapes = source.match(/<g id="mark">[\s\S]*<\/g>/)?.[0]
-const groundShapes = source.match(/<g id="ground">[\s\S]*?<\/g>/)?.[0]
-const [top, bottom = top] = [...(groundShapes ?? '').matchAll(/(?:stop-color|fill)="(#[0-9a-f]{6})"/gi)].map(match => match[1])
-if (!shapes || !top) throw new Error('native/icon/app.svg needs a "ground" group with six-digit colours and a "mark" group.')
+const scene = (await readFile(at('native/icon/app.svg'), 'utf8')).replace(/<!--[\s\S]*?-->/g, '').match(/<svg[^>]*>([\s\S]*)<\/svg>/)?.[1].replace(/>\s+</g, '><').trim()
+const wall = scene?.match(/fill="(#[0-9a-f]{6})"/i)?.[1]
+if (!wall) throw new Error('native/icon/app.svg needs its background first, with a six-digit colour.')
 
 /** Shown while the native app starts: dark in both modes, so nothing flashes at night. */
 const launchColor = '#0a2a36'
 
 const svg = body => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">${body}</svg>`)
-const ground = groundShapes
-const enlarged = scale => `<g transform="translate(512 512) scale(${scale}) translate(-512 -512)">${shapes}</g>`
 /** The tile cut to a rounded square or a circle, optionally with the margin and shadow macOS expects. */
-const tile = ({ radius, margin = 0, shadow = false, drawing = shapes }) => {
+const tile = ({ radius, margin = 0, shadow = false }) => {
   const scale = (1024 - margin * 2) / 1024
-  return svg(`${shadow ? '<filter id="s" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#000" flood-opacity=".28"/></filter>' : ''}<clipPath id="c"><rect width="1024" height="1024" rx="${radius}"/></clipPath><g transform="translate(${margin} ${margin}) scale(${scale})"${shadow ? ' filter="url(#s)"' : ''}><g clip-path="url(#c)">${ground}${drawing}</g></g>`)
+  return svg(`${shadow ? '<filter id="s" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#000" flood-opacity=".28"/></filter>' : ''}<clipPath id="c"><rect width="1024" height="1024" rx="${radius}"/></clipPath><g transform="translate(${margin} ${margin}) scale(${scale})"${shadow ? ' filter="url(#s)"' : ''}><g clip-path="url(#c)">${scene}</g></g>`)
 }
-const full = svg(ground + shapes), rounded = tile({ radius: 229 }), small = tile({ radius: 229, drawing: enlarged(1.26) }), round = tile({ radius: 512 }), mac = tile({ radius: 229, margin: 100, shadow: true })
-/** Android crops the outer third of an adaptive icon, so its drawing is smaller. */
-const adaptive = svg(enlarged(.68))
+const full = svg(scene), rounded = tile({ radius: 229 }), round = tile({ radius: 512 }), mac = tile({ radius: 229, margin: 100, shadow: true })
+/** Android draws 108 units and shows the middle 72, so the tile is two thirds of an adaptive icon. */
+const adaptive = svg(`<g transform="translate(512 512) scale(.6667) translate(-512 -512)">${scene}</g>`)
 const png = (image, size) => sharp(image, { density: 72 * Math.max(1, size / 1024) }).resize(size, size).png({ compressionLevel: 9 }).toBuffer()
 
-/** Windows and browser icon file: a directory followed by one PNG per size. Up to 32px the drawing is larger. */
+/** Windows and browser icon file: a directory followed by one PNG per size. */
 async function ico(sizes) {
-  const images = await Promise.all(sizes.map(size => png(size > 32 ? rounded : small, size)))
+  const images = await Promise.all(sizes.map(size => png(rounded, size)))
   const head = Buffer.alloc(6 + 16 * sizes.length); head.writeUInt16LE(1, 2); head.writeUInt16LE(sizes.length, 4)
   let offset = head.length
   sizes.forEach((size, index) => {
@@ -48,8 +44,7 @@ async function icns(image) {
 }
 
 // The browser tab. tab-indicator.ts shows the same drawing with a dot on it, so both are written here.
-const plain = text => text.replace(/ id="(?:ground|mark)"/g, '').replace(/>\s+</g, '><')
-const tab = `<clipPath id="t"><rect width="32" height="32" rx="7.2"/></clipPath><g clip-path="url(#t)"><g transform="scale(.03125)">${plain(ground)}${plain(enlarged(1.22))}</g></g>`
+const tab = `<clipPath id="t"><rect width="32" height="32" rx="7.2"/></clipPath><g clip-path="url(#t)"><g transform="scale(.03125)">${scene}</g></g>`
 if (/<circle|'/.test(tab)) throw new Error('The browser tab icon may not contain circles or single quotes: the unread dot is the only circle.')
 await writeFile(at('public/serotine-icon.svg'), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${tab}</svg>\n`)
 const indicator = await readFile(at('components/chat/tab-indicator.ts'), 'utf8')
@@ -75,6 +70,6 @@ for (const [density, size] of Object.entries({ mdpi: 48, hdpi: 72, xhdpi: 96, xx
   await writeFile(path.join(folder, 'ic_launcher_foreground.png'), await png(adaptive, size * 2.25))
 }
 const shape = body => `<shape xmlns:android="http://schemas.android.com/apk/res/android">${body}</shape>\n`
-await writeFile(path.join(android, 'drawable/ic_launcher_background.xml'), shape(`<gradient android:angle="270" android:startColor="${top}" android:endColor="${bottom}"/>`))
+await writeFile(path.join(android, 'drawable/ic_launcher_background.xml'), shape(`<solid android:color="${wall}"/>`))
 await writeFile(path.join(android, 'drawable/splash.xml'), shape(`<solid android:color="${launchColor}"/>`))
 await rm(path.join(android, 'values/ic_launcher_background.xml'), { force: true })

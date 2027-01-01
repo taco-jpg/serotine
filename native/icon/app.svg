@@ -1,1 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><g id="ground"><path fill="#ffb385" d="M0 0h1024v1024H0z"/></g><g id="mark"><path fill="#0a2a36" d="M241.24 697.53A344.4 344.4 0 1 1 571.8 823.86L289.56 873.63A16.4 16.4 0 0 1 270.98 852.82A172.2 172.2 0 0 0 241.24 697.53Z"/><path fill="#f9fbfb" d="M682.23 295.9A254.2 254.2 0 1 1 263.39 537.72A16.4 16.4 0 0 1 291.42 523.11A215.77 215.77 0 0 0 655.56 312.88A16.4 16.4 0 0 1 682.23 295.9Z"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The wall, the floor and the shadow go on beyond the tile, for platforms that show more of it. -->
+  <path fill="#02546d" d="M-1024-1024H2048V577H-1024Z"/>
+  <path fill="#ffdcc4" d="M-1024 576H2048V2048H-1024Z"/>
+  <path fill="#02546d" d="M448 576H768L-73.143 2048H-1024Z"/>
+  <path fill="#ffb385" d="M768 576 700.811 418.557A182 182 0 1 0 515.189 418.557L448 576Z"/>
+</svg>

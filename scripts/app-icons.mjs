@@ -8,14 +8,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const at = (...parts) => path.join(root, ...parts)
 const source = await readFile(at('native/icon/app.svg'), 'utf8')
 const shapes = source.match(/<g id="mark">[\s\S]*<\/g>/)?.[0]
-const [top, bottom = top] = [...(source.match(/<g id="ground">[\s\S]*?<\/g>/)?.[0] ?? '').matchAll(/(?:stop-color|fill)="(#[0-9a-f]{6})"/gi)].map(match => match[1])
+const groundShapes = source.match(/<g id="ground">[\s\S]*?<\/g>/)?.[0]
+const [top, bottom = top] = [...(groundShapes ?? '').matchAll(/(?:stop-color|fill)="(#[0-9a-f]{6})"/gi)].map(match => match[1])
 if (!shapes || !top) throw new Error('native/icon/app.svg needs a "ground" group with six-digit colours and a "mark" group.')
 
 /** Shown while the native app starts: dark in both modes, so nothing flashes at night. */
 const launchColor = '#0a2a36'
 
 const svg = body => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">${body}</svg>`)
-const ground = `<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient></defs><rect width="1024" height="1024" fill="url(#g)"/>`
+const ground = groundShapes
 const enlarged = scale => `<g transform="translate(512 512) scale(${scale}) translate(-512 -512)">${shapes}</g>`
 /** The tile cut to a rounded square or a circle, optionally with the margin and shadow macOS expects. */
 const tile = ({ radius, margin = 0, shadow = false, drawing = shapes }) => {
@@ -46,9 +47,16 @@ async function icns(image) {
   return chunk('icns', Buffer.concat(await Promise.all(Object.entries(kinds).map(async ([type, size]) => chunk(type, await png(image, size))))))
 }
 
-await writeFile(at('app/icon.svg'), `${small}\n`)
+// The browser tab. tab-indicator.ts shows the same drawing with a dot on it, so both are written here.
+const plain = text => text.replace(/ id="(?:ground|mark)"/g, '').replace(/>\s+</g, '><')
+const tab = `<clipPath id="t"><rect width="32" height="32" rx="7.2"/></clipPath><g clip-path="url(#t)"><g transform="scale(.03125)">${plain(ground)}${plain(enlarged(1.22))}</g></g>`
+if (/<circle|'/.test(tab)) throw new Error('The browser tab icon may not contain circles or single quotes: the unread dot is the only circle.')
+await writeFile(at('public/serotine-icon.svg'), `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${tab}</svg>\n`)
+const indicator = await readFile(at('components/chat/tab-indicator.ts'), 'utf8')
+if (!/^const MARK = '.*'$/m.test(indicator)) throw new Error('components/chat/tab-indicator.ts has no MARK line to update.')
+await writeFile(at('components/chat/tab-indicator.ts'), indicator.replace(/^const MARK = '.*'$/m, () => `const MARK = '${tab}'`))
 await writeFile(at('app/favicon.ico'), await ico([16, 32, 48]))
-await writeFile(at('app/apple-icon.png'), await sharp(await png(full, 180)).removeAlpha().png().toBuffer())
+await writeFile(at('public/apple-touch-icon.png'), await sharp(await png(full, 180)).removeAlpha().png().toBuffer())
 
 await writeFile(at('native/desktop/icon.png'), await png(rounded, 1024))
 await writeFile(at('native/desktop/icon.ico'), await ico([16, 24, 32, 48, 64, 128, 256]))

@@ -7,6 +7,7 @@ import { createHash } from "node:crypto"
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { FIRST_PAINT } from "../lib/first-paint.mjs"
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const destination = path.join(root, "dist", "client")
@@ -83,12 +84,14 @@ const html = `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#f7f7f8" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0e0e10" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#c5dcd9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#08151b" media="(prefers-color-scheme: dark)">
   <meta name="description" content="Private, end-to-end encrypted chats, groups, and file sharing.">
   <title>Serotine | Secure Communication</title>
   <link rel="icon" type="image/svg+xml" sizes="any" href="/serotine-icon.svg" data-serotine-tab-icon>
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <script>try{const t=localStorage.getItem('theme');const d=t==='dark'||((!t||t==='system')&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);document.documentElement.style.colorScheme=d?'dark':'light'}catch{}</script>
+  <script>${FIRST_PAINT}</script>
   <link rel="stylesheet" href="${css}">
   <script type="module" src="${javascript}"></script>
 </head>

@@ -5,7 +5,7 @@ export function AppLogo({ className, compact = false }: { className?: string; co
   return (
     <span className={cn("app-logo", className)}>
       <svg className="app-logo-mark" viewBox="0 0 48 48" fill="currentColor" aria-hidden="true" focusable="false">
-        <path fillRule="evenodd" d="M4.7341 31.3274A21 21 0 1 1 20.1861 44.2931L18.47 43.9503A21 21 0 0 0 7.275 44.7732A0.5833 0.5833 0 0 1 6.5033 44.1257A21 21 0 0 0 5.3698 32.9579L4.7341 31.3274ZM37.5439 15.1758A15.75 15.75 0 1 1 8.55 23.7004A0.5833 0.5833 0 0 1 9.6808 23.4989A14 14 0 0 0 36.484 15.6184A0.5833 0.5833 0 0 1 37.5439 15.1758Z" />
+        <path fillRule="evenodd" d="M7.49 35.613A21 21 0 1 1 27.647 43.316L10.436 46.35A1 1 0 0 1 9.304 45.082A10.5 10.5 0 0 0 7.49 35.613ZM34.38 11.123A15.5 15.5 0 1 1 8.841 25.868A1 1 0 0 1 10.55 24.977A13.157 13.157 0 0 0 32.754 12.158A1 1 0 0 1 34.38 11.123Z" />
       </svg>
       <span className={compact ? "sr-only" : "app-logo-word"}>serotine</span>
     </span>

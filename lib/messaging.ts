@@ -1,3 +1,5 @@
+import { maintainV5, releaseV5 } from "./v5/vault"
+import { sendId, receiveId } from "./v5/packets"
 import { rustClient } from "./rust-client"
 import { enrollDevice, KeyStorageError, PeerKeyError } from "./pq-peer"
 import { ProfileService } from "./profile-service"
@@ -1167,6 +1169,7 @@ export class MessagingEngine {
         // Bind this device before advancing any cursor or releasing the outbox.
         // A linked device with the wrong backup must be able to retry after restore.
         await enrollDevice(this.key!)
+        await maintainV5(this.key!, this.identity.publicKey)
         this.assertActive()
         // Community sends must see retained membership updates before fanout.
         // Direct/group delivery retains its established retry behavior.
@@ -1267,7 +1270,7 @@ export class MessagingEngine {
                 return
               }
             }
-            const encryptedData = await encryptForPeer(JSON.stringify(record.event), this.key!, recipientPubKey)
+            const encryptedData = await encryptForPeer(JSON.stringify(record.event), this.key!, recipientPubKey, record.event.id)
             this.assertActive()
             const communityState = record.event.payload.community?.type === "state" ? record.event.payload.community.state : this.communities.model.communities.find(item => item.id === record.event.conversationId)
             const retention = retentionDescriptor(record.event.conversationId, owner, record.event.timestamp, record.event.group?.admin ?? record.event.payload.groupInvitation?.invitation.admin ?? record.event.payload.groupAcceptance?.invitation.admin ?? record.event.payload.invitation?.admin, (record.event.payload.community?.type === "join" ? record.event.payload.community.invite.transfers : record.event.payload.community?.type === "decision" ? record.event.payload.community.transfers : communityState?.transfers))
@@ -1340,6 +1343,7 @@ export class MessagingEngine {
             record.delivered = [...new Set([...record.delivered, recipientPubKey])]
             if (record.event.recipients.every(peer => record.delivered.includes(peer))) { record.error = undefined; record.failedRecipients = undefined }
             await saveStoredEvent(owner, record)
+            await releaseV5(owner, sendId(recipientPubKey, record.event.id))
           } catch (error) {
             if (this.disposed) return
             const message = error instanceof Error ? error.message : "Sending failed. Retry when connected."
@@ -1428,7 +1432,7 @@ export class MessagingEngine {
         let event: MessagingEvent
         try {
           const peer = packet.senderPubKey === owner ? packet.recipientPubKey : packet.senderPubKey
-          event = JSON.parse(await decryptFromPeer(packet.encryptedData, this.key!, peer, packet.senderPubKey === owner ? "outgoing" : "incoming")) as MessagingEvent
+          event = JSON.parse(await decryptFromPeer(packet.encryptedData, this.key!, peer, packet.senderPubKey === owner ? "outgoing" : "incoming", packet.id)) as MessagingEvent
           if (!await validateMessagingEvent(event, packet) || event.route === "direct-only") continue
           if (event.author !== owner && !event.recipients.includes(owner)) continue
         } catch (error) {
@@ -1441,6 +1445,7 @@ export class MessagingEngine {
         const record: StoredEvent = { key, event, local: event.author === owner, delivered: event.author === owner ? [packet.recipientPubKey] : [], receivedAt: packet.createdAt, sequence: packet.sequence, error: existing?.error }
         // Persist failures must abort the page before its cursor can advance.
         const saved = await saveStoredEvent(owner, record)
+        await releaseV5(owner, receiveId(packet.senderPubKey, packet.recipientPubKey, packet.id))
         if (saved && !existing && event.kind === "message" && !event.group && event.author !== owner && packet.createdAt >= this.initializedAt && hasWakeBridge()) wakeCandidates.push(record)
         changed = true
         if (GROUP_INVITATION_KINDS.has(event.kind) || event.kind === "group-dissolve") admissionChanged = true

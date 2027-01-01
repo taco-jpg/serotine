@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Build the unchanged browser UI for the Rust service; no Next server runtime. */
+import { previewDefines } from "./v5-build-config.mjs"
 import { buildClientCore } from "./build-client-core.mjs"
 import { build } from "esbuild"
 import postcss from "postcss"
@@ -21,7 +22,8 @@ await rm(destination, { recursive: true, force: true })
 await mkdir(destination, { recursive: true })
 const result = await build({
   absWorkingDir: root,
-  entryPoints: { app: path.join(root, "browser", "main.tsx") },
+  entryPoints: { app: path.join(root, "browser", "main.tsx"),
+    ...(process.env.SEROTINE_V5_PREVIEW === "1" ? { recovery: path.join(root, "browser", "v5-recovery.ts") } : {}) },
   outdir: destination,
   bundle: true,
   format: "esm",
@@ -42,6 +44,7 @@ const result = await build({
     "next/navigation": path.join(root, "browser", "navigation.ts"),
   },
   define: {
+    ...previewDefines,
     "__SEROTINE_ROUTE_WASM__": JSON.stringify(routeWasm) ?? "undefined",
     "process.env.NODE_ENV": '"production"',
     // This is the existing intentionally public browser key. No other build
@@ -76,6 +79,8 @@ if (forbidden.length) {
 const entry = Object.entries(result.metafile.outputs).find(([, value]) => value.entryPoint === "browser/main.tsx")
 if (!entry || !entry[1].cssBundle) throw new Error("The browser entry and stylesheet were not emitted.")
 const browserPath = name => "/" + path.relative(destination, path.resolve(root, name)).split(path.sep).join("/")
+const recovery = Object.entries(result.metafile.outputs).find(([, value]) => value.entryPoint === "browser/v5-recovery.ts")
+if (process.env.SEROTINE_V5_PREVIEW === "1" && !recovery) throw new Error("Missing v5 backup worker")
 const javascript = browserPath(entry[0])
 const css = browserPath(entry[1].cssBundle)
 await cp(path.join(root, "public"), destination, { recursive: true })
@@ -91,6 +96,7 @@ const html = `<!doctype html>
   <title>Serotine | Secure Communication</title>
   <link rel="icon" type="image/svg+xml" sizes="any" href="/serotine-icon.svg" data-serotine-tab-icon>
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  ${recovery ? `<meta name="serotine-v5-recovery" content="${browserPath(recovery[0])}">` : ""}
   <script>${FIRST_PAINT}</script>
   <link rel="stylesheet" href="${css}">
   <script type="module" src="${javascript}"></script>

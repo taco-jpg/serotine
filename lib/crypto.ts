@@ -2,8 +2,19 @@ import { arrayBufferToHex, hexToArrayBuffer } from "./encoding"
 import { attachKeys, exportPrivateSeed, newPrivateSeed, type DeviceJwk } from "./pq-peer"
 export { arrayBufferToHex, hexToArrayBuffer, arrayBufferToBase64, base64ToArrayBuffer } from "./encoding"
 import { seal, openPacket } from "./pq-envelope"
-export const encryptForPeer = seal
-export const decryptFromPeer = openPacket
+import { deviceFor, KeyStorageError } from "./pq-peer"
+import { v5Required } from "./v5/vault"
+import { sealV5, openV5 } from "./v5/packets"
+
+export async function encryptForPeer(message: string, key: CryptoKey, peer: string, eventId?: string) {
+  if (v5Required((await deviceFor(key)).bundle.address)) return sealV5(message, key, peer, eventId)
+  return seal(message, key, peer)
+}
+export async function decryptFromPeer(packed: string, key: CryptoKey, peer: string, direction?: "incoming" | "outgoing", eventId?: string) {
+  if (v5Required((await deviceFor(key)).bundle.address)) return openV5(packed, key, peer, direction ?? "incoming", eventId)
+  if (packed.startsWith('{"version":5,')) throw new KeyStorageError("Link this installation to your v5 account before synchronizing.")
+  return openPacket(packed, key, peer, direction)
+}
 
 // Retain the original EC address. The two new seeds are independent of it.
 export async function generateEncryptionKeyPair() {

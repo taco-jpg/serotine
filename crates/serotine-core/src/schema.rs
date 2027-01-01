@@ -16,8 +16,16 @@ pub const REALTIME_TABLES: &[&str] = &[
     "DirectSignal",
 ];
 pub fn statements() -> Result<Vec<String>> {
-    serde_json::from_str(include_str!("schema.json"))
-        .map_err(|_| Error::unavailable("The relay schema is unavailable."))
+    let mut schema: Vec<String> = serde_json::from_str(include_str!("schema.json"))
+        .map_err(|_| Error::unavailable("The relay schema is unavailable."))?;
+    schema.extend(
+        include_str!("../../../migrations/0010_v5_staging.sql")
+            .split(';')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+    );
+    Ok(schema)
 }
 const RETENTION_COLUMNS: [(&str, &str); 2] = [
     ("retentionScope", "TEXT"),

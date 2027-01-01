@@ -54,6 +54,7 @@
     "build:worker": "node scripts/build-worker.mjs",
     "build:native": "cargo build --locked --release -p serotine-server",
     "test:rust": "cargo test --workspace --locked",
+    "test:v5-preview": "node scripts/test-v5-preview.mjs",
     "test:rust-browser": "node scripts/rust-browser-smoke.cjs",
     "test:rust-worker": "node scripts/rust-worker-smoke.cjs"
   },

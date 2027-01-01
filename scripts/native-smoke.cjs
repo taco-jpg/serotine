@@ -3,6 +3,17 @@ const fs = require('node:fs/promises')
 const path = require('node:path')
 const http = require('node:http')
 const { chromium } = require('playwright')
+const { chooseFromAccount } = require('./inbox-smoke-support.cjs')
+const previewURL = process.env.SEROTINE_NATIVE_TEST_URL
+if (previewURL) assert.match(previewURL, /^http:\/\/127\.0\.0\.1:\d+$/)
+
+async function testRelay({path,method,headers,bodyBase64}) {
+  assert.ok(/^\/api\/[a-z0-9/-]+$/.test(path))
+  const request = await fetch(previewURL + path, { method, headers: { ...headers, origin: previewURL },
+    body: bodyBase64 && Buffer.from(bodyBase64,'base64'), redirect: 'error' })
+  return { status: request.status, headers: { 'content-type': request.headers.get('content-type') },
+    bodyBase64: Buffer.from(await request.arrayBuffer()).toString('base64') }
+}
 
 async function run() {
   const directory = path.resolve(__dirname, '../native/web/dist')
@@ -24,13 +35,14 @@ async function run() {
   async function open(width = 1280) {
     const context = await browser.newContext({ viewport: { width, height: 800 } })
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+    if (previewURL) await context.exposeFunction('testRelay', testRelay)
     await context.exposeFunction('readNativeSnapshot', () => snapshot)
     await context.exposeFunction('writeNativeSnapshot', value => { snapshot = value; writes++ })
     await context.addInitScript(() => {
       window.serotineNative = {
         platform: 'test', getInfo: async () => ({ platform: 'test', version: '0.1.0', relayOrigin: 'https://relay.example.com', backgroundSync: false }),
         readSnapshot: () => window.readNativeSnapshot(), writeSnapshot: ({ value }) => window.writeNativeSnapshot(value),
-        request: async () => ({ status: 503, headers: { 'content-type': 'application/json' }, bodyBase64: btoa(JSON.stringify({ success: false, error: 'Offline test relay.' })) }),
+        request: window.testRelay || (async () => ({ status: 503, headers: { 'content-type': 'application/json' }, bodyBase64: btoa(JSON.stringify({ success: false, error: 'Offline test relay.' })) })),
         saveFile: async () => ({ saved: true }), openBackup: async () => null, openExternal: async () => {}, onResume: () => () => {},
       }
     })
@@ -44,7 +56,7 @@ async function run() {
     for (const deadline = Date.now() + 10000; !(snapshot && contains(snapshot)); await new Promise(resolve => setTimeout(resolve, 50))) assert(Date.now() < deadline, message)
   }
   try {
-    browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
+    browser = await chromium.launch({ executablePath: process.env.SEROTINE_CHROMIUM_PATH || undefined, headless: true, args: ['--no-sandbox'] })
     let { context, page } = await open()
     await page.getByRole('button', { name: 'Create my identity' }).click()
     await page.getByRole('main').getByRole('link', { name: 'Message yourself', exact: true }).waitFor()
@@ -126,6 +138,34 @@ async function run() {
       }
     }), migrationName), 'preserved through upgrade', 'Migrated file bytes must survive fresh-WebView restore')
     await context.close()
+    if (previewURL) {
+      ;({ context, page } = await open())
+      await page.getByRole('button', { name: 'Open messages', exact: true }).click()
+      const security = async () => {
+        await chooseFromAccount(page, 'Backups and linked devices')
+        const dialog = page.getByRole('dialog')
+        await dialog.getByRole('button', { name: 'Security', exact: true }).click()
+        return dialog
+      }
+      const dialog = await security()
+      const password = require('node:crypto').randomBytes(20).toString('hex')
+      await dialog.getByLabel('V5 backup password', { exact: true }).fill(password)
+      await dialog.getByLabel('Confirm v5 backup password', { exact: true }).fill(password)
+      await dialog.getByText('This is a test identity.', { exact: false }).click()
+      await dialog.getByRole('button', { name: 'Back up and link v5' }).click()
+      await dialog.getByText('V5 linked on this device', { exact: true }).waitFor({ timeout: 60000 })
+      const device = await dialog.locator('section[aria-label="V5 preview"] .code').innerText()
+      assert.match(device, /^[a-f0-9]{64}$/)
+      await saved(text => text.includes('serotine-v5:'+publicKey), 'Device vault missing from native host')
+      await context.close()
+      ;({ context, page } = await open())
+      await page.getByRole('button', { name: 'Open messages', exact: true }).click()
+      const restored = await security()
+      await restored.getByRole('button', { name: 'Check linked v5 devices' }).click()
+      await restored.getByText(device, { exact: true }).waitFor()
+      process.stdout.write('PASS Installed preview verified the same encrypted vault after a complete WebView restart\n')
+      await context.close()
+    }
     const good = snapshot
     snapshot = '{corrupt'
     ;({ context, page } = await open())

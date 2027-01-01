@@ -42,10 +42,10 @@ pub fn query(text: &str, start: usize, end: usize) -> Value {
     }
     for i in (start.saturating_sub(81)..start).rev() {
         if text[i] == u16::from(b'@') {
-            if i == 0 || whitespace(text[i - 1]) {
-                if let Ok(q) = string(&text[i + 1..start]) {
-                    return json!({"start": i, "end": start, "query": q});
-                }
+            if (i == 0 || whitespace(text[i - 1]))
+                && let Ok(q) = string(&text[i + 1..start])
+            {
+                return json!({"start": i, "end": start, "query": q});
             }
             break;
         }

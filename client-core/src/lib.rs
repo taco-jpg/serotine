@@ -180,6 +180,7 @@ pub mod native;
 mod wasm;
 
 pub mod packet;
+pub mod events;
 pub mod formatting;
 pub mod history;
 pub mod mentions;

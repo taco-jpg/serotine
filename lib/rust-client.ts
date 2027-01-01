@@ -1,6 +1,12 @@
 /** Only the static bundle injects this module. Legacy clients use the v4
  * WebCrypto path. Failure of any operation after initialization is final. */
 interface RustClient {
+  eventText(json: string): string
+  groupText(json: string): string
+  retentionScope(json: string): string
+  privateDestroyCutoffs(owner: string, records: string): string
+  validGroupInvitation(json: string, now: number): boolean
+  validGroupAcceptance(json: string, now: number): boolean
   parseFormatting(text: string): string
   mergeDeletions(remote: string, local: string, messages: boolean): string
   mentionQuery(text: string, start: number, end: number): string

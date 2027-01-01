@@ -17,6 +17,8 @@ const compiled = buildSync({ absWorkingDir: root, stdin: { resolveDir: root, con
   'export * from "./lib/pq-peer"', 'export * from "./lib/pq-public"',
   'export * from "./lib/request-auth"',
   'export * from "./lib/message-format"', 'export * from "./lib/composer-mentions"',
+  'export * from "./lib/group-admission"', 'export * from "./lib/private-messaging"',
+  'export * from "./lib/retention-protocol"',
   'export * from "./lib/messaging-history"', 'export * from "./lib/rust-client"',
 ].join('\n') }, bundle: true, platform: 'browser', format: 'cjs', target: 'es2022', write: false }).outputFiles[0].text;
 function client(fetcher = () => { throw new Error('Network forbidden'); }, engine) {
@@ -242,4 +244,28 @@ test('Rust and original browser agree on UTF-16 edits, formatting and deletion m
     group: { admin, epoch:deletedAt, signature: admin }, groupEvents: [{key:'a', receivedAt:deletedAt}] } });
   compare('mergeMessageDeletions', marker('a', 12), marker('b', 3));
   compare('mergeConversationDeletions', marker('a', 8), marker('a', 9));
+});
+
+test('Rust shares relay rules for group admission, retention and private history cutoffs', async () => {
+  const old = client().api, rust = client(undefined, wasm).api;
+  const first = await old.createIdentity(), second = await rust.createIdentity();
+  const admin = first.publicKey, invitee = second.publicKey;
+  const createdAt = Date.now();
+  const invitation = await old.signGroupInvitation({
+    id: webcrypto.randomUUID(), groupId: 'group:' + webcrypto.randomUUID(),
+    admin, invitee, createdAt, expiresAt: createdAt + 60000,
+  }, first);
+  assert.equal(await rust.validateGroupInvitation(invitation), true);
+  const acceptance = await rust.signGroupAcceptance(invitation, second);
+  assert.equal(await rust.validateGroupAcceptance(acceptance), true);
+  assert.equal(await old.validateGroupAcceptance(acceptance), true);
+  assert.equal(await rust.validateGroupAcceptance({ ...acceptance, acceptedAt: createdAt + 70000 }), false);
+  assert.equal(await rust.validateGroupInvitation({ ...invitation, invitee: admin }), false);
+  const descriptor = old.retentionDescriptor(invitee, admin, createdAt);
+  assert.equal(await rust.retentionScopeId(descriptor), await old.retentionScopeId(descriptor));
+  const record = {event: {kind:'private-destroy', author:admin, conversationId:invitee, recipients:[invitee],
+    timestamp:123, payload:{destroyBefore:122}}};
+  const events = [record, {...record, legacy:true}, {event:{...record.event, payload:{destroyBefore:124}}}];
+  assert.deepEqual(rust.privateDestroyCutoffs(events, invitee), old.privateDestroyCutoffs(events, invitee));
+  assert.deepEqual(rust.privateDestroyCutoffs(events, invitee), {[admin]:122});
 });

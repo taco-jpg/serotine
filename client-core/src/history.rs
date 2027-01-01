@@ -11,10 +11,10 @@ fn union(first: &Value, second: &Value, field: &str) -> Value {
         .filter_map(|row| row[field].as_array())
         .flatten()
     {
-        if let Some(key) = item.as_str() {
-            if seen.insert(key) {
-                out.push(item.clone());
-            }
+        if let Some(key) = item.as_str()
+            && seen.insert(key)
+        {
+            out.push(item.clone());
         }
     }
     Value::Array(out)

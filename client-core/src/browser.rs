@@ -42,3 +42,36 @@ pub fn parse_formatting(text: &str) -> String {
 pub fn merge_deletions(remote: &str, local: &str, messages: bool) -> Result<String, JsValue> {
     Ok(crate::history::merge(&parse(remote)?, &parse(local)?, messages)?.to_string())
 }
+
+#[wasm_bindgen(js_name = eventText)]
+pub fn event_text(json: &str) -> Result<String, JsValue> {
+    Ok(crate::events::event_text(&parse(json)?))
+}
+
+#[wasm_bindgen(js_name = groupText)]
+pub fn group_text(json: &str) -> Result<String, JsValue> {
+    Ok(crate::events::group_text(&parse(json)?))
+}
+
+#[wasm_bindgen(js_name = privateDestroyCutoffs)]
+pub fn destroy_cutoffs(owner: &str, controls: &str) -> Result<String, JsValue> {
+    Ok(
+        crate::events::destroy_cutoffs(owner, &parse::<Vec<serde_json::Value>>(controls)?)
+            .to_string(),
+    )
+}
+
+#[wasm_bindgen(js_name = retentionScope)]
+pub fn retention_scope(json: &str) -> Result<String, JsValue> {
+    Ok(crate::protocol::retention_scope_id(&parse(json)?))
+}
+
+#[wasm_bindgen(js_name = validGroupInvitation)]
+pub fn invitation(json: &str, now: f64) -> bool {
+    parse(json).is_ok_and(|i| crate::protocol::valid_group_invitation(&i, now as i64))
+}
+
+#[wasm_bindgen(js_name = validGroupAcceptance)]
+pub fn acceptance(json: &str, now: f64) -> bool {
+    parse(json).is_ok_and(|a| crate::protocol::valid_group_acceptance(&a, now as i64))
+}

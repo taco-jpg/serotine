@@ -306,7 +306,6 @@ async function exercisePreview() {
   await waitMessage(b,message+' after removal')
   passed('Revocation excluded the removed device from future packets')
   await c.context().close()
-  await witness([alice,bob])
   await chooseFromStart(a, 'Create group chat')
   const group = a.getByRole('dialog')
   await group.getByRole('textbox', { name: 'Group name', exact: true }).fill('Preview group')

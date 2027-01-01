@@ -18,6 +18,8 @@ The static browser loads Rust WebAssembly for routing, message formatting, menti
 | Native HTTP/WebSocket server, SQLite and private object files | `crates/serotine-server` |
 | Cloudflare Worker, D1/R2 and existing Durable Objects | `crates/serotine-worker` |
 | Static browser entry and navigation adapter | `browser` |
+| Rust browser client and interoperability tests | [client-core](client-core/README.md) |
+| Native v5 experiment, offline only | [v5 Rust implementation](experiments/protocol-v5/rust/README.md) |
 | Build, deployment and migration notes | [Rust runtime guide](docs/rust-runtime.md) |
 
 ## Installed apps (SIP-10)

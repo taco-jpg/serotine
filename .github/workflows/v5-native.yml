@@ -1,0 +1,25 @@
+name: Native v5 protocol qualification
+on:
+  pull_request:
+    paths:
+      - 'experiments/protocol-v5/rust/**'
+      - '.github/workflows/v5-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: experiments/protocol-v5/rust
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --release --locked -- -D warnings
+      - name: Test real keys, first contact, byte limits, restart and key refresh
+        run: cargo test --release --locked -- --include-ignored

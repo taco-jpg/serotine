@@ -6,55 +6,58 @@ const vm = require("node:vm")
 const ts = require("typescript")
 const root = path.resolve(__dirname, "..")
 const read = file => fs.readFileSync(path.join(root, file), "utf8")
-const source = read("app/page.tsx"), client = read("app/landing-client.tsx")
-const seal = read("app/landing-seal-preview.ts"), css = read("app/landing.module.css")
+const css = read("app/landing.module.css")
+const code = Object.fromEntries(["page.tsx", "landing-client.tsx", "landing-stage.tsx", "landing-examples.tsx", "landing-seal.ts"].map(name => [name, read(`app/${name}`)]))
 const classes = Object.fromEntries([...css.matchAll(/\.([a-zA-Z_][\w-]*)/g)].map(m => [m[1], m[1]]))
 const compile = (text, name) => ts.transpileModule(text, { fileName: name, compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, reportDiagnostics: true })
 
 // Pure document contract, not a React renderer or a hydration test. Components
-// are traversed as JSX records with their server-side hook values; typing and
-// theme switching are exercised in the browser by scripts/landing-smoke.cjs.
-const React = { createElement: (type, props, ...children) => ({ type, props: { ...props, children } }) }
-const sealModule = {}
-vm.runInNewContext(compile(seal, "landing-seal-preview.ts").outputText, { exports: sealModule })
-const clientModule = {}
-vm.runInNewContext(compile(client, "landing-client.tsx").outputText, {
-  exports: clientModule, React,
-  require(name) {
-    if (name === "react") return { useId: () => "seal", useState: value => [value, () => {}], useSyncExternalStore: (_subscribe, _client, server) => server() }
-    if (name === "next-themes") return { useTheme: () => ({ resolvedTheme: undefined, setTheme: () => {} }) }
-    if (name === "@astryxdesign/core/Button") return { Button: ({ label, icon, isDisabled, isIconOnly, variant: _variant, ...props }) => React.createElement("button", { ...props, type: "button", disabled: isDisabled, "aria-label": isIconOnly ? label : undefined }, icon, isIconOnly ? null : label) }
-    if (name === "./landing-seal-preview") return sealModule
-    if (name === "./landing.module.css") return { default: classes }
-    throw new Error(`Unexpected dependency: ${name}`)
+// are traversed as JSX records with their server-side hook values; typing, light,
+// replies and theme switching are exercised in the browser by scripts/landing-smoke.cjs.
+let ids = 0
+const Fragment = Symbol("fragment")
+const React = { Fragment, createElement: (type, props, ...children) => ({ type, props: children.length ? { ...props, children } : { ...props } }) }
+const hooks = {
+  Fragment, useId: () => `id-${++ids}`, useState: value => [typeof value === "function" ? value() : value, () => {}], useRef: current => ({ current }),
+  useEffect() {}, useLayoutEffect() {}, useMemo: make => make(), useCallback: call => call, useSyncExternalStore: (_subscribe, _client, server) => server(),
+  createContext(value) { const context = { value }; context.Provider = props => { context.value = props.value; return props.children }; return context },
+  useContext: context => context.value,
+}
+const modules = {
+  react: hooks,
+  "@astryxdesign/core/Button": { Button: ({ label, icon, isDisabled, isIconOnly, variant: _variant, ...props }) => React.createElement("button", { ...props, type: "button", disabled: isDisabled, "aria-label": isIconOnly ? label : undefined }, icon, isIconOnly ? null : label) },
+  "react-dom": { flushSync: run => run() },
+  "next-themes": { useTheme: () => ({ resolvedTheme: undefined, setTheme: () => {} }) },
+  "next/link": { default: props => React.createElement("a", props) },
+  "./landing.module.css": { default: classes },
+  "@/components/theme-provider": { usePalette: () => ({ palette: { id: "default" }, selectPalette: () => true }) },
+  "@/components/ui/app-logo": { AppLogo: () => React.createElement("span", {}, "serotine") },
+  "@/components/ui/button": { Button: ({ asChild, ...props }) => asChild ? props.children : React.createElement("button", props) },
+  "@/components/ui/icons": new Proxy({}, { get: (_, name) => name === "__esModule" ? true : () => React.createElement("svg", { "aria-hidden": true }) }),
+  // The landing page's Astryx parts, rendered as the elements they produce.
+  "./landing-astryx": {
+    LandingTheme: props => props.children,
+    Heading: ({ level, ...props }) => React.createElement(`h${level}`, props),
+    Text: ({ as = "span", ...props }) => React.createElement(as, props),
+    Link: ({ hasUnderline: _hasUnderline, type: _type, ...props }) => React.createElement("a", props),
   },
-})
-const pageExports = {}
-vm.runInNewContext(compile(source, "page.tsx").outputText, {
-  exports: pageExports, React,
-  require(name) {
-    if (name === "next/link") return { default: props => React.createElement("a", props, props.children) }
-    if (name === "./landing.module.css") return { default: classes }
-    if (name === "./landing-client") return clientModule
-    if (name === "@/components/ui/lake") return { Lake: () => React.createElement("span", { "aria-hidden": true }) }
-    if (name === "@/components/ui/app-logo") return { AppLogo: () => React.createElement("span", {}, "serotine") }
-    if (name === "@/components/ui/button") return { Button: props => props.children }
-    // The landing page's Astryx parts, rendered as the elements they produce.
-    if (name === "./landing-astryx") return {
-      LandingTheme: props => props.children,
-      Heading: ({ level, ...props }) => React.createElement(`h${level}`, props, props.children),
-      Text: ({ as = "span", ...props }) => React.createElement(as, props, props.children),
-      Link: ({ hasUnderline: _hasUnderline, type: _type, ...props }) => React.createElement("a", props, props.children),
-      Code: props => React.createElement("code", props, props.children),
-    }
-    throw new Error(`Unexpected dependency: ${name}`)
-  },
-})
+}
+const files = { "./landing-client": "app/landing-client.tsx", "./landing-stage": "app/landing-stage.tsx", "./landing-examples": "app/landing-examples.tsx", "./landing-seal": "app/landing-seal.ts", "@/lib/themes": "lib/themes.ts", "@/components/ui/figure": "components/ui/figure.tsx", "@/components/ui/file-tile": "components/ui/file-tile.tsx" }
+function load(name) {
+  if (modules[name]) return modules[name]
+  const file = files[name] || (name === "page" ? "app/page.tsx" : undefined)
+  if (!file) throw new Error(`Unexpected dependency: ${name}`)
+  const exports = modules[name] = {}
+  vm.runInNewContext(compile(read(file), path.basename(file)).outputText, { exports, React, TextEncoder, TextDecoder, Uint8Array, crypto, require: load })
+  return exports
+}
+const pageExports = load("page"), sealModule = load("./landing-seal")
 const elements = []
 function visit(node) {
   if (node == null || typeof node === "boolean") return ""
   if (Array.isArray(node)) return node.map(visit).join("")
   if (typeof node !== "object") return String(node)
+  if (node.type === Fragment) return visit(node.props.children)
   if (typeof node.type === "function") return visit(node.type(node.props))
   const item = { tag: node.type, props: node.props, text: "" }
   elements.push(item); item.text = visit(node.props.children); return item.text
@@ -64,10 +67,10 @@ const find = tag => elements.filter(e => e.tag === tag)
 const withAttribute = name => elements.filter(e => name in e.props)
 
 test("all landing TypeScript transpiles and every CSS module reference exists", () => {
-  for (const [name, code] of [["page.tsx", source], ["landing-client.tsx", client], ["landing-seal-preview.ts", seal]]) {
-    assert.deepEqual(compile(code, name).diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error), [])
-    const ast = ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true, name.endsWith("tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
-    function inspect(node) { if (ts.isPropertyAccessExpression(node) && node.expression.getText(ast) === "styles") assert.ok(classes[node.name.text], node.name.text); ts.forEachChild(node, inspect) }
+  for (const [name, text] of Object.entries(code)) {
+    assert.deepEqual(compile(text, name).diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error), [])
+    const ast = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, name.endsWith("tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+    function inspect(node) { if (ts.isPropertyAccessExpression(node) && node.expression.getText(ast) === "styles") assert.ok(classes[node.name.text], `${name}: ${node.name.text}`); ts.forEachChild(node, inspect) }
     inspect(ast)
   }
   assert.match(pageExports.metadata.title, /Serotine/)
@@ -76,9 +79,9 @@ test("all landing TypeScript transpiles and every CSS module reference exists", 
 
 test("one heading, one main, and a hero that says what it is in one line", () => {
   assert.equal(find("h1").length, 1); assert.equal(find("main").length, 1)
-  assert.equal(find("h1")[0].text, "Only they can read it.")
+  assert.equal(find("h1")[0].text, "The server only gets the shadow.")
   assert.ok(find("h1")[0].text.split(/\s+/).length <= 7)
-  assert.match(text, /Private messaging for the people you choose, with no phone number or email\./)
+  assert.match(text, /a messenger that only the people in a chat can read\./)
   assert.ok(find("h2").length >= 4)
   for (const h2 of find("h2")) assert.ok(h2.props.id, `${h2.text} is a labelled section heading`)
 })
@@ -102,33 +105,49 @@ test("unique targets, keyboard skip link and real non-prefetching app routes", (
   assert.ok(find("nav").every(nav => nav.props["aria-label"]))
 })
 
-test("the seal demo is labelled, bounded and honest about being an illustration", () => {
+test("the message in the opening is a labelled, bounded field and its shadow is never the text", () => {
   assert.equal(withAttribute("data-seal").length, 1)
   const [input] = withAttribute("data-seal-input")
   assert.equal(input.tag, "textarea")
   assert.equal(input.props.maxLength, sealModule.MAX_SEAL_INPUT)
   assert.equal(input.props.value, sealModule.DEFAULT_SEAL_TEXT)
-  const label = find("label").find(l => l.props.htmlFor === input.props.id)
-  assert.equal(label?.text, "You write")
+  assert.ok(input.props.readOnly, "the field waits for hydration")
+  assert.equal(find("label").find(l => l.props.htmlFor === input.props.id)?.text, "Your message to Mara")
   const [output] = withAttribute("data-seal-output")
-  assert.equal(output.text, sealModule.sealPreview(sealModule.DEFAULT_SEAL_TEXT))
-  assert.match(text, /Illustration only\. Nothing you type leaves this page, and this is not real encryption\./)
+  assert.equal(output.text, sealModule.toHex(sealModule.placeholderPacket(sealModule.DEFAULT_SEAL_TEXT)))
   const theme = find("button").find(b => b.props.className === "themeToggle")
   assert.ok(theme && theme.props.disabled, "theme toggle waits for hydration")
   assert.equal(theme.props["aria-label"], "Change color theme")
 })
 
-test("the seal preview is deterministic, grouped hex and never echoes the text", () => {
-  const { sealPreview, MAX_SEAL_INPUT } = sealModule
-  for (const sample of ["", "a", "Tell me when you get there.", "deadbeef", "x".repeat(MAX_SEAL_INPUT * 2)]) {
-    const result = sealPreview(sample)
-    assert.equal(result, sealPreview(sample))
-    assert.match(result, /^[0-9a-f]{1,4}( [0-9a-f]{1,4})*$/)
-    assert.ok(result.replace(/ /g, "").length <= 96 * 2)
-    if (sample.length > 3) assert.ok(!result.replace(/ /g, "").includes(sample.toLowerCase()))
+test("the page says where its examples run and that the address is not kept", () => {
+  assert.match(text, /really encrypted, here in this tab/)
+  assert.match(text, /This one is only for show\./)
+})
+
+test("messages on the page are really encrypted and a changed byte is refused", async () => {
+  const { createChannel, placeholderPacket, toHex, DEFAULT_SEAL_TEXT, MAX_SEAL_INPUT } = sealModule
+  const channel = await createChannel(globalThis.crypto)
+  for (const sample of ["a", DEFAULT_SEAL_TEXT, "¿Mañana? 🎂", "x".repeat(MAX_SEAL_INPUT)]) {
+    const packet = await channel.seal(sample)
+    assert.equal(packet.length, 12 + Buffer.byteLength(sample) + 16, "nonce, text and tag")
+    assert.equal(await channel.open(packet), sample)
+    assert.equal(placeholderPacket(sample).length, packet.length, "the stand-in is as long as the real thing")
+    assert.notEqual(toHex(packet), toHex(await channel.seal(sample)), "the same words never look the same twice")
+    for (const index of [0, 11, 12, packet.length - 17, packet.length - 1]) {
+      const changed = packet.slice(); changed[index] ^= 1
+      assert.equal(await channel.open(changed), null, `byte ${index}`)
+    }
   }
-  assert.notEqual(sealPreview("hello"), sealPreview("hellp"))
-  assert.equal(sealPreview("x".repeat(MAX_SEAL_INPUT)), sealPreview("x".repeat(MAX_SEAL_INPUT + 50)))
+  const other = await createChannel(globalThis.crypto)
+  assert.equal(await other.open(await channel.seal("hello")), null, "another pair of keys opens nothing")
+  assert.match(toHex(Uint8Array.of(0, 10, 255)), /^00 0a ff$/)
+})
+
+test("an address made on the page has the form of a real one", async () => {
+  const [first, second] = await Promise.all([sealModule.createAddress(globalThis.crypto), sealModule.createAddress(globalThis.crypto)])
+  for (const address of [first, second]) assert.match(address, /^04[0-9a-f]{128}$/)
+  assert.notEqual(first, second)
 })
 
 test("the limits stay on the page in plain words", () => {
@@ -142,9 +161,13 @@ test("the limits stay on the page in plain words", () => {
 })
 
 test("the landing page sends, stores and injects nothing", () => {
-  for (const [name, code] of [["page.tsx", source], ["landing-client.tsx", client], ["landing-seal-preview.ts", seal]]) {
-    assert.doesNotMatch(code, /\bfetch\(|WebSocket|sendBeacon|localStorage|sessionStorage|indexedDB|\bcrypto\.|innerHTML|dangerouslySetInnerHTML|\beval\(/, name)
+  for (const [name, text] of Object.entries(code)) {
+    assert.doesNotMatch(text, /\bfetch\(|WebSocket|sendBeacon|localStorage|sessionStorage|indexedDB|innerHTML|dangerouslySetInnerHTML|\beval\(/, name)
+    // Only one file touches keys, and its private keys can't be read out again.
+    if (name !== "landing-seal.ts") assert.doesNotMatch(text, /\bcrypto\./, name)
   }
+  assert.doesNotMatch(code["landing-seal.ts"], /(generateKey|deriveKey)\([^\n]*, true, \[/)
+  assert.doesNotMatch(code["landing-seal.ts"], /"(jwk|pkcs8)"/)
 })
 
 test("styles come from the app's tokens and respect motion and contrast settings", () => {

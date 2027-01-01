@@ -1,7 +1,7 @@
 /* The public page, sign-in, and the pages for errors. Selectors stay flat, as in messenger.css.
  *
- * These pages stand on the messenger's field, lit from the same corner, with the lake along
- * the bottom. They share one bar, and whatever asks for an answer floats in one panel. */
+ * They are one place: a wall, a floor and the keyhole figures from the app icon, each with its
+ * long shadow. They share one bar, and whatever asks for an answer stands in one panel. */
 
 .site-field {
   background:
@@ -107,3 +107,39 @@
 @media (forced-colors: active) {
   .site-panel, .site-field-box { border: 1px solid; }
 }
+
+/* ── The scene ─────────────────────────────────────────────────────────────── */
+
+/* The app icon's colours. The wall is the palette's own ink, kept dark enough to write on, and
+ * every shadow is exactly as dark as the wall. At night the floor takes the colour instead. */
+:root { --pigment: var(--message-outgoing); --wall: var(--pigment); --wall-ink: #ffe9db; --floor: #ffdcc4; --floor-ink: #0b2734; --figure: #ffb385; --figure-edge: #e78f5f; --figure-ink: #0b2734; --sun: color-mix(in oklab, white 13%, var(--wall)); --paper-note: #ffffff; }
+.dark { --wall: color-mix(in oklab, var(--pigment) 16%, #071218); --floor: color-mix(in oklab, var(--pigment) 82%, #071218); --floor-ink: #ffe9db; --paper-note: #ffe9db; }
+@supports (color: oklch(from red l c h)) { :root { --pigment: oklch(from var(--message-outgoing) min(l, .43) c h); --sun: oklch(from var(--wall) calc(l + .09) calc(c * 1.1) h); } }
+
+.site-scene { --horizon: clamp(8.5rem, 23svh, 15rem); position: relative; isolation: isolate; overflow: clip; background: var(--wall); color: var(--wall-ink); }
+.site-scene::before { content: ""; position: absolute; z-index: -2; inset: auto 0 0; height: var(--horizon); background: var(--floor); }
+.site-figure { position: absolute; z-index: -1; bottom: var(--horizon); left: calc(50% + 15.5rem); width: clamp(84px, 9vw, 132px); overflow: visible; fill: var(--figure); pointer-events: none; }
+.site-shadow { fill: var(--wall); }
+.site-scene .site-bar :is(.app-logo-mark, .app-logo-word, .site-link), .site-scene > main > :is(h1, p) { color: inherit; }
+:root:not([data-palette^="custom"]) .site-scene .site-bar [data-slot="dropdown-menu-trigger"] { color: inherit !important; }
+@media (hover: hover) { .site-scene .site-link:hover, :root:not([data-palette^="custom"]) .site-scene .site-bar [data-slot="dropdown-menu-trigger"]:hover { background-color: color-mix(in oklab, var(--wall-ink) 12%, transparent) !important; } }
+.site-scene .site-bar :focus-visible, .site-actions :focus-visible { outline-color: var(--figure) !important; }
+/* The panel is a door: it stands on the floor, and the light comes past it. */
+.site-scene > main { justify-content: flex-end; padding-bottom: var(--horizon); }
+.site-scene .site-panel > .site-title { font-family: var(--font-sans) !important; font-weight: 720; letter-spacing: -.045em; }
+.site-scene .site-panel { position: relative; border-radius: 26px 26px 0 0; box-shadow: none; }
+.site-scene .site-panel::after { content: ""; position: absolute; z-index: -1; top: 100%; left: 0; width: 150%; height: 15rem; background: var(--wall); clip-path: polygon(0 0, 66.66% 0, 100% 100%, 20% 100%); pointer-events: none; }
+.site-scene > main:not(:has(.site-panel)) { align-items: flex-start; justify-content: center; width: min(100% - 2 * clamp(1.25rem, 5vw, 5rem), 70rem); margin-inline: auto; padding-inline: 0; }
+.site-scene > main > .site-title { max-width: 9em; font-family: var(--font-sans) !important; font-size: clamp(2.9rem, 7.4vw, 6.5rem); font-weight: 720; line-height: .94; letter-spacing: -.05em; text-align: left; }
+.site-scene > main > p { max-width: 30em; margin-top: 20px; font-size: clamp(1.0625rem, 1.3vw, 1.25rem); line-height: 1.42; text-align: left; text-wrap: pretty; }
+.site-scene .site-actions { margin-top: 28px; }
+@media (max-width: 767px) {
+  .site-scene { --horizon: 8.5rem; }
+  .site-scene:has(.site-panel) > .site-figure { display: none; }
+  .site-scene > .site-figure { left: auto; right: 36px; }
+}
+@media (forced-colors: active) { .site-scene::before, .site-figure, .site-scene .site-panel::after { display: none; } }
+
+/* A change of colours spreads from the button, over a still picture of the page as it was. */
+[data-spread]::view-transition-old(root), [data-spread]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+[data-spread]::view-transition-new(root) { z-index: 1; }

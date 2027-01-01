@@ -184,7 +184,7 @@ async function main() {
   browser = await launchBrowser()
   const a = await newPage()
   await a.goto(origin)
-  await a.getByRole('heading', { name: /Only.*can read it\./, level: 1 }).waitFor()
+  await a.getByRole('heading', { name: /The server only gets the shadow\./, level: 1 }).waitFor()
   assert.equal(await a.locator('link[data-serotine-tab-icon]').getAttribute('href'), '/serotine-icon.svg')
   const initialIcon = await a.request.get(origin + '/serotine-icon.svg')
   assert.ok(initialIcon.ok(), 'plain favicon is served with the browser app')
@@ -271,7 +271,7 @@ async function main() {
     history.pushState(history.state, '', '/')
     window.dispatchEvent(new PopStateEvent('popstate'))
   })
-  await a.getByRole('heading', { name: /Only.*can read it\./, level: 1 }).waitFor()
+  await a.getByRole('heading', { name: /The server only gets the shadow\./, level: 1 }).waitFor()
   await a.waitForFunction(() => document.title === 'Serotine — Private messaging for the people you choose' &&
     !decodeURIComponent(document.querySelector('link[data-serotine-tab-icon]').getAttribute('href')).includes('<circle '))
   assert.equal(await a.evaluate(() => window.__serotineSmokeDocument), marker)

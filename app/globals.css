@@ -402,43 +402,6 @@
 }
 .message-enter { animation: message-in 280ms var(--motion-ease) both; }
 
-/* Keep the lake's framing at narrow widths without stretching the artwork. */
-.lakeside {
-  position: relative;
-  isolation: isolate;
-  overflow: clip;
-}
-.lakeside > svg {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: -1;
-  width: 100%;
-  min-width: 42rem;
-  max-width: 118rem;
-  pointer-events: none;
-  color: color-mix(in srgb, var(--primary) 68%, var(--foreground));
-  --lake-moon: color-mix(in srgb, var(--primary) 18%, var(--background));
-  --lake-light: var(--background);
-  --lake-ridge: currentColor;
-  --lake-shore: currentColor;
-}
-.dark .lakeside > svg {
-  --lake-moon: color-mix(in srgb, var(--primary) 22%, var(--foreground));
-  --lake-light: var(--primary);
-  --lake-ridge: color-mix(in srgb, var(--primary) 35%, var(--background));
-  --lake-shore: color-mix(in srgb, var(--primary) 8%, var(--background));
-}
-.lakeside::before {
-  content: "";
-  position: absolute;
-  inset: auto 0 0;
-  height: clamp(11rem, 22vw, 25rem);
-  background: linear-gradient(transparent, color-mix(in srgb, var(--primary) 8%, transparent));
-  pointer-events: none;
-  z-index: -2;
-}
 .app-surface .display-title, .chat-shell .display-title {
   font-family: var(--font-serif);
   font-weight: 490;
@@ -446,16 +409,6 @@
   line-height: 1.1;
   text-wrap: balance;
 }
-.dark .lakeside::before {
-  background: linear-gradient(transparent, color-mix(in srgb, var(--primary) 24%, transparent));
-}
-@media (min-width: 118rem) {
-  .lakeside > svg { mask-image: linear-gradient(to right, transparent, black 10% 90%, transparent); }
-}
-@media (forced-colors: active) {
-  .lakeside > svg, .lakeside::before { display: none; }
-}
-
 /* Four 8-character groups per row, with the original selectable text intact. */
 .fingerprint {
   max-width: 35ch;

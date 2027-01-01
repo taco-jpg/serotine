@@ -1,47 +1,87 @@
 "use client"
 
-import { useId, useState, useSyncExternalStore } from "react"
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react"
+import { flushSync } from "react-dom"
 import { useTheme } from "next-themes"
 import { Button } from "@astryxdesign/core/Button"
-import { DEFAULT_SEAL_TEXT, MAX_SEAL_INPUT, sealPreview } from "./landing-seal-preview"
+import { usePalette } from "@/components/theme-provider"
+import { PRESET_THEMES } from "@/lib/themes"
+import { createChannel, DEFAULT_SEAL_TEXT, placeholderPacket, type Channel } from "./landing-seal"
 import styles from "./landing.module.css"
 
 const subscribe = () => () => {}
-const useHydrated = () => useSyncExternalStore(subscribe, () => true, () => false)
+export const useHydrated = () => useSyncExternalStore(subscribe, () => true, () => false)
+export const prefersCalm = () => matchMedia("(prefers-reduced-motion: reduce)").matches
 
-// Everything stays in this component's state; nothing is sent or stored.
-export function SealDemo() {
-  const [text, setText] = useState(DEFAULT_SEAL_TEXT)
-  const id = useId()
-  const hydrated = useHydrated()
-  return (
-    <figure className={styles.seal} data-seal>
-      <div className={styles.sealWrite}>
-        <label htmlFor={id} className={styles.sealLabel}>You write</label>
-        <textarea id={id} name="seal-note" className={styles.sealInput} value={text} readOnly={!hydrated} maxLength={MAX_SEAL_INPUT} rows={3} placeholder="Type a message…"
-          autoComplete="off" spellCheck={false} aria-describedby={`${id}-note`} onChange={event => setText(event.target.value)} data-seal-input />
-      </div>
-      <div className={styles.sealCarry}>
-        <span className={styles.sealLabel} aria-hidden="true">The relay sees</span>
-        <p className={styles.cipher} aria-hidden="true" data-seal-output>{sealPreview(text)}</p>
-      </div>
-      <div className={styles.sealRead} aria-hidden="true">
-        <span className={styles.sealLabel}>Mara reads</span>
-        <p className={styles.bubble} dir="auto" data-seal-recipient>{text}</p>
-      </div>
-      <figcaption id={`${id}-note`} className={styles.sealNote}>
-        <span className="sr-only">In the example, the relay sees scrambled text and Mara reads your original message. </span>
-        Illustration only. Nothing you type leaves this page, and this is not real encryption.
-      </figcaption>
-    </figure>
-  )
+/* ── One channel for the whole page ─────────────────────────────────────────── */
+
+type Sent = { text: string; packet: Uint8Array }
+const Seal = createContext<{ channel: Channel | null; sent: Sent; send: (text: string) => Promise<void> } | null>(null)
+const FIRST: Sent = { text: DEFAULT_SEAL_TEXT, packet: placeholderPacket(DEFAULT_SEAL_TEXT) }
+
+export function useSeal() {
+  const value = useContext(Seal)
+  if (!value) throw new Error("The examples need SealProvider.")
+  return value
 }
 
-export function ThemeToggle() {
+/** Everything stays in this component's state; nothing is sent or stored. */
+export function SealProvider({ children }: { children: ReactNode }) {
+  const [channel, setChannel] = useState<Channel | null>(null)
+  const [sent, setSent] = useState<Sent>(FIRST)
+  useEffect(() => {
+    let active = true
+    // Without a secure connection a browser offers no encryption; the page then keeps its stand-in.
+    createChannel().then(async made => { const packet = await made.seal(DEFAULT_SEAL_TEXT); if (active) { setChannel(made); setSent({ text: DEFAULT_SEAL_TEXT, packet }) } }).catch(() => {})
+    return () => { active = false }
+  }, [])
+  const value = useMemo(() => ({
+    channel, sent,
+    send: async (text: string) => setSent({ text, packet: channel ? await channel.seal(text) : placeholderPacket(text) }),
+  }), [channel, sent])
+  return <Seal.Provider value={value}>{children}</Seal.Provider>
+}
+
+/** The packet for a text that is still being written. */
+export function usePacket(text: string): Uint8Array {
+  const { channel } = useSeal()
+  const [packet, setPacket] = useState<{ text: string; bytes: Uint8Array } | null>(null)
+  useEffect(() => {
+    let active = true
+    if (channel) void channel.seal(text).then(bytes => { if (active) setPacket({ text, bytes }) })
+    return () => { active = false }
+  }, [channel, text])
+  return useMemo(() => packet?.bytes ?? placeholderPacket(text), [packet, text])
+}
+
+/* ── Colours that spread from where you press ───────────────────────────────── */
+
+function spread(event: MouseEvent, change: () => void) {
+  const root = document.documentElement
+  if (!document.startViewTransition || prefersCalm()) return change()
+  const box = event.currentTarget.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2
+  const reach = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))
+  root.dataset.spread = ""
+  const transition = document.startViewTransition(async () => { flushSync(change); await new Promise(resolve => setTimeout(resolve, 30)) })
+  transition.ready.then(() => root.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${reach}px at ${x}px ${y}px)`] }, { duration: 620, easing: "cubic-bezier(.5, 0, .2, 1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {})
+  transition.finished.finally(() => { delete root.dataset.spread })
+}
+
+export function ThemeToggle({ className = styles.themeToggle }: { className?: string }) {
   const { resolvedTheme, setTheme } = useTheme()
   const hydrated = useHydrated()
   const next = resolvedTheme === "dark" ? "light" : "dark"
-  return <Button variant="ghost" isIconOnly isDisabled={!hydrated} className={styles.themeToggle}
-    label={hydrated ? `Switch to ${next} theme` : "Change color theme"} onClick={() => setTheme(next)}
+  return <Button variant="ghost" isIconOnly isDisabled={!hydrated} className={className}
+    label={hydrated ? `Switch to ${next} theme` : "Change color theme"} onClick={event => spread(event as MouseEvent, () => setTheme(next))}
     icon={<svg className={styles.themeGlyph} viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="7.5" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.5a7.5 7.5 0 0 1 0 15Z" fill="currentColor" /></svg>} />
+}
+
+export function PalettePicker() {
+  const { palette, selectPalette } = usePalette()
+  const hydrated = useHydrated()
+  return <div role="group" aria-label="Colors" className={styles.palettes}>
+    {PRESET_THEMES.map(theme => <button key={theme.id} type="button" title={theme.name} aria-label={`${theme.name} colors`} aria-pressed={hydrated && palette.id === theme.id} disabled={!hydrated}
+      className={styles.swatch} style={{ "--a": theme.light.background, "--b": theme.light.outgoing } as React.CSSProperties}
+      onClick={event => spread(event, () => { try { selectPalette(theme.id) } catch { /* Without storage the page keeps its colours. */ } })} />)}
+  </div>
 }

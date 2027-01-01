@@ -38,7 +38,7 @@ export async function validDirectSignal(value: unknown, now = Date.now()): Promi
     return await verifySignature(directSignalText(s), s.signature, s.sender)
   } catch { return false }
 }
-export function directIceConfiguration(servers: RTCIceServer[] = [{ urls: "stun:stun.cloudflare.com:3478" }]): RTCConfiguration {
+export function directIceConfiguration(servers: RTCIceServer[] = []): RTCConfiguration {
   if (servers.some(server => server.username !== undefined || server.credential !== undefined || (Array.isArray(server.urls) ? server.urls : [server.urls]).some(url => !/^stuns?:[^\s/?#@]+$/.test(url)))) throw new Error("Force P2P never permits TURN servers.")
   return { iceServers: servers, iceTransportPolicy: "all", bundlePolicy: "max-bundle" }
 }

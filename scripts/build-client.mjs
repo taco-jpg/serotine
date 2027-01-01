@@ -12,7 +12,12 @@ import { fileURLToPath } from "node:url"
 import { FIRST_PAINT } from "../lib/first-paint.mjs"
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-const destination = path.join(root, "dist", "client")
+const portable = process.argv.includes("--portable")
+const peerOnly = portable || process.argv.includes("--peer-only")
+if (peerOnly && process.env.SEROTINE_V5_PREVIEW === "1") {
+  throw new Error("The v5 preview needs an online directory. Build the peer client with SEROTINE_V5_PREVIEW unset.")
+}
+const destination = path.join(root, "dist", portable ? "portable" : peerOnly ? "peer" : "client")
 const globals = path.join(root, "app", "globals.css")
 const core = await buildClientCore(root)
 const routeWasm = process.env.SEROTINE_RUST_UI !== "0"
@@ -30,7 +35,7 @@ const result = await build({
   platform: "browser",
   target: ["es2022"],
   minify: true,
-  splitting: true,
+  splitting: !portable,
   metafile: true,
   sourcemap: false,
   jsx: "automatic",
@@ -44,12 +49,13 @@ const result = await build({
     "next/navigation": path.join(root, "browser", "navigation.ts"),
   },
   define: {
+    "__SEROTINE_PEER_ONLY__": JSON.stringify(peerOnly),
     ...previewDefines,
     "__SEROTINE_ROUTE_WASM__": JSON.stringify(routeWasm) ?? "undefined",
     "process.env.NODE_ENV": '"production"',
     // This is the existing intentionally public browser key. No other build
     // environment values are copied into the application bundle.
-    "process.env.NEXT_PUBLIC_GIPHY_API_KEY": JSON.stringify(process.env.NEXT_PUBLIC_GIPHY_API_KEY) ?? "undefined",
+    "process.env.NEXT_PUBLIC_GIPHY_API_KEY": JSON.stringify(peerOnly ? undefined : process.env.NEXT_PUBLIC_GIPHY_API_KEY) ?? "undefined",
   },
   inject: [core],
   loader: { ".wasm": "binary", ".module.css": "local-css", ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".svg": "file" },
@@ -88,11 +94,13 @@ const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  ${peerOnly ? `<meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">` : ""}
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#c5dcd9" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#08151b" media="(prefers-color-scheme: dark)">
-  <meta name="description" content="Private, end-to-end encrypted chats, groups, and file sharing.">
+  <meta name="description" content="${peerOnly ? "Direct one-to-one messaging without a relay." : "Private, end-to-end encrypted chats, groups, and file sharing."}">
   <title>Serotine | Secure Communication</title>
   <link rel="icon" type="image/svg+xml" sizes="any" href="/serotine-icon.svg" data-serotine-tab-icon>
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -107,7 +115,12 @@ const html = `<!doctype html>
 </body>
 </html>
 `
-await writeFile(path.join(destination, "index.html"), html)
+if (portable) {
+  const { writePortable } = await import("./portable.mjs")
+  await writePortable({ root, destination, html, javascript, css })
+} else {
+  await writeFile(path.join(destination, "index.html"), html)
+}
 const artifacts = {}
 for (const output of Object.keys(result.metafile.outputs)) {
   const data = await readFile(path.resolve(root, output))

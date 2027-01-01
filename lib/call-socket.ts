@@ -1,3 +1,4 @@
+import { PEER_ONLY } from "./peer-mode"
 import type { Identity } from "./identity"
 import { createRequestProof } from "./request-auth"
 import { isCallObject } from "./call-protocol"
@@ -98,7 +99,7 @@ export function createCallSocket(identity: Identity, sessionId: string, options:
     }
   }
   async function connect(): Promise<void> {
-    if (disposed) throw unavailable()
+    if (PEER_ONLY || disposed) throw unavailable()
     if (authenticated && socket?.readyState === 1) return
     if (opening) return opening
     clearTimeout(reconnect); reconnect = undefined

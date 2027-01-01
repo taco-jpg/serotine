@@ -1,5 +1,6 @@
 "use client"
 
+import { PEER_ONLY } from "@/lib/peer-mode"
 import { useEffect, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -9,6 +10,11 @@ import { confirmDeviceEnrollment, recipientKeys } from "@/lib/pq-peer"
 import { bundleId } from "@/lib/pq-public"
 
 async function fingerprint(identity: Identity, peer: string) {
+  if (PEER_ONLY && peer !== identity.publicKey) {
+    const pin = localStorage.getItem(`serotine_pq_pin:${identity.publicKey}:${peer}`)
+    if (!pin || !/^[a-f0-9]{128}$/.test(pin)) throw new Error("Pair with this contact first.")
+    return pin.match(/.{8}/g)!.join(" ")
+  }
   const key = await importKey(identity.privateKey, "encryption", "private")
   const digest = await bundleId(await recipientKeys(key, peer))
   return digest.match(/.{8}/g)!.join(" ")
@@ -67,12 +73,12 @@ export function KeyFingerprints({ identity }: { identity: Identity }) {
       <p className="help">Your local fingerprint</p>
       <p className="fingerprint">{own || "Loading…"}</p>
     </div>
-    <div className="setting wrap">
+    {PEER_ONLY ? <p className="help">Contacts exchange public keys directly. Lookup shows the saved fingerprint from this device.</p> : <div className="setting wrap">
       <p className="help">This does not confirm that contacts can find your keys on the relay.</p>
       <Button type="button" variant="secondary" size="sm" disabled={registrationBusy} onClick={() => void checkRegistration()}>
         {registrationBusy ? "Checking registration…" : "Check key registration"}
       </Button>
-    </div>
+    </div>}
     {registration && <p role={registration.ok ? "status" : "alert"} className={registration.ok ? "help" : undefined}>{registration.text}</p>}
   </section>
   <section className="set">

@@ -1,5 +1,5 @@
 import { forwardRef, type AnchorHTMLAttributes, type MouseEvent } from "react"
-import { router } from "./navigation"
+import { portable, router } from "./navigation"
 
 type UrlObject = { pathname?: string; query?: Record<string, string | string[] | number | boolean | undefined>; hash?: string }
 type LinkProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href"> & {
@@ -29,10 +29,17 @@ const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link({
   onClick, onNavigate, target, download, children, ...props
 }, ref) {
   const address = formatHref(href)
+  const localFileRoute = portable && address.startsWith("/") && !address.startsWith("//")
   const click = (event: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(event)
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
       || (target && target.toLowerCase() !== "_self") || download !== undefined || event.currentTarget.rel.split(/\s+/).includes("external")) return
+    if (localFileRoute) {
+      event.preventDefault()
+      if (replace) router.replace(address, { scroll })
+      else router.push(address, { scroll })
+      return
+    }
     const destination = new URL(event.currentTarget.href, window.location.href)
     if (!/^https?:$/.test(destination.protocol) || destination.origin !== window.location.origin) return
     // Let the browser manage same-page anchors, including keyboard focus.
@@ -44,6 +51,6 @@ const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link({
     if (replace) router.replace(destination.href, { scroll })
     else router.push(destination.href, { scroll })
   }
-  return <a {...props} ref={ref} href={address} target={target} download={download} onClick={click}>{children}</a>
+  return <a {...props} ref={ref} href={localFileRoute ? "#" : address} target={target} download={download} onClick={click}>{children}</a>
 })
 export default Link

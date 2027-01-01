@@ -1,3 +1,4 @@
+import { PEER_ONLY } from "@/lib/peer-mode"
 /** Browser routing for the static client. The messaging provider stays mounted
  * while chat routes change; navigating never clears device-local state. */
 import { useMemo, useSyncExternalStore } from "react"
@@ -14,11 +15,24 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
-const currentLocation = () => window.location.pathname + window.location.search + window.location.hash
-const currentPathname = () => window.location.pathname
-const currentSearch = () => window.location.search
+// A portable copy keeps internal routes in history.state so that a reload
+// always opens the same HTML file and no contact address goes in the file URL.
+export const portable = PEER_ONLY && typeof window !== "undefined" && window.location.protocol === "file:"
+const internal = () => new URL(window.history.state?.serotinePath || "/login", "https://serotine.invalid")
+const currentPathname = () => portable ? internal().pathname : window.location.pathname
+const currentSearch = () => portable ? internal().search : window.location.search
+const currentLocation = () => currentPathname() + currentSearch() + window.location.hash
 
 function navigate(href: string, replace: boolean, options: NavigationOptions = {}) {
+  if (portable) {
+    const destination = new URL(href, internal())
+    if (destination.origin !== "https://serotine.invalid") throw new Error("External navigation is unavailable.")
+    const state = { serotinePath: destination.pathname + destination.search }
+    if (replace) window.history.replaceState(state, "")
+    else window.history.pushState(state, "")
+    notify()
+    return
+  }
   const destination = new URL(href, window.location.href)
   if (!/^https?:$/.test(destination.protocol)) throw new Error("Unsupported navigation URL.")
   if (destination.origin !== window.location.origin) {

@@ -29,6 +29,8 @@ async function main() {
     page.on('pageerror', error => errors.push(error.message))
     const engine = async (p, expected = 'rust-wasm') => {
       await p.waitForFunction(name => document.documentElement.dataset.serotineRouteEngine === name, expected)
+      assert.equal(await p.evaluate(() => document.documentElement.dataset.serotineClientEngine),
+        expected === 'rust-wasm' ? 'rust-wasm' : 'webcrypto')
     }
     const landing = () => page.getByRole('heading', { name: /The server only gets the shadow\./, level: 1 })
     await page.goto(origin)

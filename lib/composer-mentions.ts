@@ -1,15 +1,21 @@
+// This standalone module also runs without a module loader.
+declare const __SEROTINE_CLIENT__: typeof import("./rust-client").rustClient
+const rustClient = typeof __SEROTINE_CLIENT__ === "undefined" ? undefined : __SEROTINE_CLIENT__
+
 export interface MentionSpan { publicKey: string; start: number; end: number; text: string }
 export interface MentionQuery { start: number; end: number; query: string }
 export interface MentionEditRange { start: number; end: number }
 
 /** Only a standalone @ at the caret opens completion; email addresses are ordinary text. */
 export function findMentionQuery(text: string, start: number, end = start): MentionQuery | null {
+  if (rustClient) return JSON.parse(rustClient.mentionQuery(text, start, end))
   if (start !== end) return null
   const match = /(?:^|\s)@([^\s@]{0,80})$/.exec(text.slice(0, start))
   return match ? { start: start - match[1].length - 1, end: start, query: match[1] } : null
 }
 
 export function validMentionSpans(text: string, spans: MentionSpan[]): MentionSpan[] {
+  if (rustClient) return JSON.parse(rustClient.updateMentions(text, text, JSON.stringify(spans)))
   return spans.filter(span => text.slice(span.start, span.end) === span.text
     && (span.start === 0 || /\s/.test(text[span.start - 1]))
     && (span.end === text.length || /[\s.,!?;:)}\]]/.test(text[span.end])))
@@ -17,6 +23,11 @@ export function validMentionSpans(text: string, spans: MentionSpan[]): MentionSp
 
 /** Shift untouched tokens after an edit, and stop mentioning anyone whose token was edited. */
 export function updateMentionSpans(before: string, after: string, spans: MentionSpan[], editRange?: MentionEditRange): MentionSpan[] {
+  if (rustClient) {
+    const edit = editRange && Number.isSafeInteger(editRange.start) && Number.isSafeInteger(editRange.end)
+      && editRange.start >= 0 && editRange.end >= 0 ? JSON.stringify(editRange) : undefined
+    return JSON.parse(rustClient.updateMentions(before, after, JSON.stringify(spans), edit))
+  }
   const move = (span: MentionSpan, start: number, oldEnd: number, newEnd: number): MentionSpan | null => {
     if (span.end <= start) return span
     if (span.start >= oldEnd) return { ...span, start: span.start + newEnd - oldEnd, end: span.end + newEnd - oldEnd }
@@ -51,6 +62,9 @@ export function updateMentionSpans(before: string, after: string, spans: Mention
 }
 
 export function insertMention(text: string, range: { start: number; end: number }, publicKey: string, label: string) {
+  if (rustClient) return JSON.parse(rustClient.insertMention(text, JSON.stringify(range), publicKey, label)) as {
+    content: string; span: MentionSpan; caret: number
+  }
   const prefix = range.start > 0 && !/\s/.test(text[range.start - 1]) ? " " : ""
   const token = `@${label.replace(/\s+/g, " ").trim()}`
   const start = range.start + prefix.length
@@ -64,6 +78,7 @@ export function insertMention(text: string, range: { start: number; end: number 
 
 /** Resolve local composer labels to addresses before text leaves this browser. */
 export function serializeMentionDraft(text: string, spans: MentionSpan[]) {
+  if (rustClient) return JSON.parse(rustClient.serializeMentions(text, JSON.stringify(spans))) as { content: string; mentions: string[] }
   const valid = validMentionSpans(text, spans).sort((a, b) => a.start - b.start)
   let content = "", cursor = 0
   const mentions = new Set<string>()

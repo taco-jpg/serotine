@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { arrayBufferToBase64, arrayBufferToHex, base64ToArrayBuffer, hexToArrayBuffer } from "./encoding"
 import { PUBLIC_KEY_PATTERN } from "./protocol"
 
@@ -30,6 +31,7 @@ export function bundleText(bundle: Omit<PublicBundle, "binding">) {
 }
 
 export async function bundleId(bundle: PublicBundle) {
+  if (rustClient) return rustClient.authenticatedBundleId(JSON.stringify(bundle), bundle.address)
   // ECDSA signatures are randomized. Only key material belongs in the fingerprint.
   return arrayBufferToHex(await crypto.subtle.digest("SHA-512", bundleText(bundle)))
 }
@@ -38,6 +40,10 @@ export async function verifyBundle(bundle: PublicBundle, address: string) {
   try {
     if (!exactFields(bundle, ["address", "kem", "verification", "binding"]) || typeof address !== "string"
       || !PUBLIC_KEY_PATTERN.test(address) || bundle.address !== address) return false
+    if (rustClient) {
+      rustClient.authenticatedBundleId(JSON.stringify(bundle), address)
+      return true
+    }
     decode(bundle.kem, 1665)
     decode(bundle.verification, 2592)
     const signature = decode(bundle.binding, 64)

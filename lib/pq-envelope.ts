@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { ml_kem1024_p384 as kem } from "@noble/post-quantum/hybrid.js"
 import { ml_dsa87 as dsa } from "@noble/post-quantum/ml-dsa.js"
 import { arrayBufferToBase64 as encode, base64ToArrayBuffer, hexToArrayBuffer } from "./encoding"
@@ -35,7 +36,9 @@ async function wrappingKey(secret: Uint8Array<ArrayBuffer>, ctx: Context, role: 
   try {
     const material = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"])
     return await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-512", salt: decode(ctx[6], 12),
-      info: await crypto.subtle.digest("SHA-512", text("key wrap", role, ...ctx, encapsulation)) }, material,
+      info: rustClient
+        ? decode(rustClient.wrapInfo(ctx[2], ctx[3], ctx[4], ctx[5], ctx[6], role, encapsulation), 64)
+        : await crypto.subtle.digest("SHA-512", text("key wrap", role, ...ctx, encapsulation)) }, material,
       { name: "AES-KW", length: 256 }, false, ["wrapKey", "unwrapKey"])
   } finally { secret.fill(0) }
 }
@@ -60,9 +63,13 @@ export async function seal(message: string, key: CryptoKey, peer: string) {
   const contentKey = await crypto.subtle.generateKey(aes, true, ["encrypt"])
   const header: Header = { version: 4, suite: SUITE, sender: device.bundle, recipient: peer, recipientId, iv: ctx[6],
     to: await wrap(contentKey, recipient, ctx, "to"), sent: await wrap(contentKey, device.bundle, ctx, "sent") }
-  const additionalData = associatedData(ctx, header)
+  const additionalData = rustClient
+    ? new Uint8Array(base64ToArrayBuffer(rustClient.headerAad(JSON.stringify(header))))
+    : associatedData(ctx, header)
   const ciphertext = encode(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData, tagLength: 128 }, contentKey, encoder.encode(message)))
-  const signed = signatureText(additionalData, ciphertext)
+  const signed = rustClient
+    ? encoder.encode(rustClient.packetSigningText(JSON.stringify(header), ciphertext))
+    : signatureText(additionalData, ciphertext)
   const signature = encode(await crypto.subtle.sign(ecSignature, device.signing, signed))
   const pqSignature = encode(dsa.sign(signed, device.dsaSecret).buffer)
   const packed = JSON.stringify({ ...header, ciphertext, signature, pqSignature } satisfies Packet)
@@ -85,23 +92,40 @@ function parse(packed: string) {
   return p
 }
 
-export async function openPacket(packed: string, key: CryptoKey, peer: string, direction?: "incoming" | "outgoing") {
-  const p = parse(packed)
-  const device = await deviceFor(key)
-  const owner = device.bundle.address
+async function inspectLegacy(p: Packet, owner: string, localId: string, peer: string, direction?: "incoming" | "outgoing") {
   const incoming = direction !== "outgoing" && p.recipient === owner && p.sender?.address === peer
   const outgoing = direction !== "incoming" && p.recipient === peer && p.sender?.address === owner
   if ((!incoming && !outgoing) || !await verifyBundle(p.sender, incoming ? peer : owner)) throw invalid()
   const senderId = await bundleId(p.sender)
-  if ((incoming && p.recipientId !== device.id) || (outgoing && senderId !== device.id)) throw invalid()
+  if ((incoming && p.recipientId !== localId) || (outgoing && senderId !== localId)) throw invalid()
   const ctx = context(p.sender.address, p.recipient, senderId, p.recipientId, p.iv)
   const additionalData = associatedData(ctx, p)
   const signed = signatureText(additionalData, p.ciphertext)
   const verifier = await crypto.subtle.importKey("raw", hexToArrayBuffer(p.sender.address), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"])
-  if (!await crypto.subtle.verify(ecSignature, verifier, decode(p.signature, 64), signed)
-    || !dsa.verify(decode(p.pqSignature, 4627), signed, decode(p.sender.verification, 2592))) throw invalid()
+  if (!await crypto.subtle.verify(ecSignature, verifier, decode(p.signature, 64), signed)) throw invalid()
+  return { signed, additionalData, senderId, role: incoming ? "to" as const : "sent" as const, peerId: incoming ? senderId : p.recipientId }
+}
 
-  const role = incoming ? "to" : "sent"
+function inspectRust(core: NonNullable<typeof rustClient>, packed: string, owner: string, localId: string, peer: string, direction?: "incoming" | "outgoing") {
+  try {
+    const meta: { signedText: string; aadBase64: string; senderId: string; role: "to" | "sent"; peerId: string } =
+      JSON.parse(core.inspectClassicalPacket(packed, owner, localId, peer, direction))
+    return { ...meta, signed: encoder.encode(meta.signedText), additionalData: new Uint8Array(base64ToArrayBuffer(meta.aadBase64)) }
+  } catch { throw invalid() }
+}
+
+export async function openPacket(packed: string, key: CryptoKey, peer: string, direction?: "incoming" | "outgoing") {
+  if (typeof packed !== "string" || packed.length > MAX_PACKET_LENGTH) throw invalid()
+  const device = await deviceFor(key)
+  const owner = device.bundle.address
+  const checked = rustClient && inspectRust(rustClient, packed, owner, device.id, peer, direction)
+  const p: Packet = checked ? JSON.parse(packed) : parse(packed)
+  const { signed, additionalData, senderId, role, peerId } = checked ?? await inspectLegacy(p, owner, device.id, peer, direction)
+  // Neither verifier authenticates a packet alone. Never retry an invalid
+  // Rust result through the legacy path or decapsulate before both pass.
+  if (!dsa.verify(decode(p.pqSignature, 4627), signed, decode(p.sender.verification, 2592))) throw invalid()
+
+  const ctx = context(p.sender.address, p.recipient, senderId, p.recipientId, p.iv)
   const slot = p[role]
   const secret = kem.decapsulate(decode(slot.encapsulation, 1665), device.kemSecret)
   const wrapping = await wrappingKey(secret, ctx, role, slot.encapsulation)
@@ -109,6 +133,6 @@ export async function openPacket(packed: string, key: CryptoKey, peer: string, d
   const ciphertext = base64ToArrayBuffer(p.ciphertext)
   if (encode(ciphertext) !== p.ciphertext) throw invalid()
   const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: decode(p.iv, 12), additionalData, tagLength: 128 }, contentKey, ciphertext)
-  if (owner !== peer) await pinKey(owner, peer, incoming ? senderId : p.recipientId)
+  if (owner !== peer) await pinKey(owner, peer, peerId)
   return new TextDecoder("utf-8", { fatal: true }).decode(plain)
 }

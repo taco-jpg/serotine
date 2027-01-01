@@ -1,5 +1,4 @@
-//! Isolated v4 client compatibility slice. No network, key generation,
-//! private-key access, enrollment, storage mutation, or production integration.
+//! Shared browser logic. No networking, storage access or private identity keys.
 use serotine_core::{auth, protocol};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha512};
@@ -181,3 +180,8 @@ pub mod native;
 mod wasm;
 
 pub mod packet;
+pub mod formatting;
+pub mod history;
+pub mod mentions;
+#[cfg(target_arch = "wasm32")]
+mod browser;

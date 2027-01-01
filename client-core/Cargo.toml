@@ -5,8 +5,7 @@ edition = "2024"
 license = "MIT"
 publish = false
 
-# Independent until the client migration is qualified. No root workspace or
-# production build changes in this increment.
+# Separate target and lockfile for the static browser and native parity tests.
 [workspace]
 resolver = "3"
 
@@ -14,6 +13,7 @@ resolver = "3"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 base64 = "0.22"
 serotine-core = { path = "../crates/serotine-core" }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }

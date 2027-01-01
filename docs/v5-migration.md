@@ -41,7 +41,11 @@ Each operator sees public account addresses, public keys, device changes and act
 
 ## Release coordination
 
-Use a fresh build from the reviewed commit. Configure the same ordered, comma-separated list of authenticated public points as SEROTINE_V5_WITNESS_KEYS on every build. Keep SEROTINE_V5_PREVIEW unset. Set SEROTINE_V5_MIGRATION=1 only on the intended migration build. For the native Rust server, supply both migration variables at runtime too. The Cloudflare build compiles the public points into the Worker and browser together, with a cross-check during the build. Future releases need the same settings. Never supply private key files to the build.
+For automatic Cloudflare Workers Builds, leave [config/v5-release.json](../config/v5-release.json) disabled until independent operators are running and their public keys have been authenticated. In one reviewed change, set `migration` to `true` and put the ordered list of two to eight public points in `witnessPublicKeys`. Use lowercase uncompressed P-256 hex beginning with `04`. Keep all private keys on the operators' hosts.
+
+The automatic build on `main` uses this file for both the Worker and browser. It needs no dashboard changes with the v5 environment variables unset. Conflicting build settings stop that release. Pull requests validate the file without selecting the production keys. Keep the same configuration in subsequent releases.
+
+For manual builds, use a fresh checkout of the reviewed commit. Supply the same ordered, comma-separated list as SEROTINE_V5_WITNESS_KEYS. Keep SEROTINE_V5_PREVIEW unset. Set SEROTINE_V5_MIGRATION=1 only on the intended migration build. For the native Rust server, supply both migration variables at runtime too. The Worker build cross-checks the compiled public keys against the browser build.
 
 ```sh
 npm run build

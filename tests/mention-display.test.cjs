@@ -98,5 +98,11 @@ test('editing shows names, stores addresses, and drops the mentions that were ta
   assert.equal(edit.restore('hey @Mara (work)'), `hey @${shortAddress(pub)}`)
   assert.equal(editableMentions(stored, [pub], () => 'Mara').restore('@Maranello'), '@Maranello')
   assert.deepEqual(keptMentions(stored, [pub]), [pub])
+  const twin = '04' + 'cd'.repeat(64), both = `@${shortAddress(pub)} and @${shortAddress(twin)}`
+  const shared = editableMentions(both, [pub, twin], () => 'Mara')
+  assert.equal(shared.text, both, 'two people with one name keep their addresses')
+  assert.equal(shared.restore(both + '!'), both + '!')
+  const typed = `@Mara wrote to @${shortAddress(pub)}`
+  assert.equal(editableMentions(typed, [pub], () => 'Mara').restore(typed), typed)
   assert.equal(keptMentions('all gone now', [pub]), undefined)
 })

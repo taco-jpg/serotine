@@ -63,8 +63,9 @@ export function editableMentions(text: string, mentions: readonly string[] = [],
   const stored = partitionMentionText(text, mentions, shortAddress), shown = partitionMentionText(text, mentions, displayName)
   if (stored.length === shown.length) shown.forEach((part, index) => { if (part.publicKey && part.text !== stored[index].text) names.set(part.text, stored[index].text) })
   const longest = [...names].sort((left, right) => right[0].length - left[0].length)
-  return {
-    text: shown.map(part => part.text).join(""),
-    restore: (edited: string) => longest.reduce((result, [name, address]) => result.replace(new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu"), () => address), edited),
-  }
+  const restore = (edited: string) => longest.reduce((result, [name, address]) => result.replace(new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu"), () => address), edited)
+  const named = shown.map(part => part.text).join("")
+  // Two people with one name, or a name that was also typed as plain words, could not be told apart afterwards.
+  if (restore(named) !== stored.map(part => part.text).join("")) return { text, restore: (edited: string) => edited }
+  return { text: named, restore }
 }

@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { apiFetch } from "../native/shared/transport"
 import { nativeStorageLimits } from "./native-persistence"
 import type { Identity } from "./identity"
@@ -94,6 +95,14 @@ export async function fileStorageAvailable(signal?: AbortSignal): Promise<boolea
   } finally { clearTimeout(timeout); signal?.removeEventListener("abort", abort) }
 }
 
+async function fileCipher(key: CryptoKey, metadata: AttachmentMeta, index: number, input: ArrayBuffer, encrypt: boolean): Promise<ArrayBuffer> {
+  const { id, size, chunks } = metadata
+  const ivPrefix = metadata.remote!.ivPrefix
+  if (rustClient) return rustClient.fileCipher(key, new Uint8Array(input), JSON.stringify({ id, size, chunks, index, ivPrefix }), encrypt)
+  const params = { name: "AES-GCM", iv: chunkIv(ivPrefix, index), additionalData: chunkAad(metadata, index) }
+  return encrypt ? crypto.subtle.encrypt(params, key, input) : crypto.subtle.decrypt(params, key, input)
+}
+
 function chunkIv(prefix: string, index: number): Uint8Array<ArrayBuffer> {
   const iv = new Uint8Array(12)
   iv.set(unhex(prefix), 0)
@@ -105,6 +114,11 @@ function chunkAad(metadata: Pick<AttachmentMeta, "id" | "size" | "chunks">, inde
 }
 
 function uploadReceipt(result: Record<string, unknown> | ArrayBuffer, uploadId: string, status: "staged" | "ready" | "published"): number {
+  if (rustClient) {
+    const at = rustClient.uploadReceipt(JSON.stringify(result), uploadId, status)
+    if (at === undefined) throw new Error("The file service returned invalid upload details. Retry the attachment.")
+    return at
+  }
   if (result instanceof ArrayBuffer || result.uploadId !== uploadId || result.status !== status
     || !Number.isSafeInteger(result.expiresAt) || Number(result.expiresAt) <= 0 || Number(result.expiresAt) > 8_640_000_000_000_000) {
     throw new Error("The file service returned invalid upload details. Retry the attachment.")
@@ -159,8 +173,9 @@ export async function stageUpload(file: File, identity: Identity, kind: Attachme
       const start = index * remote.chunkBytes, expected = Math.min(remote.chunkBytes, file.size - start)
       const plain = await file.slice(start, start + expected).arrayBuffer()
       if (plain.byteLength !== expected) throw new Error("The file changed while reading it. Attach it again.")
-      const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: chunkIv(remote.ivPrefix, index), additionalData: chunkAad(metadata, index) }, key, plain)
-      new Uint8Array(plain).fill(0)
+      let ciphertext: ArrayBuffer
+      try { ciphertext = await fileCipher(key, metadata, index, plain, true) }
+      finally { new Uint8Array(plain).fill(0) }
       const digest = await fileDigest(ciphertext)
       await transferRequest(identity, "file:chunk", { uploadId: metadata.id, index, size: ciphertext.byteLength, digest }, { body: ciphertext, signal, allowed })
       remote.hashes.push(digest)
@@ -204,12 +219,14 @@ export async function streamAttachmentDownload(metadata: AttachmentMeta, identit
       const ciphertext = await transferRequest(identity, "file:read", { uploadId: metadata.id, index, capability: remote.capability }, { expectedBytes: expected + 16, signal }) as ArrayBuffer
       if (await fileDigest(ciphertext) !== remote.hashes[index]) throw new Error("This file failed its integrity check. Retry or ask the sender to send it again.")
       let plain: ArrayBuffer
-      try { plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: chunkIv(remote.ivPrefix, index), additionalData: chunkAad(metadata, index) }, key, ciphertext) }
+      try { plain = await fileCipher(key, metadata, index, ciphertext, false) }
       catch { throw new Error("This file failed its encryption check. Ask the sender to send it again.") }
-      signal?.throwIfAborted()
-      if (plain.byteLength !== expected) throw new Error("This attachment has an invalid piece size.")
       const bytes = new Uint8Array(plain)
-      try { await sink.write(bytes) } finally { bytes.fill(0) }
+      try {
+        signal?.throwIfAborted()
+        if (plain.byteLength !== expected) throw new Error("This attachment has an invalid piece size.")
+        await sink.write(bytes)
+      } finally { bytes.fill(0) }
       onProgress?.(Math.floor((index + 1) * 100 / metadata.chunks))
     }
     signal?.throwIfAborted()

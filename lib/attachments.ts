@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import type { Identity } from "./identity"
 import { assertRelayFileRoute } from "./direct-policy"
 import { nativeStorageLimits } from "./native-persistence"
@@ -20,6 +21,7 @@ export function attachmentFileLimit(_group?: GroupState): number { return native
 export function legacyAttachmentFileLimit(group?: GroupState): number {
   if (!group) return LEGACY_MAX_FILE_BYTES
   if (!Array.isArray(group.members) || group.members.length < 1 || group.members.length > 20) return 0
+  if (rustClient) return rustClient.legacyFileLimit(group.members.length, JSON.stringify(group))
   const recipients = Math.max(1, group.members.length - 1)
   // Measure the signed group, including any extra fields accepted by an older
   // client. 4 KiB covers recipients and the remaining generated event fields.
@@ -35,6 +37,7 @@ export function legacyAttachmentFileLimit(group?: GroupState): number {
 }
 
 export function safeFilename(name: string): string {
+  if (rustClient) return rustClient.attachmentName(name)
   const leaf = name.replace(/\\/g, "/").split("/").pop() || "attachment"
   const printable = Array.from(leaf, character => character.charCodeAt(0) < 32 || (character.charCodeAt(0) >= 127 && character.charCodeAt(0) <= 159) ? "_" : character).join("")
   const clean = printable.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069<>:"|?*]/g, "_")
@@ -50,6 +53,7 @@ export function formatFileSize(bytes: number): string {
 }
 
 export function normalizeMime(mime: string): string {
+  if (rustClient) return rustClient.attachmentMime(mime)
   const bare = mime.split(";")[0].trim().toLowerCase()
   return /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/.test(bare) && bare.length <= 100 ? bare : "application/octet-stream"
 }
@@ -68,6 +72,19 @@ export function validateAttachmentFile(file: Pick<File, "size" | "name">, maxByt
 export function isAttachmentMeta(value: unknown): value is AttachmentMeta {
   if (!value || typeof value !== "object") return false
   const meta = value as AttachmentMeta
+  if (rustClient) {
+    // Retain only the format verdict for the two secrets. A projection also
+    // prevents arbitrary extra fields from being copied into Wasm.
+    try {
+      const { id, name, mime, size, chunks, kind, duration, sha256, remote: r } = meta
+      if (duration !== undefined && !Number.isFinite(duration)) return false
+      if (r !== undefined && (!r || typeof r !== "object" || !Array.isArray(r.hashes) || r.hashes.length > 256)) return false
+      const remote = r && { version: r.version, chunkBytes: r.chunkBytes, ivPrefix: r.ivPrefix,
+        messageId: r.messageId, expiresAt: r.expiresAt, hashes: r.hashes,
+        secretsValid: [r.key, r.capability].every(s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s)) }
+      return rustClient.validAttachment(JSON.stringify({ id, name, mime, size, chunks, kind, duration, sha256, remote }))
+    } catch { return false }
+  }
   return typeof meta.id === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(meta.id)
     && typeof meta.name === "string" && meta.name.length > 0 && meta.name.length <= 160
     && typeof meta.mime === "string" && meta.mime === normalizeMime(meta.mime)
@@ -141,6 +158,7 @@ export function attachmentProgress(metadata: AttachmentMeta, chunks: AttachmentC
 
 /** Only these native media formats are previewed. HTML, SVG and PDFs are download-only. */
 export function attachmentPreviewKind(mime: string): "image" | "audio" | "video" | null {
+  if (rustClient) return rustClient.attachmentPreview(mime) ?? null
   if (["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"].includes(mime)) return "image"
   if (["audio/webm", "audio/ogg", "audio/mpeg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/aac", "audio/flac"].includes(mime)) return "audio"
   if (["video/mp4", "video/webm", "video/ogg", "video/quicktime"].includes(mime)) return "video"

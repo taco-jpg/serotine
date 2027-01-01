@@ -291,7 +291,11 @@ fn main() -> Result<()> {
                 Path::new("client-core/pkg"),
                 true,
             )?;
-            run(node().args(["--test", "client-core/tests/wasm-interop.test.mjs"]))?;
+            run(node().args([
+                "--test",
+                "client-core/tests/wasm-interop.test.mjs",
+                "client-core/tests/file-interop.test.mjs",
+            ]))?;
             run(node()
                 .args([
                     "--require",

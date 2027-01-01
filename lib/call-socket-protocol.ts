@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { isCallId, isCallObject, isCallPeer } from "./call-protocol"
 
 export const CALL_SOCKET_PATH = "/api/calls/socket"
@@ -20,6 +21,7 @@ export interface CallSocketRequest {
 }
 export type CallSocketFrame = CallSocketRequest | { type: "ack"; id: string }
 export function parseCallSocketFrame(text: string): CallSocketFrame | null {
+  if (rustClient) return text.length <= CALL_SOCKET_REQUEST_BYTES && rustClient.validSignal("frame", text, 0) ? JSON.parse(text) : null
   if (text.length > CALL_SOCKET_REQUEST_BYTES || new TextEncoder().encode(text).length > CALL_SOCKET_REQUEST_BYTES) return null
   let frame: unknown
   try { frame = JSON.parse(text) } catch { return null }

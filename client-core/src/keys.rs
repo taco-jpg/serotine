@@ -151,3 +151,50 @@ pub async fn backup_cipher(
             .await
     }
 }
+
+/// The nonce and authenticated tuple are derived only after validating the
+/// exact final-part length. Neither bytes nor the CryptoKey are copied into
+/// Wasm memory, including for a 1 GiB transfer.
+#[wasm_bindgen(js_name=fileCipher)]
+pub async fn file_cipher(
+    key: CryptoKey,
+    body: Uint8Array,
+    descriptor: String,
+    encrypt: bool,
+) -> Result<JsValue> {
+    use crate::protocol::{integer, s};
+    let v: serde_json::Value = serde_json::from_str(&descriptor).map_err(|_| invalid())?;
+    let number = |k: &str| integer(&v[k]).ok_or_else(invalid);
+    let part = crate::media::chunk(
+        s(&v, "id"),
+        number("size")?,
+        number("chunks")?,
+        number("index")?,
+        s(&v, "ivPrefix"),
+    )
+    .ok_or_else(invalid)?;
+    let tag = serotine_core::files::FILE_UPLOAD_TAG_BYTES as usize;
+    if body.length() as usize
+        != if encrypt {
+            part.bytes - tag
+        } else {
+            part.bytes
+        }
+    {
+        return Err(invalid());
+    }
+    let algorithm = dict(&[
+        ("name", "AES-GCM".into()),
+        ("iv", Uint8Array::from(part.iv.as_slice()).into()),
+        (
+            "additionalData",
+            Uint8Array::from(part.aad.as_bytes()).into(),
+        ),
+    ])?;
+    let crypto = subtle()?;
+    if encrypt {
+        wait(crypto.encrypt_with_object_and_js_u8_array(&algorithm, &key, &body)).await
+    } else {
+        wait(crypto.decrypt_with_object_and_js_u8_array(&algorithm, &key, &body)).await
+    }
+}

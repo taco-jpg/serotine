@@ -1,6 +1,15 @@
 /** The static and installed renderers inject this module. Legacy clients use the v4
  * WebCrypto path. Failure of any operation after initialization is final. */
 interface RustClient {
+  legacyFileLimit(members: number, group: string): number
+  attachmentName(input: string): string
+  attachmentMime(input: string): string
+  attachmentPreview(mime: string): "image" | "audio" | "video" | undefined
+  validAttachment(meta: string): boolean
+  uploadReceipt(result: string, id: string, status: string): number | undefined
+  fileCipher(key: CryptoKey, body: Uint8Array, descriptor: string, encrypt: boolean): Promise<ArrayBuffer>
+  validSignal(kind: string, value: string, now: number): boolean
+  directSignalText(data: string): string
   renderWelcome(components: object, actions: object | null, href: string): React.ReactElement
   renderRow(components: object, props: object): React.ReactElement
   nativeRequest(path: string, method: string, headers: string, body?: Uint8Array): string | undefined
@@ -80,4 +89,17 @@ export function projectInbox(core: RustClient, records: StoredEvent[], owner: st
     for (const key of model.authorized) output.add(key)
   }
   return { groups: model.groups, messages, conversations, requests: conversations.filter(c => c.request && !c.archived) }
+}
+
+
+// The call and room codecs accept network JSON. Unknown, cyclic and otherwise
+// unrepresentable input never falls through to a second parser.
+export function signalMatches(kind: string, value: unknown, now = 0): boolean {
+  try {
+    const json = JSON.stringify(value, (_name, field) => {
+      if (typeof field === "number" && !Number.isFinite(field)) throw new TypeError("Invalid signal number")
+      return field
+    })
+    return typeof json === "string" && !!rustClient?.validSignal(kind, json, now)
+  } catch { return false }
 }

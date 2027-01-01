@@ -1,3 +1,4 @@
+import { rustClient, signalMatches } from "./rust-client"
 import { ID_PATTERN, PUBLIC_KEY_PATTERN } from "./protocol"
 
 // Bound small clock/latency differences without disabling expiry or replay checks.
@@ -56,6 +57,7 @@ export interface EncryptedCallSignal extends Omit<CallSignal, "payload"> {
 export interface CallConfiguration { iceServers: RTCIceServer[]; relayAvailable: boolean; expiresAt: number; turnStatus?: "ready" | "not-configured" | "unavailable" }
 /** RFC 7064 server URI without userinfo, paths, query parameters or credentials. */
 export function isStunUrl(value: unknown): value is string {
+  if (rustClient) return typeof value === "string" && rustClient.validSignal("stun", value, 0)
   if (typeof value !== "string" || value.length > 512) return false
   const match = /^stuns?:([^\s/?#@]+)$/.exec(value)
   if (!match) return false
@@ -70,6 +72,7 @@ export const isCallPeer = (value: unknown): value is string => typeof value === 
 export const isCallObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value)
 export const isCallReason = (value: unknown): value is CallEndReason => ["ended", "cancelled", "declined", "busy", "unanswered", "failed"].includes(String(value))
 export function isCallPayload(value: unknown): value is CallSignalPayload {
+  if (rustClient) return signalMatches("payload", value)
   if (!isCallObject(value)) return false
   if (value.kind === "invite") return ["voice", "video"].includes(String(value.mode)) && ["all", "relay"].includes(String(value.policy)) && typeof value.private === "boolean"
   if (value.kind === "accept") return ["voice", "video"].includes(String(value.mode)) && typeof value.private === "boolean"
@@ -82,6 +85,7 @@ export function isCallPayload(value: unknown): value is CallSignalPayload {
   return value.kind === "media-state" && typeof value.muted === "boolean" && typeof value.camera === "boolean" && typeof value.private === "boolean"
 }
 export function isCallSession(value: unknown): value is CallSession {
+  if (rustClient) return signalMatches("session", value)
   if (!isCallObject(value)) return false
   return isCallId(value.callId) && isCallPeer(value.caller) && isCallPeer(value.recipient) && value.caller !== value.recipient
     && isCallId(value.callerSession) && (value.recipientSession === null || isCallId(value.recipientSession))
@@ -90,6 +94,7 @@ export function isCallSession(value: unknown): value is CallSession {
     && (value.reason === null || isCallReason(value.reason)) && typeof value.noHistory === "boolean"
 }
 export function isEncryptedCallSignal(value: unknown): value is EncryptedCallSignal {
+  if (rustClient) return signalMatches("signal", value)
   return isCallObject(value) && isCallId(value.id) && isCallId(value.callId) && isCallPeer(value.sender) && isCallPeer(value.recipient)
     && value.sender !== value.recipient && isCallId(value.senderSession) && (value.targetSession === null || isCallId(value.targetSession))
     && Number.isSafeInteger(value.expiresAt) && typeof value.encryptedData === "string" && value.encryptedData.length >= 32 && value.encryptedData.length <= CALL_PACKET_LIMIT

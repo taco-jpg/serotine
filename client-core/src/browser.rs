@@ -141,3 +141,50 @@ pub fn native_response(status: u16, encoded: &str) -> Result<Vec<u8>, JsValue> {
     }
     Ok(body)
 }
+
+#[wasm_bindgen(js_name=validSignal)]
+pub fn valid_signal(kind: &str, data: &str, now: f64) -> bool {
+    if kind == "frame" {
+        return serotine_core::socket::parse(data).is_some();
+    }
+    if kind == "stun" {
+        return serotine_core::calls::valid_stun_url(data);
+    }
+    if kind == "room-id" {
+        return serotine_core::rooms::valid_room_id(data);
+    }
+    if kind == "sdp" {
+        return serotine_core::direct::valid_sdp(data);
+    }
+    parse(data).is_ok_and(|value| crate::signaling::check(kind, &value, now as i64))
+}
+
+#[wasm_bindgen(js_name=directSignalText)]
+pub fn direct_signal_text(json: &str) -> Result<String, JsValue> {
+    Ok(serotine_core::direct::signal_text(&parse(json)?))
+}
+
+#[wasm_bindgen(js_name=legacyFileLimit)]
+pub fn legacy_file_limit(members: usize, group: &str) -> f64 {
+    crate::media::legacy_limit(members, group) as f64
+}
+#[wasm_bindgen(js_name=attachmentName)]
+pub fn attachment_name(name: &str) -> String {
+    crate::media::filename(name)
+}
+#[wasm_bindgen(js_name=attachmentMime)]
+pub fn attachment_mime(input: &str) -> String {
+    crate::media::mime(input)
+}
+#[wasm_bindgen(js_name=attachmentPreview)]
+pub fn attachment_preview(mime: &str) -> Option<String> {
+    crate::media::preview(mime).map(str::to_owned)
+}
+#[wasm_bindgen(js_name=validAttachment)]
+pub fn valid_attachment(input: &str) -> bool {
+    parse(input).is_ok_and(|v| crate::media::valid_descriptor(&v))
+}
+#[wasm_bindgen(js_name=uploadReceipt)]
+pub fn upload_receipt(input: &str, id: &str, status: &str) -> Option<f64> {
+    crate::media::receipt(&parse(input).ok()?, id, status).map(|n| n as f64)
+}

@@ -1,3 +1,4 @@
+import { rustClient, signalMatches } from "./rust-client"
 import { arrayBufferToHex, verifySignature } from "./crypto"
 import { ID_PATTERN, PUBLIC_KEY_PATTERN } from "./protocol"
 import type { Identity } from "./identity"
@@ -12,9 +13,11 @@ export interface DirectSignal {
   kind: "offer" | "answer" | "close"; timestamp: number; expiresAt: number; sdp?: string; signature: string
 }
 export function directSignalText(signal: Omit<DirectSignal, "signature">) {
+  if (rustClient) return rustClient.directSignalText(JSON.stringify(signal))
   return JSON.stringify(["serotine:direct:v1", signal.policy, signal.session, signal.sender, signal.recipient, signal.kind, signal.timestamp, signal.expiresAt, signal.sdp ?? null])
 }
 export function validDirectSdp(sdp: unknown): sdp is string {
+  if (rustClient) return typeof sdp === "string" && sdp.length <= 16384 && rustClient.validSignal("sdp", sdp, 0)
   if (typeof sdp !== "string" || sdp.length > 16384 || !sdp.startsWith("v=0\r\n")) return false
   const lines = sdp.trim().split(/\r?\n/)
   if (lines.filter(line => line.startsWith("m=")).length !== 1 || !lines.some(line => /^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel$/.test(line))) return false
@@ -23,11 +26,13 @@ export function validDirectSdp(sdp: unknown): sdp is string {
     || /^a=candidate:[\w+/]+ \d+ (?:udp|tcp|UDP|TCP) \d+ [\w.:%-]+ \d+ typ (?:host|srflx|prflx)(?: [\w.:%/-]+)*$/.test(line))
 }
 export async function signDirectSignal(signal: Omit<DirectSignal, "signature">, identity: Identity): Promise<DirectSignal> {
+  if (rustClient) return { ...signal, signature: await rustClient.signText(identity.privateKey, directSignalText(signal)) }
   const key = await crypto.subtle.importKey("jwk", { ...identity.privateKey, key_ops: ["sign"] }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])
   const signature = arrayBufferToHex(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(directSignalText(signal))))
   return { ...signal, signature }
 }
 export async function validDirectSignal(value: unknown, now = Date.now()): Promise<boolean> {
+  if (rustClient) return signalMatches("direct", value, now)
   try {
     const s = value as DirectSignal
     if (!s || s.version !== 1 || s.policy !== "direct-only" || !ID_PATTERN.test(s.session) || !PUBLIC_KEY_PATTERN.test(s.sender) || !PUBLIC_KEY_PATTERN.test(s.recipient) || s.sender === s.recipient
@@ -44,6 +49,15 @@ export function directIceConfiguration(servers: RTCIceServer[] = [{ urls: "stun:
 }
 /** Candidate-pair evidence, never presence or connectionState alone. */
 export function verifiedDirectPair(stats: RTCStatsReport): boolean {
+  if (rustClient) {
+    const evidence: object[] = []
+    stats.forEach((row, id) => {
+      const { type, state, selectedCandidatePairId, localCandidateId, remoteCandidateId, candidateType } = row
+      if (["transport", "candidate-pair", "local-candidate", "remote-candidate"].includes(type))
+        evidence.push({ id, type, state, selectedCandidatePairId, localCandidateId, remoteCandidateId, candidateType })
+    })
+    return signalMatches("route", evidence)
+  }
   // A nominated/succeeded pair may be historical, including after an ICE
   // restart. Only the data-channel transport's explicitly selected pair
   // establishes the current route. Missing/ambiguous evidence fails closed.

@@ -1,78 +1,158 @@
 "use client"
 
-import { FIGURE } from "@/components/ui/figure"
+import { Pawn } from "@/components/ui/figure"
+import { PEER_ONLY } from "@/lib/peer-mode"
 import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react"
 import { ArrowUp, Ticks } from "@/components/ui/icons"
 import { MAX_SEAL_INPUT, DEFAULT_SEAL_TEXT, placeholderPacket, toHex } from "./landing-seal"
+import { createStage, readColors, writeBytes, type Box, type Stage } from "./landing-light"
 import { prefersCalm, useHydrated, usePacket, useSeal } from "./landing-client"
+import { AddressMaker } from "./landing-door"
 import styles from "./landing.module.css"
-
-/** The figure from the app icon: a keyhole, or somebody standing there. */
-const FIGURE_BOX = "0 0 364 496"
 
 /* ── The light ──────────────────────────────────────────────────────────────── */
 
-/** Lays a flat sheet on the floor as the shadow of something standing between `left` and `right`.
- * Every edge runs away from the light, as it does on a real floor. */
-function cast(left: number, right: number, light: { x: number; height: number }, length: number, width: number, depth: number) {
-  const grow = (light.height + length) / light.height
-  const farLeft = light.x + (left - light.x) * grow
-  const near = 1 / grow, a = (right - left) / width
-  const b = (near * farLeft - left) / depth, e = length * near / depth, g = (near - 1) / depth
-  return `matrix3d(${a},0,0,0,${b},${e},0,${g},0,0,1,0,${left},0,0,1)`
+const LEAN = .52
+
+/** Lays a flat sheet on the floor as the shadow of something that stands up from `from` to `from + up`,
+ * for a page that cannot draw its light. `up` is negative for a sheet whose first row is the highest. */
+function cast(left: number, from: number, up: number, depth: number, light: { x: number; height: number }, reach: number) {
+  const rise = up / depth / light.height, start = from / light.height
+  return `matrix3d(1,0,0,0,${-rise * light.x},${rise * reach * LEAN},0,${-rise},0,0,1,0,${left - start * light.x},${start * reach * LEAN},0,${1 - start})`
 }
 
-/** Moves one light over a scene. It drifts by itself until somebody points at it. */
-function useLight(scene: RefObject<HTMLElement | null>) {
+/** Hangs one lamp in a scene and keeps every shadow true to it. It sways by itself until somebody points. */
+function useLight(scene: RefObject<HTMLElement | null>, hour: "dusk" | "night") {
   useEffect(() => {
     const root = scene.current
     if (!root) return
-    const floor = root.querySelector<HTMLElement>("[data-floor]")!, sun = root.querySelector<HTMLElement>("[data-sun]")
-    const calm = prefersCalm()
-    const light = { x: root.clientWidth * .72, y: root.clientHeight * .2 }, goal = { ...light }
-    let held = 0, frame = 0, visible = false, last = ""
+    const one = <T extends Element>(name: string) => root.querySelector<T>(`[data-${name}]`)
+    const canvas = one<HTMLCanvasElement>("light")!, floor = one<HTMLElement>("floor")!, words = one<HTMLElement>("words")!
+    const cable = one<SVGPathElement>("cable"), bulb = one<SVGGElement>("bulb"), pane = one<HTMLCanvasElement>("pane")
+    const calm = prefersCalm(), night = hour === "night"
+    const light = { x: root.clientWidth * .7, y: root.clientHeight * .24 }, goal = { ...light }, speed = { x: 0, y: 0 }
+    let stage: Stage | null = createStage(canvas, hour), held = 0, frame = 0, visible = false, running = false, last = "", lit = 0, before = 0
+    const written = ["", ""]
+    if (stage) { stage.colors(readColors(root)); root.dataset.drawn = "" }
+
     const draw = (now: number) => {
       frame = 0
-      const width = root.clientWidth, horizon = floor.offsetTop, room = floor.offsetHeight
-      if (!calm && now > held) { goal.x = width * (.54 + .25 * Math.sin(now / 5200 + .6)); goal.y = horizon * (.3 + .14 * Math.cos(now / 4100)) }
-      const ease = calm ? 1 : .09
-      light.x += (goal.x - light.x) * ease; light.y += (goal.y - light.y) * ease
-      const height = Math.max(horizon - light.y, 120)
-      if (sun) sun.style.transform = `translate(${light.x}px, ${light.y}px)`
-      for (const shadow of floor.querySelectorAll<HTMLElement>("[data-shadow]")) {
-        const thing: HTMLElement | null = root.querySelector(`[data-stands="${shadow.dataset.shadow}"]`)
-        if (!thing || !thing.offsetWidth) { shadow.style.visibility = "hidden"; continue }
-        const size = thing.offsetWidth
-        let left = 0
-        for (let node: HTMLElement | null = thing; node && node !== root; node = node.offsetParent as HTMLElement | null) left += node.offsetLeft
-        const length = room * Math.min(1.5, Math.max(.62, .96 * (thing.offsetHeight / 120) ** .32 * (horizon * .62 / height) ** .7))
-        const depth = room * 1.16, bytes = Number(shadow.dataset.bytes)
-        shadow.style.visibility = "visible"
-        shadow.style.width = `${size}px`; shadow.style.height = `${depth}px`
-        // As large as the bytes allow: a longer message really is a bigger one.
-        if (bytes) shadow.style.fontSize = `${Math.min(size / 5.4, Math.sqrt((size - 24) * (depth - 20) / (bytes * 2.62)) * .93)}px`
-        shadow.style.transform = cast(left, left + size, { x: light.x, height }, length, size, depth)
+      const since = running ? now - before : 0, passed = Math.min(Math.max(now - before, 1), 40) / 16.7
+      before = now; running = false
+      const width = root.clientWidth, height = root.clientHeight, frameBox = root.getBoundingClientRect()
+      const horizon = floor.offsetTop, base = horizon + Number.parseFloat(getComputedStyle(root).getPropertyValue("--step") || "0"), stacked = night && width <= 960
+      // Stacked up, the small print lies right below the door, and the light has to end before it.
+      const foot = stacked ? floor.querySelector("footer")?.offsetHeight ?? 0 : 0, room = height - base - foot
+      const place = (thing: Element): Box => { const box = thing.getBoundingClientRect(); return { left: box.left - frameBox.left, width: box.width, height: base - (box.top - frameBox.top) } }
+      const things = [...root.querySelectorAll<HTMLElement>("[data-stands]")].map(thing => ({ thing, name: thing.dataset.stands!, box: place(thing) }))
+      const find = (name: string) => things.find(item => item.name === name)
+      const people = things.filter(item => item.thing.dataset.person !== undefined), door = find("door"), paneBox = pane && place(pane)
+      const tallest = night ? paneBox?.height ?? 300 : Math.max(...things.map(item => item.box.height), 60)
+
+      if (!calm && now > held) {
+        goal.x = night ? width * (.5 + .3 * Math.sin(now / 5600)) : width * (.66 + .13 * Math.sin(now / 4300 + .4))
+        goal.y = night ? height * (.35 + .2 * Math.sin(now / 7900)) : horizon * (.37 + .05 * Math.cos(now / 3100))
       }
-      const state = `${light.x.toFixed(1)} ${light.y.toFixed(1)}`
-      if (visible && (!calm || state !== last)) { last = state; frame = requestAnimationFrame(draw) }
+      let x = goal.x, y = goal.y
+      if (night) {
+        // The lamp is on the other side of the door, and answers from there.
+        const middle = door ? door.box.left + door.box.width / 2 : width / 2
+        x = middle + Math.max(-1, Math.min(1, (goal.x - middle) / (width / 2))) * door!.box.width * .72
+        y = base - tallest * ((stacked ? 1.85 : 1.95) - (stacked ? .2 : .55) * Math.max(0, Math.min(1, goal.y / height)))
+      } else {
+        // Never in front of anybody, and never behind the words.
+        const text = words.getBoundingClientRect(), right = text.right - frameBox.left + 56, bottom = text.bottom - frameBox.top + 44, lowest = base - tallest * 1.3 - 26
+        x = Math.max(28, Math.min(width - 28, x)); y = Math.max(104, Math.min(lowest, y))
+        if (x < right && y < bottom) { if (bottom <= lowest) y = bottom; else if (right < width - 60) x = right; else y = Math.max(104, Math.min(bottom, base - tallest * 1.12 - 12)) }
+      }
+      if (calm || !lit) { light.x = x; light.y = y }
+      else for (const side of ["x", "y"] as const) {
+        // A weight on a cable: it arrives, goes a little past, and comes back.
+        speed[side] = (speed[side] + ((side === "x" ? x : y) - light[side]) * .016 * passed) * .86 ** passed
+        light[side] += speed[side] * passed
+      }
+      lit = calm ? 1 : Math.min(1, (lit || .25) + .016 * passed)
+      const lamp = { x: light.x, height: base - light.y }, reach = room * (stacked ? 1.1 : night ? 1.5 : 2.05), power = 1 - (1 - lit) ** 3
+
+      if (cable && bulb) {
+        const from = width * (width < 1100 ? .52 : .62), drag = Math.max(-60, Math.min(60, -speed.x * 7)), bend = { x: from + (light.x - from) * .36 + drag, y: light.y * .56 + Math.abs(light.x - from) * .1 }
+        const turn = Math.max(-38, Math.min(38, Math.atan2(bend.x - light.x, light.y - bend.y) * 57.3))
+        cable.setAttribute("d", `M${from} -8Q${bend.x} ${bend.y} ${light.x + Math.sin(turn / 57.3) * 42} ${light.y - Math.cos(turn / 57.3) * 42}`)
+        bulb.setAttribute("transform", `translate(${light.x} ${light.y}) rotate(${turn})`)
+      }
+      if (!night) for (const { thing, box } of things) if (thing.dataset.person === undefined) {
+        thing.style.setProperty("--lamp-x", `${Math.round(light.x - box.left)}px`); thing.style.setProperty("--lamp-y", `${Math.round(light.y - base + box.height)}px`)
+      }
+
+      if (stage) {
+        const slabs = ["draft", "reply"].flatMap((name, slot) => {
+          const item = find(name)
+          // On a phone Mara answers out loud, and words in the air throw no shadow here.
+          if (!item || item.thing.getBoundingClientRect().bottom - frameBox.top < base - 12) return []
+          const words = root.querySelector(`[data-shadow="${name}"]`)?.textContent ?? "", size = [item.thing.offsetWidth, item.thing.offsetHeight]
+          const key = `${size} ${words} ${document.fonts.status}`
+          if (key !== written[slot] && words) { written[slot] = key; const sheet = document.createElement("canvas"); writeBytes(sheet, words.split(" "), size[0], size[1], getComputedStyle(root).fontFamily); stage!.sheet(slot as 0 | 1, sheet) }
+          return [{ ...item.box, radius: Number.parseFloat(getComputedStyle(item.thing).borderTopRightRadius) }]
+        })
+        if (pane && pane.dataset.drawn !== written[0]) { written[0] = pane.dataset.drawn ?? ""; stage.sheet(0, pane) }
+        const kept = stage.draw({ width, height, horizon, base, light: lamp, power, reach, slabs, people: people.map(item => item.box),
+          door: door && paneBox ? { ...door.box, pane: { left: paneBox.left, bottom: paneBox.height - paneBox.width, size: paneBox.width } } : undefined }, since)
+        if (!kept) without()
+      } else for (const shadow of floor.querySelectorAll<HTMLElement>("[data-shadow]")) {
+        const item = shadow.dataset.shadow === "pane" ? paneBox && { box: paneBox } : find(shadow.dataset.shadow!)
+        if (!item || !item.box.width) { shadow.style.visibility = "hidden"; continue }
+        const { left, width: size, height: tall } = item.box, bytes = Number(shadow.dataset.bytes), depth = bytes ? tall * 1.5 : tall, flat = shadow.dataset.shadow === "pane"
+        shadow.style.visibility = "visible"; shadow.style.width = `${size}px`; shadow.style.height = `${flat ? size : depth}px`
+        // As large as the bytes allow: a longer message really is a bigger one.
+        if (bytes) shadow.style.fontSize = `${Math.min(size / 5.4, Math.sqrt((size - 40) * (depth - 20) / (bytes * 2.62)) * .9)}px`
+        shadow.style.transform = flat ? cast(left, tall, -size, size, lamp, reach) : cast(left, 0, tall, depth, lamp, reach)
+      }
+      const state = `${light.x.toFixed(1)} ${light.y.toFixed(1)} ${lit}`
+      root.dataset.lamp = state
+      if (visible && (!calm || state !== last)) { last = state; running = true; frame = requestAnimationFrame(draw) }
     }
+    const without = () => { stage?.destroy(); stage = null; delete root.dataset.drawn }
     const wake = () => { last = ""; if (!frame) frame = requestAnimationFrame(draw) }
     const point = (event: PointerEvent) => {
       const box = root.getBoundingClientRect()
-      goal.x = event.clientX - box.left
-      goal.y = Math.min(Math.max(event.clientY - box.top, 40), floor.offsetTop - 130)
-      held = performance.now() + 3500
+      goal.x = event.clientX - box.left; goal.y = event.clientY - box.top; held = performance.now() + 3500
       wake()
     }
+    const repaint = () => { stage?.colors(readColors(root)); cancelAnimationFrame(frame); draw(performance.now()) }
+    const lost = (event: Event) => { event.preventDefault(); without(); wake() }
     const watch = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (visible) wake() })
-    const resize = new ResizeObserver(wake)
+    const resize = new ResizeObserver(wake), change = new MutationObserver(wake), palette = new MutationObserver(repaint)
     watch.observe(root); resize.observe(root)
     for (const thing of root.querySelectorAll("[data-stands]")) resize.observe(thing)
-    const change = new MutationObserver(wake)
     change.observe(root, { childList: true, subtree: true, characterData: true })
-    root.addEventListener("pointermove", point); root.addEventListener("pointerdown", point)
-    return () => { cancelAnimationFrame(frame); watch.disconnect(); resize.disconnect(); change.disconnect(); root.removeEventListener("pointermove", point); root.removeEventListener("pointerdown", point) }
-  }, [scene])
+    if (pane) change.observe(pane, { attributeFilter: ["data-drawn"] })
+    palette.observe(document.documentElement, { attributeFilter: ["class", "style", "data-palette"] })
+    void document.fonts?.ready.then(wake)
+    root.addEventListener("pointermove", point); root.addEventListener("pointerdown", point); canvas.addEventListener("webglcontextlost", lost)
+    return () => {
+      cancelAnimationFrame(frame); for (const observer of [watch, resize, change, palette]) observer.disconnect()
+      root.removeEventListener("pointermove", point); root.removeEventListener("pointerdown", point); canvas.removeEventListener("webglcontextlost", lost)
+      stage?.destroy(); delete root.dataset.drawn
+    }
+  }, [scene, hour])
+}
+
+/** An opal globe on a cloth cable. */
+function Lamp() {
+  const id = useId()
+  return <svg className={styles.lamp} aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id={`${id}-globe`} cx=".5" cy=".46" r=".56"><stop className="globe-core" /><stop offset=".58" className="globe-core" /><stop offset="1" className="globe-rim" /></radialGradient>
+      <linearGradient id={`${id}-brass`}><stop className="brass-dark" /><stop offset=".3" className="brass-lit" /><stop offset=".55" className="brass-mid" /><stop offset="1" className="brass-dark" /></linearGradient>
+    </defs>
+    <path data-cable className={styles.cable} d="M0 0" />
+    <g data-bulb transform="translate(-99 -99)">
+      <path d="M-3 -43H3V-36H-3Z" className={styles.cord} />
+      <path d="M-5.5 -38.5Q0 -41 5.5 -38.5L7.5 -24H-7.5Z" fill={`url(#${id}-brass)`} />
+      <path d="M-9.5 -24.5H9.5V-19.5H-9.5Z" fill={`url(#${id}-brass)`} /><path d="M-9.5 -22H9.5" className={styles.groove} />
+      <circle r="21" fill={`url(#${id}-globe)`} />
+    </g>
+  </svg>
 }
 
 function PacketShadow({ of, packet, kind }: { of: string; packet: Uint8Array; kind: "you" | "mara" }) {
@@ -80,7 +160,7 @@ function PacketShadow({ of, packet, kind }: { of: string; packet: Uint8Array; ki
 }
 
 function FigureShadow({ of }: { of: string }) {
-  return <svg data-shadow={of} className={styles.figureShadow} viewBox={FIGURE_BOX} preserveAspectRatio="none"><path d={FIGURE} transform="matrix(1 0 0 -1 0 496)" /></svg>
+  return <svg data-shadow={of} className={styles.figureShadow} viewBox="0 0 364 496" preserveAspectRatio="none"><path d="M342 496 274.811 338.557A182 182 0 1 0 89.189 338.557L22 496Z" transform="matrix(1 0 0 -1 0 496)" /></svg>
 }
 
 /* ── What Mara says ─────────────────────────────────────────────────────────── */
@@ -104,7 +184,7 @@ export function Opening({ children }: { children: ReactNode }) {
   const { send } = useSeal(), id = useId(), hydrated = useHydrated()
   const packet = usePacket(text), replyPacket = usePacket(reply || "…")
   const turn = useRef(0), timers = useRef<ReturnType<typeof setTimeout>[]>([]), touched = useRef(false)
-  useLight(scene)
+  useLight(scene, "dusk")
 
   const later = (run: () => void, wait: number) => { timers.current.push(setTimeout(run, wait)) }
   const clear = () => { timers.current.forEach(clearTimeout); timers.current = [] }
@@ -114,7 +194,7 @@ export function Opening({ children }: { children: ReactNode }) {
     clear(); void send(said)
     setText(said); setState("sent"); setReply(null)
     const hop = scene.current?.querySelector(`.${styles.draft}`)
-    if (!prefersCalm()) hop?.animate([{ transform: "none" }, { transform: "translateY(-22px) rotate(-1.2deg)", easing: "ease-in" }, { transform: "none" }], { duration: 380, easing: "ease-out" })
+    if (!prefersCalm()) hop?.animate([{ transform: "none" }, { transform: "translateY(-18px) rotate(-.7deg)", easing: "ease-in" }, { transform: "none" }], { duration: 400, easing: "ease-out" })
     later(() => { setState("read"); setReply("") }, 620)
     later(() => { setReply(answer(said, turn.current++)) }, 1900)
   }
@@ -134,18 +214,19 @@ export function Opening({ children }: { children: ReactNode }) {
       else queue.push(setTimeout(() => { if (!touched.current) start.current(DEFAULT_SEAL_TEXT) }, 700))
     }
     setText("")
-    queue.push(setTimeout(type, 300))
+    queue.push(setTimeout(type, 700))
     return () => queue.forEach(clearTimeout)
   }, [])
 
   const begin = () => { if (!touched.current) { touched.current = true; clear() } }
   return <section ref={scene} className={`${styles.scene} ${styles.opening}`} aria-labelledby="hero-title">
-    <span data-sun className={styles.sun} aria-hidden="true" />
-    <div className={styles.words}>{children}</div>
+    <canvas data-light className={styles.light} aria-hidden="true" />
+    <Lamp />
+    <div className={styles.words}><div data-words className="site-say">{children}</div></div>
     <div className={styles.ground}>
-      <form data-stands="draft" data-state={state} data-seal className={styles.draft} onSubmit={event => { event.preventDefault(); begin(); submit(text); if (event.currentTarget.contains(document.activeElement)) field.current?.focus() }}>
+      <form data-stands="draft" data-state={state} data-seal className={styles.draft} style={{ "--long": Math.max(1, text.length / 48) } as CSSProperties} onSubmit={event => { event.preventDefault(); begin(); submit(text); if (event.currentTarget.contains(document.activeElement)) field.current?.focus() }}>
         <label htmlFor={id} className="sr-only">Your message to Mara</label>
-        <div className={styles.grow} data-words={`${text || "Say something"} `}>
+        <div className={styles.grow} data-text={`${text || "Say something"} `}>
           <textarea ref={field} id={id} data-waiting={!hydrated || undefined} name="seal-note" rows={1} value={text} readOnly={!hydrated} maxLength={MAX_SEAL_INPUT} placeholder="Say something" autoComplete="off" spellCheck={false} data-seal-input
             onFocus={event => { begin(); event.currentTarget.select() }}
             onChange={event => { begin(); setText(event.target.value.replaceAll("\n", " ")); setState("draft") }}
@@ -156,32 +237,35 @@ export function Opening({ children }: { children: ReactNode }) {
       </form>
       <div className={styles.friend}>
         {reply !== null && <p data-stands="reply" key={reply} className={styles.reply} data-seal-recipient={reply || undefined}>{reply || <span className={styles.dots} aria-label="Mara is typing"><i /><i /><i /></span>}</p>}
-        <div data-stands="mara" className={styles.figure} data-hop={reply ? turn.current % 2 : undefined}><svg viewBox={FIGURE_BOX} role="img" aria-label="Mara"><path d={FIGURE} /></svg></div>
+        <div data-stands="mara" data-person className={styles.figure} data-hop={reply ? turn.current % 2 : undefined}><Pawn id="mara" label="Mara" /></div>
       </div>
     </div>
-    <div data-floor className={styles.floor} aria-hidden="true">
-      <FigureShadow of="mara" />
-      {reply !== null && <PacketShadow of="reply" kind="mara" packet={reply ? replyPacket : placeholderPacket("")} />}
-      <PacketShadow of="draft" kind="you" packet={packet} />
+    <div data-floor className={styles.floor}>
+      <div aria-hidden="true">
+        <FigureShadow of="mara" />
+        {reply !== null && <PacketShadow of="reply" kind="mara" packet={reply ? replyPacket : placeholderPacket("")} />}
+        <PacketShadow of="draft" kind="you" packet={packet} />
+      </div>
+      <p className={styles.count}>{PEER_ONLY ? "Your message on its way" : "Your message, as the server sees it"}: <span>{packet.length}</span> bytes</p>
     </div>
     <p className="sr-only" role="status">{reply ? `Mara: ${reply}` : ""}</p>
-    <p className="sr-only">The long shadow of each message is filled with its encrypted bytes, which are all the server would receive.</p>
+    <p className="sr-only">The long shadow of each message is filled with its encrypted bytes.</p>
   </section>
 }
 
 /* ── The end ────────────────────────────────────────────────────────────────── */
 
+/** The other way around: a dark room, and light that comes through a door. */
 export function Ending({ children, footer }: { children: ReactNode; footer: ReactNode }) {
   const scene = useRef<HTMLElement>(null)
-  useLight(scene)
-  return <section ref={scene} className={`${styles.scene} ${styles.ending}`} aria-labelledby="closing-title">
-    <span data-sun className={styles.sun} aria-hidden="true" />
-    <div className={styles.words}>{children}</div>
-    <div className={styles.ground} aria-hidden="true">
-      {[1, .78, .6].map((size, index) => <div key={size} data-stands={`end-${index}`} className={styles.figure} style={{ "--size": size } as CSSProperties}><svg viewBox={FIGURE_BOX}><path d={FIGURE} /></svg></div>)}
-    </div>
+  useLight(scene, "night")
+  return <section ref={scene} className={`${styles.scene} ${styles.ending}`} aria-labelledby="address-title">
+    <canvas data-light className={styles.light} aria-hidden="true" />
+    <AddressMaker words={children}>
+      {[1, .8].map((size, index) => <div key={size} data-stands={`end-${index}`} data-person className={styles.figure} style={{ "--size": size } as CSSProperties} aria-hidden="true"><Pawn id={`end-${index}`} /></div>)}
+    </AddressMaker>
     <div data-floor className={styles.floor}>
-      {[0, 1, 2].map(index => <FigureShadow key={index} of={`end-${index}`} />)}
+      <canvas data-shadow="pane" data-pane-copy width={512} height={512} className={styles.paneLight} aria-hidden="true" />
       {footer}
     </div>
   </section>

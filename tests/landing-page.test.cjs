@@ -7,7 +7,7 @@ const ts = require("typescript")
 const root = path.resolve(__dirname, "..")
 const read = file => fs.readFileSync(path.join(root, file), "utf8")
 const css = read("app/landing.module.css")
-const code = Object.fromEntries(["page.tsx", "landing-client.tsx", "landing-stage.tsx", "landing-examples.tsx", "landing-seal.ts"].map(name => [name, read(`app/${name}`)]))
+const code = Object.fromEntries(["page.tsx", "landing-client.tsx", "landing-stage.tsx", "landing-door.tsx", "landing-examples.tsx", "landing-light.ts", "landing-seal.ts"].map(name => [name, read(`app/${name}`)]))
 const classes = Object.fromEntries([...css.matchAll(/\.([a-zA-Z_][\w-]*)/g)].map(m => [m[1], m[1]]))
 const compile = (text, name) => ts.transpileModule(text, { fileName: name, compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, reportDiagnostics: true })
 
@@ -42,7 +42,7 @@ const modules = {
     Link: ({ hasUnderline: _hasUnderline, type: _type, ...props }) => React.createElement("a", props),
   },
 }
-const files = { "@/lib/peer-mode": "lib/peer-mode.ts", "./landing-client": "app/landing-client.tsx", "./landing-stage": "app/landing-stage.tsx", "./landing-examples": "app/landing-examples.tsx", "./landing-seal": "app/landing-seal.ts", "@/lib/themes": "lib/themes.ts", "@/components/ui/figure": "components/ui/figure.tsx", "@/components/ui/file-tile": "components/ui/file-tile.tsx" }
+const files = { "@/lib/peer-mode": "lib/peer-mode.ts", "./landing-client": "app/landing-client.tsx", "./landing-stage": "app/landing-stage.tsx", "./landing-door": "app/landing-door.tsx", "./landing-light": "app/landing-light.ts", "./landing-examples": "app/landing-examples.tsx", "./landing-seal": "app/landing-seal.ts", "@/lib/themes": "lib/themes.ts", "@/components/ui/figure": "components/ui/figure.tsx", "@/components/ui/file-tile": "components/ui/file-tile.tsx" }
 function load(name) {
   if (modules[name]) return modules[name]
   const file = files[name] || (name === "page" ? "app/page.tsx" : undefined)
@@ -84,6 +84,16 @@ test("one heading, one main, and a hero that says what it is in one line", () =>
   assert.match(text, /a messenger that only the people in a chat can read\./)
   assert.ok(find("h2").length >= 4)
   for (const h2 of find("h2")) assert.ok(h2.props.id, `${h2.text} is a labelled section heading`)
+})
+
+test("headings speak in the size of the text, so the reader's own message stays the largest thing", () => {
+  const spoken = elements.filter(e => e.props.className === "site-say")
+  for (const heading of [...find("h1"), ...find("h2")]) {
+    assert.ok(spoken.some(block => block.text.startsWith(heading.text)), `${heading.text} opens a paragraph`)
+    assert.ok(!heading.props.className, `${heading.text} brings no size of its own`)
+  }
+  assert.match(css, /\.grow \{[^}]*font-size: calc\(clamp\(1\.75rem, [^}]*4\.5rem\)/)
+  assert.equal(spoken.length, find("h1").length + find("h2").length)
 })
 
 test("unique targets, keyboard skip link and real non-prefetching app routes", () => {
@@ -148,6 +158,24 @@ test("an address made on the page has the form of a real one", async () => {
   const [first, second] = await Promise.all([sealModule.createAddress(globalThis.crypto), sealModule.createAddress(globalThis.crypto)])
   for (const address of [first, second]) assert.match(address, /^04[0-9a-f]{128}$/)
   assert.notEqual(first, second)
+  const channel = await sealModule.createChannel(globalThis.crypto)
+  for (const address of channel.addresses) assert.match(address, /^04[0-9a-f]{128}$/)
+  assert.notEqual(...channel.addresses)
+})
+
+test("every byte has a pin, and the page names the parts as the packet is really laid out", () => {
+  const pins = find("button").filter(button => /^Byte \d+$/.test(button.props["aria-label"] ?? ""))
+  const parts = pins.map(pin => pin.props["data-part"]), words = new TextEncoder().encode(sealModule.DEFAULT_SEAL_TEXT).length
+  assert.deepEqual(parts, [...Array(12).fill("nonce"), ...Array(words).fill("words"), ...Array(16).fill("seal")])
+  assert.ok(pins.every(pin => pin.props.disabled && pin.props["data-lit"]), "before the keys are made the light is through and nothing moves")
+  assert.match(text, new RegExp(`12 bytes of chance.*${words} bytes that are your words.*16 bytes that give it away`))
+})
+
+test("the relay's record lists what its own table holds, and only that", () => {
+  const [record] = withAttribute("data-relay-record"), table = read("migrations/0002_authenticated_transport.sql")
+  for (const column of ["senderPubKey", "recipientPubKey", "encryptedData", "createdAt", "expiresAt"]) assert.ok(table.includes(column), column)
+  assert.deepEqual(elements.filter(e => e.tag === "dt").map(e => e.text), ["From", "To", "Arrived", "Size", "Contents", "Deleted"])
+  assert.ok(!record.text.includes(sealModule.DEFAULT_SEAL_TEXT))
 })
 
 test("the limits stay on the page in plain words", () => {

@@ -36,14 +36,24 @@
 :root:not([data-palette^="custom"]) .site-bar [data-slot="dropdown-menu-trigger"][data-state="open"] { background-color: var(--press) !important; }
 @media (hover: hover) { :root:not([data-palette^="custom"]) .site-bar [data-slot="dropdown-menu-trigger"]:hover { background-color: var(--hover) !important; } }
 
+/* ── Words ─────────────────────────────────────────────────────────────────── */
+
+/* A heading and what follows it are one paragraph in one size, and the next step is its last line. */
+.site-say { max-width: 23.5em; font-size: clamp(1.4375rem, .98rem + 1.34vw, 2.125rem); font-weight: 420; line-height: 1.26; letter-spacing: -.021em; text-wrap: balance; }
+.site-say.site-say > :where(h1, h2, p) { display: inline; color: inherit; font: inherit; letter-spacing: inherit; }
+.site-say.site-say > :is(h1, h2) { font-weight: 660; }
+.site-go { display: block; width: fit-content; min-width: 0; min-height: 0; margin-top: .5em; padding-block: .22em .3em; color: inherit; font-size: inherit; font-weight: 560; letter-spacing: inherit; text-decoration: none; background: linear-gradient(currentColor, currentColor) 0 calc(100% - .2em) / 100% 2px no-repeat; cursor: pointer; }
+.site-go:focus-visible { border-radius: 4px; outline: 2px solid var(--figure); outline-offset: 4px; }
+@media (hover: hover) { .site-go:hover { color: var(--figure); animation: site-redraw 640ms var(--motion-ease); } }
+@keyframes site-redraw { 45% { background-size: 0 2px; background-position: 100% calc(100% - .2em); } 46% { background-size: 0 2px; background-position: 0 calc(100% - .2em); } }
+@media (prefers-reduced-motion: reduce) { .site-go { animation: none !important; } }
+
 /* ── A page with one thing to say ──────────────────────────────────────────── */
 
 .site-page { display: flex; flex-direction: column; min-height: 100dvh; }
 .site-page > main { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; width: 100%; padding: 24px 16px clamp(9rem, 17vw, 19rem); }
 .site-title { color: color-mix(in oklab, var(--primary) 13%, var(--foreground)); font-family: var(--font-serif) !important; font-size: 2rem; font-weight: 490; line-height: 2.25rem; letter-spacing: -.032em; text-align: center; text-wrap: balance; }
-.site-page > main > .site-title { font-size: clamp(2.25rem, 1.7rem + 2vw, 3.25rem); line-height: 1.1; letter-spacing: -.04em; }
-.site-page > main > p { max-width: 42ch; margin-top: 12px; color: var(--field-foreground); font-size: 1rem; line-height: 1.5rem; text-align: center; text-wrap: balance; }
-.site-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 26px; }
+.site-actions { display: flex; flex-wrap: wrap; gap: 0 1.5em; }
 
 /* ── Sign-in ───────────────────────────────────────────────────────────────── */
 
@@ -112,15 +122,22 @@
 
 /* The app icon's colours. The wall is the palette's own ink, kept dark enough to write on, and
  * every shadow is exactly as dark as the wall. At night the floor takes the colour instead. */
-:root { --pigment: var(--message-outgoing); --wall: var(--pigment); --wall-ink: #ffe9db; --floor: #ffdcc4; --floor-ink: #0b2734; --figure: #ffb385; --figure-edge: #e78f5f; --figure-ink: #0b2734; --sun: color-mix(in oklab, white 13%, var(--wall)); --paper-note: #ffffff; }
+:root { --pigment: var(--message-outgoing); --wall: var(--pigment); --wall-ink: #ffe9db; --floor: #ffdcc4; --floor-ink: #0b2734; --figure: #ffb385; --figure-edge: #e78f5f; --figure-ink: #0b2734; --glow: #fff1df; --shade: color-mix(in oklab, var(--wall) 46%, #04141b); --night: color-mix(in oklab, var(--pigment) 34%, #060f15); --night-floor: color-mix(in oklab, var(--pigment) 46%, #08141a); --night-shade: color-mix(in oklab, var(--pigment) 12%, #04090d); --paper-note: #ffffff; }
 .dark { --wall: color-mix(in oklab, var(--pigment) 16%, #071218); --floor: color-mix(in oklab, var(--pigment) 82%, #071218); --floor-ink: #ffe9db; --paper-note: #ffe9db; }
-@supports (color: oklch(from red l c h)) { :root { --pigment: oklch(from var(--message-outgoing) min(l, .43) c h); --sun: oklch(from var(--wall) calc(l + .09) calc(c * 1.1) h); } }
+@supports (color: oklch(from red l c h)) { :root { --pigment: oklch(from var(--message-outgoing) min(l, .43) c h); } }
+/* What the lamp, its fittings and everybody it shines on are made of. */
+.pawn-lit { stop-color: color-mix(in oklab, var(--figure) 48%, var(--glow)); } .pawn-skin { stop-color: var(--figure); } .pawn-turn { stop-color: color-mix(in oklab, var(--figure) 24%, var(--figure-edge)); } .pawn-dark { stop-color: color-mix(in oklab, var(--figure-edge) 66%, var(--shade)); }
+.pawn-tuck { stop-color: color-mix(in oklab, var(--figure-edge) 44%, var(--shade)); stop-opacity: .62; } .pawn-clear { stop-color: var(--figure-edge); stop-opacity: 0; }
+.globe-core { stop-color: var(--glow); } .globe-rim { stop-color: color-mix(in oklab, var(--glow) 66%, var(--figure)); }
+.brass-dark { stop-color: color-mix(in oklab, var(--figure-edge) 42%, var(--shade)); } .brass-mid { stop-color: color-mix(in oklab, var(--figure-edge) 86%, var(--shade)); } .brass-lit { stop-color: color-mix(in oklab, var(--figure) 56%, var(--glow)); }
+.shadow-near { stop-color: var(--shade); } .shadow-far { stop-color: color-mix(in oklab, var(--wall) 82%, var(--shade)); }
 
-.site-scene { --horizon: clamp(8.5rem, 23svh, 15rem); position: relative; isolation: isolate; overflow: clip; background: var(--wall); color: var(--wall-ink); }
-.site-scene::before { content: ""; position: absolute; z-index: -2; inset: auto 0 0; height: var(--horizon); background: var(--floor); }
+.site-scene { --horizon: clamp(8.5rem, 23svh, 15rem); position: relative; isolation: isolate; overflow: clip; background: radial-gradient(80rem 46rem at 24% 12%, color-mix(in oklab, var(--wall) 92%, var(--glow)), color-mix(in oklab, var(--wall) 97%, var(--glow)) 22%, color-mix(in oklab, var(--wall) 92%, var(--shade)) 50%, color-mix(in oklab, var(--wall) 50%, var(--shade)) 82%, var(--shade)); color: var(--wall-ink); }
+.site-scene::before { content: ""; position: absolute; z-index: -2; inset: auto 0 0; height: var(--horizon); background: linear-gradient(color-mix(in oklab, var(--floor) 66%, var(--shade)), color-mix(in oklab, var(--floor) 86%, var(--shade)) 3px, color-mix(in oklab, var(--floor) 94%, var(--glow)) 12%, color-mix(in oklab, var(--floor) 92%, var(--figure-edge))); }
+/* The board along the foot of the wall. */
+.site-scene::after { content: ""; position: absolute; z-index: -3; inset: auto 0 var(--horizon); height: 26px; border-top: 1px solid color-mix(in oklab, var(--wall) 82%, var(--glow)); background: linear-gradient(color-mix(in oklab, var(--wall) 94%, var(--glow)), color-mix(in oklab, var(--wall) 74%, var(--shade)) 88%, var(--shade)); box-shadow: 0 -5px 9px -4px color-mix(in oklab, var(--shade) 60%, transparent); pointer-events: none; }
 .site-figure { position: absolute; z-index: -1; bottom: var(--horizon); left: calc(50% + 15.5rem); width: clamp(84px, 9vw, 132px); overflow: visible; fill: var(--figure); pointer-events: none; }
-.site-shadow { fill: var(--wall); }
-.site-scene .site-bar :is(.app-logo-mark, .app-logo-word, .site-link), .site-scene > main > :is(h1, p) { color: inherit; }
+.site-scene .site-bar :is(.app-logo-mark, .app-logo-word, .site-link), .site-say { color: inherit; }
 :root:not([data-palette^="custom"]) .site-scene .site-bar [data-slot="dropdown-menu-trigger"] { color: inherit !important; }
 @media (hover: hover) { .site-scene .site-link:hover, :root:not([data-palette^="custom"]) .site-scene .site-bar [data-slot="dropdown-menu-trigger"]:hover { background-color: color-mix(in oklab, var(--wall-ink) 12%, transparent) !important; } }
 .site-scene .site-bar :focus-visible, .site-actions :focus-visible { outline-color: var(--figure) !important; }
@@ -128,11 +145,8 @@
 .site-scene > main { justify-content: flex-end; padding-bottom: var(--horizon); }
 .site-scene .site-panel > .site-title { font-family: var(--font-sans) !important; font-weight: 720; letter-spacing: -.045em; }
 .site-scene .site-panel { position: relative; border-radius: 26px 26px 0 0; box-shadow: none; }
-.site-scene .site-panel::after { content: ""; position: absolute; z-index: -1; top: 100%; left: 0; width: 150%; height: 15rem; background: var(--wall); clip-path: polygon(0 0, 66.66% 0, 100% 100%, 20% 100%); pointer-events: none; }
+.site-scene .site-panel::after { content: ""; position: absolute; z-index: -1; top: 100%; left: 0; width: 150%; height: 15rem; background: linear-gradient(var(--shade), color-mix(in oklab, var(--wall) 82%, var(--shade))); clip-path: polygon(0 0, 66.66% 0, 100% 100%, 20% 100%); pointer-events: none; }
 .site-scene > main:not(:has(.site-panel)) { align-items: flex-start; justify-content: center; width: min(100% - 2 * clamp(1.25rem, 5vw, 5rem), 70rem); margin-inline: auto; padding-inline: 0; }
-.site-scene > main > .site-title { max-width: 9em; font-family: var(--font-sans) !important; font-size: clamp(2.9rem, 7.4vw, 6.5rem); font-weight: 720; line-height: .94; letter-spacing: -.05em; text-align: left; }
-.site-scene > main > p { max-width: 30em; margin-top: 20px; font-size: clamp(1.0625rem, 1.3vw, 1.25rem); line-height: 1.42; text-align: left; text-wrap: pretty; }
-.site-scene .site-actions { margin-top: 28px; }
 @media (max-width: 767px) {
   .site-scene { --horizon: 8.5rem; }
   .site-scene:has(.site-panel) > .site-figure { display: none; }

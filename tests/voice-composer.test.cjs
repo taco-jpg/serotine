@@ -37,6 +37,8 @@ function harness(getUserMedia, options = {}) {
     stop() { this.state = 'inactive'; stops.push(() => this.onstop()) }
     data(text = 'audio bytes') { this.ondataavailable({ data: new Blob([text], { type: this.mimeType }) }) }
   }
+  let later = 0
+  class Clock extends Date { static now() { return Date.now() + later } }
   const cache = new Map()
   function load(filename) {
     if (!path.extname(filename)) filename += fs.existsSync(filename + '.tsx') ? '.tsx' : '.ts'
@@ -45,7 +47,7 @@ function harness(getUserMedia, options = {}) {
     const code = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
       fileName: filename, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
     }).outputText
-    new Function('require', 'module', 'exports', 'navigator', 'MediaRecorder', 'setInterval', 'clearInterval', code)(specifier => {
+    new Function('require', 'module', 'exports', 'navigator', 'MediaRecorder', 'setInterval', 'clearInterval', 'window', 'document', 'Date', code)(specifier => {
       if (specifier === 'react') return react
       if (specifier === '@/components/ui/button') return { Button: 'button' }
       if (specifier === './use-auto-compact-files') return { useAutoCompactFiles: () => [options.autoCompact ?? false, () => {}], AutoCompactFilesSetting: 'compact-setting' }
@@ -54,7 +56,7 @@ function harness(getUserMedia, options = {}) {
       if (specifier.startsWith('.')) return load(path.resolve(path.dirname(filename), specifier))
       return require(specifier)
     }, module, module.exports, { mediaDevices: { getUserMedia } }, Recorder,
-    callback => { const id = intervals.size + 1; intervals.set(id, callback); return id }, id => intervals.delete(id))
+    callback => { const id = intervals.size + 1; intervals.set(id, callback); return id }, id => intervals.delete(id), { addEventListener() {}, removeEventListener() {} }, { body: null, activeElement: undefined }, Clock)
     return module.exports
   }
   const { AttachmentComposer } = load(path.join(root, 'components/chat/attachment-composer.tsx'))
@@ -63,7 +65,7 @@ function harness(getUserMedia, options = {}) {
   function label(node) { if (Array.isArray(node)) return node.map(label).join(''); if (typeof node === 'string' || typeof node === 'number') return String(node); return node?.props ? label(node.props.children) : '' }
   function click(name) { view(); let found; walk(tree, node => { if (node.type === 'button' && (node.props['aria-label'] || label(node)) === name) found = node }); assert.ok(found, 'button: ' + name); assert.ok(!found.props.disabled); found.props.onClick() }
   function select(files) { view(); let found; walk(tree, node => { if (node.type === 'input' && node.props.type === 'file') found = node }); assert.ok(found); assert.ok(!found.props.disabled); found.props.onChange({ target: { files, value: 'files' } }) }
-  return { view, click, select, instances, stops, sends, intervals,
+  return { view, click, select, wait(ms) { later += ms }, instances, stops, sends, intervals,
     submit(caption = { content: '' }, onFirstSent = () => {}) { view(); return composerRef.current.sendAll(caption, onFirstSent) },
     getState() { view(); return composerRef.current.getState() },
     get handle() { view(); return composerRef.current },
@@ -89,7 +91,7 @@ test('voice recording stops microphone, previews audio, and sends only after exp
   const h = harness(async () => ({ getTracks: () => [{ stop() { stopped++ } }] }))
   h.click('Record voice message'); await tick(); h.view()
   h.instances[0].data()
-  h.click('Stop & preview')
+  h.wait(1000); h.click('Stop & preview')
   h.stops.shift()()
   assert.equal(stopped, 1)
   assert.equal(h.sends.length, 0)
@@ -112,7 +114,7 @@ test('cancelled recording finishing later cannot stop or replace a new recording
   assert.equal(stopped[1], 0, 'old stop must not close the new microphone')
   assert.match(h.text(), /Recording/)
   h.instances[1].data('new recording')
-  h.click('Stop & preview'); h.stops.shift()()
+  h.wait(1000); h.click('Stop & preview'); h.stops.shift()()
   await h.submit()
   assert.equal(await h.sends[0][0].text(), 'new recording')
   h.unmount()
@@ -261,7 +263,7 @@ test('microphone permission and active recording keep unified submit unavailable
   await h.submit({ content: 'Voice note' }, () => { assert.fail('recording must finish first') })
   assert.equal(h.sends.length, 0)
   h.instances[0].data()
-  h.click('Stop & preview')
+  h.wait(1000); h.click('Stop & preview')
   assert.equal(h.getState().unavailable, true, 'recording stays unavailable while its final data is pending')
   h.stops.shift()()
   assert.equal(h.getState().unavailable, false)
@@ -514,4 +516,32 @@ test('failed publication after navigation cleans the staged upload without updat
   await tick()
   assert.equal(discarded, 1)
   assert.equal(h.lateUpdates, 0)
+})
+
+test('the second click of a double-click never ends a recording that just began', async () => {
+  const h = harness(async () => ({ getTracks: () => [{ stop() {} }] }))
+  h.click('Record voice message'); await tick(); h.view()
+  h.click('Stop & preview')
+  assert.equal(h.instances[0].state, 'recording')
+  h.wait(1000); h.click('Stop & preview')
+  assert.equal(h.instances[0].state, 'inactive')
+  h.unmount()
+})
+
+test('files that were not sent come back when their conversation is opened again, and only there', async () => {
+  const staged = []
+  const options = {
+    owner: 'identity-one', scopeKey: 'chat-one',
+    onStage: async file => { staged.push(file.name); return stagedFile(file.name, { discard: async () => {} }) },
+    onPublish: async () => assert.fail('nothing was submitted'),
+  }
+  const h = harness(undefined, options)
+  h.select([new File(['plans'], 'plans.txt')]); await tick()
+  options.scopeKey = 'chat-two'; h.view()
+  assert.equal(h.getState().count, 0)
+  options.scopeKey = 'chat-one'; h.view(); await tick()
+  assert.equal(h.getState().count, 1)
+  assert.match(h.text(), /plans\.txt/)
+  assert.deepEqual(staged, ['plans.txt', 'plans.txt'])
+  h.unmount()
 })

@@ -7,9 +7,10 @@ import { Button } from "@/components/ui/button"
 import { deleteCallHistory, getCallHistory } from "@/lib/messaging-store"
 import type { CallHistoryRecord } from "@/lib/call-history"
 import { PUBLIC_KEY_PATTERN } from "@/lib/protocol"
+import { durationLabel } from "./call-parts"
 
 function summary(row: CallHistoryRecord) {
-  if (row.outcome === "ended" && row.durationSeconds > 0) return `${Math.floor(row.durationSeconds / 60)}:${String(row.durationSeconds % 60).padStart(2, "0")}`
+  if (row.outcome === "ended" && row.durationSeconds > 0) return durationLabel(1, 1 + row.durationSeconds * 1000)
   if (row.outcome === "unanswered") return row.direction === "incoming" ? "Missed" : "No answer"
   if (row.outcome === "ended" || row.outcome === "cancelled") return "Cancelled"
   return row.outcome[0].toUpperCase() + row.outcome.slice(1)

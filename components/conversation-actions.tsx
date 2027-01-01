@@ -14,6 +14,9 @@ import type { ConversationRecord } from "@/lib/messaging-types"
 
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : "This chat could not be updated. Please try again."
 
+const ARCHIVED = "Chat archived. Its messages are saved in Archived."
+const DELETED = "Chat and saved history deleted from this device."
+
 /** One menu for a chat, on its inbox row and in its header. What you can do now comes first,
  * anything that removes something comes last. */
 export function ConversationActions({ conversation, disabled = false, header = false, children, destructive, onError, onNotice }: {
@@ -40,6 +43,13 @@ export function ConversationActions({ conversation, disabled = false, header = f
   const returnFocus = usePressMenu(trigger, ".chat-row", () => setOpen(true))
   const restoreLabel = conversation.blocked ? "Unarchive chat" : conversation.request ? "Restore to requests" : "Restore to inbox"
 
+  /** The open chat is gone, and its own notice with it: the inbox says what happened. */
+  function leave(notice: string) {
+    if (conversationFromPathname(window.location.pathname) !== conversation.id) return
+    router.replace("/chat")
+    window.dispatchEvent(new CustomEvent("serotine:inbox-notice", { detail: notice }))
+  }
+
   async function archive() {
     if (actionLock.current) return
     actionLock.current = true
@@ -48,8 +58,8 @@ export function ConversationActions({ conversation, disabled = false, header = f
       await messaging.archiveConversation(conversation.id, !conversation.archived)
       onNotice?.(conversation.archived
         ? conversation.blocked ? "Chat unarchived. This person is still blocked." : conversation.request ? "Chat restored to message requests." : "Chat restored to your inbox."
-        : "Chat archived. Its messages are saved in Archived.")
-      if (!conversation.archived && conversationFromPathname(window.location.pathname) === conversation.id) router.replace("/chat")
+        : ARCHIVED)
+      if (!conversation.archived) leave(ARCHIVED)
     } catch (cause) { onError(errorText(cause)) }
     finally { actionLock.current = false; setBusy(false) }
   }
@@ -61,8 +71,8 @@ export function ConversationActions({ conversation, disabled = false, header = f
     try {
       await messaging.deleteConversation(conversation.id)
       setDeleteOpen(false)
-      onNotice?.("Chat and saved history deleted from this device.")
-      if (conversationFromPathname(window.location.pathname) === conversation.id) router.replace("/chat")
+      onNotice?.(DELETED)
+      leave(DELETED)
     } catch (cause) { setDeleteError(errorText(cause)) }
     finally { actionLock.current = false; setBusy(false) }
   }
@@ -76,6 +86,7 @@ export function ConversationActions({ conversation, disabled = false, header = f
         if (!openDeleteAfterMenu.current) { returnFocus(event); return }
         event.preventDefault()
         openDeleteAfterMenu.current = false
+        trigger.current?.focus({ preventScroll: true })
         setDeleteError(""); setDeleteOpen(true)
       }}>
         {children}

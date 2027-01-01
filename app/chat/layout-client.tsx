@@ -33,6 +33,7 @@ import { QrCodeCard } from "@/components/qr-code"
 import { QrScanner } from "@/components/qr-scanner"
 import { loadContacts, saveContacts, shortAddress, type Contact } from "@/lib/identity"
 import { parseContactCode } from "@/lib/contact-code"
+import { GroupInvitesError } from "@/lib/group-admission"
 import type { ConversationRecord } from "@/lib/messaging-types"
 import type { CommunityRecord } from "@/lib/community-types"
 import { requestMessagingNotifications } from "@/lib/message-notifications"
@@ -63,6 +64,11 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
   const displayName = (pub: string) => pub === identity?.publicKey ? nickname || "You" : contacts.find(contact => contact.pub === pub)?.alias || messaging.getProfile(pub).displayName || shortAddress(pub)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  useEffect(() => {
+    const tell = (event: Event) => setNotice((event as CustomEvent<string>).detail)
+    window.addEventListener("serotine:inbox-notice", tell)
+    return () => window.removeEventListener("serotine:inbox-notice", tell)
+  }, [])
   const [newPub, setNewPub] = useState("")
   const [newAlias, setNewAlias] = useState("")
   const [adding, setAdding] = useState(false)
@@ -73,6 +79,12 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
   // Matching chats show on the keystroke; reading through every message may take a moment longer.
   const term = query.trim()
   const searchFor = useDeferredValue(term)
+  const entered = useRef(false)
+  useEffect(() => {
+    if (!entered.current || searchFor !== term) return
+    entered.current = false
+    if (term) document.querySelector<HTMLElement>('#serotine-sidebar [aria-label="Search results"] .chat-row-link')?.click()
+  }, [searchFor, term])
   const [conversationView, setConversationView] = useState<"inbox" | "archived">("inbox")
   const [editing, setEditing] = useState<Contact | null>(null)
   const [editAlias, setEditAlias] = useState("")
@@ -171,6 +183,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
       } catch { /* Direct invitations also work when session storage is unavailable. */ }
       if (!address) return
       setNewPub(address.slice(0, 150)); setNewAlias(""); setAddError(""); setAddOpen(true)
+      void parseContactCode(address).catch(() => setAddError("This invite link is damaged. Ask your friend to send it again."))
       // An invitation only opens the form; adding a contact always requires a click.
       if (hashAddress) window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}`)
     }
@@ -244,14 +257,16 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
     setAdding(true); setAddError("")
     try {
       const pub = await parseContactCode(newPub)
-      if (pub !== identity.publicKey) {
-        const current = loadContacts(identity.publicKey)
-        if (!current.some(contact => contact.pub === pub)) saveContacts(identity.publicKey, [...current, { pub, alias: newAlias.trim().slice(0, 60) }])
-        // Install the direct-only policy before acceptance can register the relationship.
-        if (pairOnAdd) await messaging.setDeliveryMode(pub, "direct-only", "code")
-        await messaging.acceptRequest(pub)
-        if (messaging.getDeliveryMode(pub) === "relay") await messaging.setProfileSharing(pub, addSharing)
-      }
+      if (pub === identity.publicKey) throw new Error("This is your own address. To keep notes for yourself, choose Message yourself.")
+      if (conversations.some(item => item.id === pub && item.blocked)) throw new Error("You blocked this person. Unblock them in Notifications and privacy first.")
+      const current = loadContacts(identity.publicKey), alias = newAlias.trim().slice(0, 60)
+      if (!current.some(contact => contact.pub === pub)) saveContacts(identity.publicKey, [...current, { pub, alias }])
+      else if (alias) saveContacts(identity.publicKey, current.map(contact => contact.pub === pub ? { ...contact, alias } : contact))
+      // Install the direct-only policy before acceptance can register the relationship.
+      if (pairOnAdd) await messaging.setDeliveryMode(pub, "direct-only", "code")
+      await messaging.acceptRequest(pub)
+      // Adding someone again never takes back what they could already see.
+      if (messaging.getDeliveryMode(pub) === "relay") await messaging.setProfileSharing(pub, [...new Set([...messaging.getProfileSharing(pub), ...addSharing])])
       setNewPub(""); setNewAlias(""); setAddOpen(false); setQuery(""); setConversationView("inbox"); router.push(conversationHref(pub))
     } catch (cause) { setAddError(errorMessage(cause)) }
     finally { setAdding(false) }
@@ -263,7 +278,11 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
     try {
       const id = await messaging.createGroup(groupName.trim(), groupMembers)
       setGroupOpen(false); setGroupName(""); setGroupMembers([]); setQuery(""); setConversationView("inbox"); router.push(conversationHref(id))
-    } catch (cause) { setGroupError(errorMessage(cause)) }
+    } catch (cause) {
+      if (!(cause instanceof GroupInvitesError)) { setGroupError(errorMessage(cause)); return }
+      // It exists already: open it instead of offering to make a second one.
+      setGroupOpen(false); setGroupName(""); setGroupMembers([]); setError(cause.message); router.push(conversationHref(cause.groupId))
+    }
     finally { setCreating(false) }
   }
   const requestNotifications = async () => {
@@ -306,7 +325,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
     return <ConversationRow collapsed={collapsed} conversation={conversation} selected={selectedConversation === conversation.id} owner={identity.publicKey} displayName={displayName} actions={collapsed || conversation.kind === "self" ? undefined : <ConversationActions
       conversation={conversation} onError={setError} onNotice={setNotice}
       destructive={conversation.kind === "direct" && <>
-        <DropdownMenuItem onSelect={() => { void messaging.blockContact(conversation.id).catch(cause => setError(errorMessage(cause))) }}><Ban />Block messages</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => { void messaging.blockContact(conversation.id, !conversation.blocked).catch(cause => setError(errorMessage(cause))) }}><Ban />{conversation.blocked ? "Unblock messages" : "Block messages"}</DropdownMenuItem>
         {contact && <DropdownMenuItem variant="destructive" onSelect={later(() => setRemove(contact))}><UserMinus />Remove contact</DropdownMenuItem>}
       </>}
     >{conversation.kind === "direct" && <>
@@ -321,7 +340,11 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
     if (event.nativeEvent.isComposing) return
     const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(".chat-row-link, .inbox-line, .rail-chat")].filter(row => row.offsetParent)
     const at = rows.indexOf(document.activeElement as HTMLElement), typing = document.activeElement === searchField.current
-    if (event.key === "Enter" && typing && query.trim()) { event.preventDefault(); rows[0]?.click(); return }
+    if (event.key === "Enter" && typing && query.trim()) { event.preventDefault()
+      // The messages below may still answer the previous search; Enter waits for the ones typed.
+      if (searchFor === term) rows[0]?.click(); else entered.current = true
+      return
+    }
     if ((event.key !== "ArrowDown" && event.key !== "ArrowUp") || (at < 0 && !typing) || event.altKey || event.metaKey || event.ctrlKey) return
     event.preventDefault()
     if (event.key === "ArrowUp" && at <= 0) searchField.current?.focus()
@@ -339,7 +362,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
         <div className="search-field">
           <Search />
           <input ref={searchField} type="search" aria-label="Search chats and messages" aria-keyshortcuts="Control+K Meta+K" placeholder="Search" value={query} autoComplete="off" spellCheck={false} enterKeyHint="search"
-            onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.stopPropagation(); if (query) setQuery(""); else { event.currentTarget.blur(); focusMessageField() } } }} />
+            onChange={event => { entered.current = false; setQuery(event.target.value) }} onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.stopPropagation(); if (query) setQuery(""); else { event.currentTarget.blur(); focusMessageField() } } }} />
           {query ? <button type="button" aria-label="Clear search" title="Clear search" onClick={() => { setQuery(""); searchField.current?.focus() }}><X /></button> : shortcut && <kbd>{shortcut}</kbd>}
         </div>
         {sidebarCollapsed && <button type="button" className="thread-action inbox-action max-md:hidden" aria-label="Search chats and messages" title={`Search (${shortcut})`} onClick={openSearch}><Search /></button>}
@@ -407,7 +430,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
 
     <Dialog open={addOpen} onOpenChange={setAddOpen}><DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Add a contact</DialogTitle><DialogDescription>Scan your friend's QR code or paste their public address or invite link. Review it, then choose Add contact.</DialogDescription></DialogHeader><form onSubmit={event => void addContact(event)} className="space-y-4">
       <QrScanner disabled={adding || !addOpen} onScan={address => { setNewPub(address); setAddError("") }} />
-      <div className="space-y-2"><Label htmlFor="contact-address">Address or invite link</Label><Input id="contact-address" placeholder="Scan a QR code or paste their address" value={newPub} onChange={event => setNewPub(event.target.value)} required maxLength={2048} spellCheck={false} autoComplete="off" /></div><div className="space-y-2"><Label htmlFor="contact-name">Name <span className="text-muted-foreground">(optional)</span></Label><Input id="contact-name" placeholder="How you know them" value={newAlias} onChange={event => setNewAlias(event.target.value)} maxLength={60} /></div>
+      <div className="space-y-2"><Label htmlFor="contact-address">Address or invite link</Label><Input id="contact-address" placeholder="Scan a QR code or paste their address" value={newPub} onChange={event => { setNewPub(event.target.value); setAddError("") }} required maxLength={2048} spellCheck={false} autoComplete="off" /></div><div className="space-y-2"><Label htmlFor="contact-name">Name <span className="text-muted-foreground">(optional)</span></Label><Input id="contact-name" placeholder="How you know them" value={newAlias} onChange={event => setNewAlias(event.target.value)} maxLength={60} /></div>
       {!PEER_ONLY && messaging.canPairByCode && <label className="check">
         <input type="checkbox" disabled={adding} checked={pairOnAdd} onChange={event => setPairOnAdd(event.target.checked)} />
         Pair by code. Send directly when both devices are online.

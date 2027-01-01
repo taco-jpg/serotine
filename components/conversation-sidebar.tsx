@@ -80,7 +80,7 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
   const failed = !!conversation.sendError || !!conversation.heldForKeys?.length || (outgoing && last?.delivery === "failed")
   const author = !last || notice || conversation.kind === "self" ? "" : outgoing ? "You" : conversation.kind === "group" && !last.private ? (displayName?.(last.senderPubKey) || "").split(" ")[0] : ""
   const prefix = place ? `${author ? `${author} in ` : ""}${place}: ` : author ? `${author}: ` : ""
-  const empty = conversation.kind === "self" ? "Notes, links and files for yourself" : conversation.kind === "group" ? `${conversation.members.length} members` : "No messages yet"
+  const empty = conversation.kind === "self" ? "Notes, links and files for yourself" : conversation.kind === "group" ? `${conversation.members.length} member${conversation.members.length === 1 ? "" : "s"}` : "No messages yet"
   return <div className="chat-row" data-selected={selected || undefined} data-unread={conversation.unreadCount > 0 || undefined}>
     <Link href={href || conversationHref(conversation.id)} aria-current={selected ? "page" : undefined} className="chat-row-link">
       {avatar}
@@ -135,7 +135,7 @@ export function CommunityInboxActions({ community, archived, selected, onError, 
   const [open, setOpen] = useState(false)
   const locked = useRef(false)
   const trigger = useRef<HTMLButtonElement>(null)
-  usePressMenu(trigger, ".chat-row", () => setOpen(true))
+  const returnFocus = usePressMenu(trigger, ".chat-row", () => setOpen(true))
   async function run(action: () => Promise<unknown>, notice: string) {
     if (locked.current) return
     locked.current = true; setBusy(true); onError("")
@@ -145,7 +145,7 @@ export function CommunityInboxActions({ community, archived, selected, onError, 
   }
   return <DropdownMenu open={open} onOpenChange={setOpen}>
     <DropdownMenuTrigger asChild><button ref={trigger} type="button" className="chat-row-menu" aria-label={`Options for ${community.name}`} title="Community options" aria-busy={busy} disabled={busy || !api.ready}>{busy ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}</button></DropdownMenuTrigger>
-    <DropdownMenuContent align="end">
+    <DropdownMenuContent align="end" onCloseAutoFocus={returnFocus}>
       <DropdownMenuItem onSelect={() => void run(async () => { await api.archiveCommunity(community.id, !archived); if (!archived && selected) router.replace("/chat") }, archived ? "Community restored to your inbox." : "Community archived. Your membership and messages are saved.")}>{archived ? <ArchiveRestore /> : <Archive />}{archived ? "Restore to inbox" : "Archive community"}</DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuSub><DropdownMenuSubTrigger><Bell />Notifications</DropdownMenuSubTrigger><DropdownMenuSubContent><DropdownMenuRadioGroup value={community.notificationMode} onValueChange={mode => void run(() => api.setNotificationMode(community.id, mode as NotificationMode), "Community notifications updated.")}>

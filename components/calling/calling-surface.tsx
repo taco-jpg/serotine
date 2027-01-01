@@ -161,7 +161,7 @@ export function CallingSurface() {
             <Link className="call-name" href={`/chat/${snapshot.peer}`}>{peerLabel}</Link>
             <p role="status" aria-live={incoming ? "assertive" : "polite"}>{incoming ? `Incoming ${snapshot.mode === "video" ? "video" : "voice"} call` : <><span data-state={snapshot.phase}>{labels[snapshot.phase]}</span>{snapshot.connectedAt ? <><i> · </i>{duration}</> : null}</>}</p>
           </div>
-        </div> : <div className="call-who"><div><p>Calling</p></div></div>}
+        </div> : <div className="call-who" />}
         <div className="call-actions">
           {incoming && <>
             <CallControl label="Decline" tone="end" onClick={() => void run(() => engine.decline())}><PhoneOff /></CallControl>

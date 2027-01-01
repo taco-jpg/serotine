@@ -17,3 +17,14 @@ export function ignoreThisClick() {
   // Whatever is pressed next counts again.
   setTimeout(() => { window.addEventListener("pointerdown", done, true); window.addEventListener("keydown", done, true) })
 }
+
+/** After a button is replaced by another one in the same place, drops the second click of a double-click on it.
+ * A press anywhere else is meant, however quickly it comes. */
+export function ignoreDoubleClick(from: { clientX: number; clientY: number }, milliseconds: number) {
+  const stop = (event: MouseEvent) => {
+    if (!event.detail || Math.hypot(event.clientX - from.clientX, event.clientY - from.clientY) > 12) return
+    event.preventDefault(); event.stopPropagation()
+  }
+  window.addEventListener("click", stop, true)
+  setTimeout(() => window.removeEventListener("click", stop, true), milliseconds)
+}

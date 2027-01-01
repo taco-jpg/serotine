@@ -31,6 +31,9 @@ import { MessageActions, selectMessageText } from "@/components/chat/message-act
 import { bubbleKind, BubbleText, MessageMeta, refitText, ReplyQuote, SenderName } from "@/components/chat/message-parts"
 import { ToolMenu } from "@/components/chat/tool-menu"
 import { RichMessage } from "@/components/chat/rich-message"
+import { MessageRow } from "@/components/chat/message-row"
+import { growField } from "@/lib/field-height"
+import { inRun, messageHeights } from "@/lib/message-height"
 import { MessageFormattingPreview, MessageFormattingTools } from "@/components/chat/message-formatting"
 import type { FormattedInsertion } from "@/lib/composer-formatting"
 import { attachmentFileLimit, sendAttachment, stageAttachment, publishAttachment } from "@/lib/attachments"
@@ -96,6 +99,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const conversationId = params.pubkey
   const conversation = messaging.conversations.find(item => item.id === conversationId)
   const deliveryError = conversation?.sendError
+  const [dismissedIssue, setDismissedIssue] = useState<string | undefined>()
   const group = messaging.groups.find(item => item.id === conversationId)
   const isSelf = conversationId === myPub
   const isGroup = conversationId.startsWith("group:")
@@ -123,6 +127,10 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const displayName = useCallback((pub: string) => pub === myPub ? nickname || "You" : contactNames.get(pub) || messaging.getProfile(pub).displayName || shortAddress(pub), [myPub, nickname, contactNames, messaging])
   const displaySummary = (message: MessageRecord) => formatMentionText(messageSummary(message), message.private ? [] : message.mentions || [], displayName)
   const messages = useMemo(() => messaging.messages.filter(message => message.conversationId === conversationId), [messaging.messages, conversationId])
+  // Only the first list shown needs guesses; from then on the real heights are known.
+  const firstHeights = useRef<{ of: string; heights: number[] }>(undefined)
+  if (messages.length && firstHeights.current?.of !== `${myPub}:${conversationId}`) firstHeights.current = { of: `${myPub}:${conversationId}`, heights: messageHeights(messages, { width: window.innerWidth, group: isGroup, owner: myPub }) }
+  const heights = firstHeights.current?.heights
   const byId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
   const today = useToday()
   const pinned = useMemo(() => messages.filter(message => message.pinned && !message.private), [messages])
@@ -284,7 +292,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     node.addEventListener("beforeinput", beforeInput)
     return () => node.removeEventListener("beforeinput", beforeInput)
   }, [myPub, conversationId, privateMode])
-  useEffect(() => () => { clearTimeout(copyTimer.current); clearTimeout(highlightTimer.current) }, [])
+  useEffect(() => () => { clearTimeout(copyTimer.current); clearTimeout(highlightTimer.current); clearTimeout(jumpTimer.current) }, [])
   useEffect(() => {
     setToolsOpen(false)
     const scope = {}
@@ -304,10 +312,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     if (editing && (!byId.has(editing.id) || byId.get(editing.id)?.private)) setEditing(null)
     if (deleteTarget && !byId.has(deleteTarget.id)) setDeleteTarget(null)
   }, [byId, replyTo, editing, deleteTarget])
-  useEffect(() => {
-    const node = input.current
-    if (node) { node.style.height = "auto"; node.style.height = Math.min(node.scrollHeight, 176) + "px" }
-  }, [content, ready])
+  useEffect(() => growField(input.current), [content, ready])
   const acknowledgeVisible = useCallback(() => {
     if (ready && !request && document.visibilityState === "visible" && document.hasFocus() && nearBottom.current && !window.location.hash) {
       void markRead(conversationId).catch(cause => setSendError(errorText(cause)))
@@ -336,27 +341,49 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   useEffect(() => {
     if (!scroller || typeof ResizeObserver === "undefined") return
     let height = scroller.clientHeight, width = scroller.clientWidth
+    // Text wraps anew at another width. Whoever is reading further up keeps the message they were reading.
+    let reading: { id: string; top: number } | undefined, noting = 0, holding = 0
+    const note = () => {
+      noting = 0
+      if (holding || scroller.clientWidth !== width) return
+      const edge = scroller.getBoundingClientRect().top
+      for (const row of scroller.querySelectorAll<HTMLElement>(".message[id]")) { const box = row.getBoundingClientRect(); if (box.bottom > edge) { reading = { id: row.id, top: box.top - edge }; return } }
+    }
+    const keep = (place: { id: string; top: number }) => {
+      cancelAnimationFrame(holding)
+      let frames = 12
+      const hold = () => {
+        const row = document.getElementById(place.id)
+        if (row) { const off = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - place.top; if (Math.abs(off) > 1) scroller.scrollTop += off }
+        holding = --frames > 0 ? requestAnimationFrame(hold) : 0
+      }
+      hold()
+    }
     const observer = new ResizeObserver(() => {
       const next = scroller.clientHeight
-      if (scroller.clientWidth !== width) { width = scroller.clientWidth; refitText() }
+      const reflowed = scroller.clientWidth !== width
+      if (reflowed) { width = scroller.clientWidth; refitText() }
       const settled = () => (nearBottom.current || pinnedToEnd.current) && performance.now() > jumpingUntil.current
       // Let Virtuoso re-measure rows that reflowed at the new size before settling on the end.
       if (next !== height && settled()) {
         scroller.scrollTop = scroller.scrollHeight
         requestAnimationFrame(() => requestAnimationFrame(() => { if (settled()) scroller.scrollTop = scroller.scrollHeight }))
-      }
+      } else if (reflowed && reading && performance.now() > jumpingUntil.current) keep(reading)
       height = next
     })
     observer.observe(scroller)
     // Only a person leaves the end of the list. Virtuoso replacing estimated row
     // heights with measured ones also moves scrollTop; that must not unpin it.
     let gestureUntil = 0, dragging = false
-    const gesture = () => { gestureUntil = performance.now() + 400 }
-    const wheel = (event: WheelEvent) => { if (event.deltaY < 0) gesture() }
+    const gesture = () => { jumpTarget.current = ""; gestureUntil = performance.now() + 400; cancelAnimationFrame(holding); holding = 0 }
+    const wheel = (event: WheelEvent) => { jumpTarget.current = ""; if (event.deltaY < 0) gesture() }
     const key = (event: KeyboardEvent) => { if (["ArrowUp", "PageUp", "Home", " "].includes(event.key)) gesture() }
     const press = (event: PointerEvent) => { if (event.target === scroller) dragging = true }
     const release = () => { dragging = false }
+    // Tabbing to an older message scrolls it into view, which is leaving the end on purpose too.
+    const focusMoved = (event: FocusEvent) => { if (event.target instanceof Element && event.target.matches(":focus-visible")) gesture() }
     const trackPin = () => {
+      if (!noting) noting = window.setTimeout(note, 120)
       if (performance.now() < jumpingUntil.current) return
       const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 4
       if (atEnd) pinnedToEnd.current = true
@@ -367,12 +394,13 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     scroller.addEventListener("wheel", wheel, { passive: true })
     scroller.addEventListener("touchmove", gesture, { passive: true })
     scroller.addEventListener("keydown", key)
+    scroller.addEventListener("focusin", focusMoved)
     scroller.addEventListener("pointerdown", press)
     window.addEventListener("pointerup", release)
     return () => {
-      observer.disconnect()
+      observer.disconnect(); clearTimeout(noting); cancelAnimationFrame(holding)
       scroller.removeEventListener("scroll", trackPin); scroller.removeEventListener("wheel", wheel); scroller.removeEventListener("touchmove", gesture)
-      scroller.removeEventListener("keydown", key); scroller.removeEventListener("pointerdown", press); window.removeEventListener("pointerup", release)
+      scroller.removeEventListener("focusin", focusMoved); scroller.removeEventListener("keydown", key); scroller.removeEventListener("pointerdown", press); window.removeEventListener("pointerup", release)
     }
   }, [scroller])
   if (ready && openedWith.current?.key !== `${myPub}:${conversationId}`) openedWith.current = { key: `${myPub}:${conversationId}`, ids: new Set(messages.map(message => message.id)) }
@@ -385,14 +413,32 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   // that jump, from running again and pulling the reader back to a message they have left.
   const currentMessages = useRef(messages)
   currentMessages.current = messages
-  const visitedHash = useRef("")
+  const visitedHash = useRef(""), jumpTarget = useRef(""), jumpTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const jumpToMessage = useCallback((id: string) => {
     const index = currentMessages.current.findIndex(item => item.id === id)
     if (index < 0) return false
     nearBottom.current = false; pinnedToEnd.current = false; setAwayFromBottom(true)
     jumpingUntil.current = performance.now() + 900
     // Long smooth scrolls through a virtual list re-measure rows mid-flight and jitter.
-    messagesList.current?.scrollToIndex({ index, align: "center", behavior: nearbyIndex(index) ? "smooth" : "auto" })
+    const near = nearbyIndex(index)
+    messagesList.current?.scrollToIndex({ index, align: "center", behavior: near ? "smooth" : "auto" })
+    // A chat that is still opening settles on its end and can pull the list back. Go again until it stays.
+    jumpTarget.current = id
+    const settle = (tries: number, wait = 260) => {
+      clearTimeout(jumpTimer.current)
+      jumpTimer.current = setTimeout(() => {
+        const view = messagesViewport.current, row = document.getElementById(`message-${id}`)
+        if (jumpTarget.current !== id || !view) return
+        const box = row?.getBoundingClientRect(), frame = view.getBoundingClientRect()
+        if (box && box.bottom > frame.top && box.top < frame.bottom) { if (tries > 3) settle(3); return }
+        const at = currentMessages.current.findIndex(item => item.id === id)
+        if (at < 0 || !tries) return
+        jumpingUntil.current = performance.now() + 900
+        messagesList.current?.scrollToIndex({ index: at, align: "center", behavior: "auto" })
+        settle(tries - 1)
+      }, wait)
+    }
+    settle(6, near ? 900 : 260)
     clearTimeout(highlightTimer.current); setHighlightedId(id)
     highlightTimer.current = setTimeout(() => setHighlightedId(""), 4000)
     return true
@@ -428,7 +474,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     return () => window.removeEventListener("keydown", key)
   }, [selecting])
   const jumpToLatest = () => {
-    setQuery(""); nearBottom.current = true; jumpingUntil.current = 0; setAwayFromBottom(false); setUnseen(0)
+    nearBottom.current = true; jumpTarget.current = ""; jumpingUntil.current = 0; setAwayFromBottom(false); setUnseen(0)
     if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search)
     // A distant jump lands instantly and stays pinned while rows settle; a short one glides and pins on arrival.
     const smooth = nearbyIndex(messages.length - 1)
@@ -541,7 +587,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       : unavailableGroup ? "Group history unavailable"
       : closedGroup ? "Closed group · Encrypted"
       : leftGroup ? "Left group · Encrypted"
-      : `${activeMembers.length} members · Encrypted`
+      : `${activeMembers.length} member${activeMembers.length === 1 ? "" : "s"} · Encrypted`
     : privateMode ? `Private · ${privateDurationLabel(privateTtlSeconds)} timer`
     : "End-to-end encrypted"
 
@@ -577,8 +623,8 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     {canCall && <DirectDelivery key={conversationId} messaging={messaging} conversationId={conversationId} privateMode={privateMode} open={deliveryOpen} onOpenChange={setDeliveryOpen} />}
     {privateMode && <div className="thread-bar"><Timer aria-hidden="true" /><p>{privateSendingPaused ? "Private sending is paused until both people have compatible Private Chat enabled. Existing timers continue." : `New text messages disappear ${privateDurationLabel(privateTtlSeconds)} after sending. Copies may remain with the recipient.`}</p><Button variant="ghost" size="sm" disabled={!usable || sending} onClick={() => setPrivateOpen(true)}>Change</Button></div>}
     {selectedMessages !== null && <MessageSelectionToolbar source={{ conversationId }} messages={messages} selected={selectedMessages} onCancel={() => setSelectedMessages(null)} />}
-    {searchOpen && <div role="search" aria-label="Search saved messages" className="thread-search">
-      <div className="search-field"><Search aria-hidden="true" /><input ref={searchInput} type="text" enterKeyHint="search" aria-label="Search messages" placeholder="Search this conversation" value={query} onChange={event => { setQuery(event.target.value); setMatchIndex(0) }} onKeyDown={event => { if (event.nativeEvent.isComposing) return; if (event.key === "Escape") closeSearch(); else if (event.key === "Enter") { event.preventDefault(); moveMatch(event.shiftKey ? -1 : 1) } }} /></div>
+    {searchOpen && <div role="search" aria-label="Search saved messages" className="thread-search" onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented && !event.nativeEvent.isComposing) closeSearch() }}>
+      <div className="search-field"><Search aria-hidden="true" /><input ref={searchInput} type="text" enterKeyHint="search" aria-label="Search messages" placeholder="Search this conversation" value={query} onChange={event => { setQuery(event.target.value); setMatchIndex(0) }} onKeyDown={event => { if (event.nativeEvent.isComposing) return; if (event.key === "Enter") { event.preventDefault(); moveMatch(event.shiftKey ? -1 : 1) } }} /></div>
       <span role="status" data-idle={!searchTerm || undefined}>{searchTerm ? matches.length ? `${selectedIndex + 1} of ${matches.length}` : "No matches" : "Private messages excluded"}</span>
       <button type="button" className="thread-action" aria-label="Previous match" title="Previous match" disabled={!matches.length} onClick={() => moveMatch(-1)}><ChevronUp /></button>
       <button type="button" className="thread-action" aria-label="Next match" title="Next match" disabled={!matches.length} onClick={() => moveMatch(1)}><ChevronDown /></button>
@@ -586,21 +632,20 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     </div>}
     {error && <div className="thread-alert" data-sync=""><p role="alert">{error}</p><Button type="button" size="sm" variant="outline" disabled={sending || actionBusy} onClick={() => void act(() => messaging.sync())}><RotateCw /><span>Reconnect<span className="max-md:sr-only"> inbox</span></span></Button></div>}
     {keyHolds && <KeyHoldAlert key={`${myPub}:${conversationId}`} peer={conversationId} ids={keyHolds} disabled={sending || actionBusy} />}
-    {deliveryError && <div role="alert" className="thread-alert"><p><strong>Delivery issue in this conversation</strong><span>{deliveryError}</span></p></div>}
+    {deliveryError && deliveryError !== dismissedIssue && <div className="thread-alert"><p role="alert"><strong>Delivery issue in this conversation</strong><span>{deliveryError}</span></p><button type="button" className="thread-action" aria-label="Dismiss delivery issue" title="Dismiss" onClick={() => setDismissedIssue(deliveryError)}><X /></button></div>}
     {sendError && sendError !== deliveryError && sendError !== error && <div className="thread-alert"><p role="alert">{sendError}</p><button type="button" className="thread-action" aria-label="Dismiss conversation error" onClick={() => setSendError("")}><X /></button></div>}
     <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
     <div className="thread-scroll">
     {status !== "online" && !error && <div role="status" className="thread-pill" data-status={status}><span>{status === "connecting" ? <Loader2 className="animate-spin" /> : <i aria-hidden="true" />}{statusLabel}</span></div>}
-    <Virtuoso key={`${myPub}:${conversationId}`} ref={messagesList} data={messages} context={listContext} components={listComponents} computeItemKey={(_, message) => message.id} role="region" aria-label="Conversation messages" tabIndex={0} className="thread-list" style={{ minHeight: 0 }} alignToBottom initialTopMostItemIndex={messages.length ? lastItem : undefined} followOutput={followOutput} increaseViewportBy={listOverscan} rangeChanged={range => { visibleRange.current = range }} totalListHeightChanged={() => { if (pinnedToEnd.current && scroller) scroller.scrollTop = scroller.scrollHeight }} atBottomThreshold={120} atBottomStateChange={atBottom => { const wasNearBottom = nearBottom.current; nearBottom.current = atBottom; setAwayFromBottom(!atBottom); if (atBottom) { setUnseen(0); if (!wasNearBottom) acknowledgeVisible() } }} scrollerRef={node => { const element = node instanceof HTMLElement ? node : null; messagesViewport.current = element as HTMLDivElement | null; if (element) { element.style.overflowX = "hidden"; element.style.overflowAnchor = "none" } setScroller(element) }} itemContent={(index, message) => {
+    <Virtuoso key={`${myPub}:${conversationId}`} ref={messagesList} data={messages} context={listContext} components={listComponents} computeItemKey={(_, message) => message.id} role="region" aria-label="Conversation messages" tabIndex={0} className="thread-list" style={{ minHeight: 0 }} alignToBottom heightEstimates={heights} initialTopMostItemIndex={messages.length ? lastItem : undefined} followOutput={followOutput} increaseViewportBy={listOverscan} rangeChanged={range => { visibleRange.current = range }} totalListHeightChanged={() => { if (pinnedToEnd.current && scroller) scroller.scrollTop = scroller.scrollHeight }} atBottomThreshold={120} atBottomStateChange={atBottom => { const wasNearBottom = nearBottom.current; nearBottom.current = atBottom; setAwayFromBottom(!atBottom); if (atBottom) { setUnseen(0); if (!wasNearBottom) acknowledgeVisible() } }} scrollerRef={node => { const element = node instanceof HTMLElement ? node : null; messagesViewport.current = element as HTMLDivElement | null; if (element) { element.style.overflowX = "hidden"; element.style.overflowAnchor = "none" } setScroller(element) }} itemContent={(index, message) => <MessageRow shows={[
+          message, messages[index - 1], messages[index + 1], message.replyTo && byId.get(message.replyTo), messaging, identity, myPub, displayName, today, privateMode, directOnly, isSelf, isGroup,
+          usable, ready, sending, deleting, actionBusy, searchTerm, activeMatch === message.id || highlightedId === message.id, copiedMessage === message.id, retrying === message.id,
+          selectedMessages?.includes(message.id), selectedMessages && selectedMessages.length >= MAX_SHARED_MESSAGES, message.delivery === "failed" && (deliveryError || sendError),
+        ]}>{() => {
           const mine = message.senderPubKey === myPub
           const time = messageTime(message.timestamp)
           const previousDay = index ? messageTime(messages[index - 1].timestamp).dayKey : ""
           const quoted = !message.private && message.replyTo ? byId.get(message.replyTo) : undefined
-          const inRun = (first: MessageRecord | undefined, second: MessageRecord | undefined) => !!first && !!second
-            && first.senderPubKey === second.senderPubKey && !first.private && !second.private
-            && !second.replyTo && first.delivery !== "failed" && second.delivery !== "failed"
-            && second.timestamp >= first.timestamp && second.timestamp - first.timestamp < 5 * 60_000
-            && messageTime(first.timestamp).dayKey === messageTime(second.timestamp).dayKey
           const continuesRun = inRun(messages[index - 1], message)
           const next = messages[index + 1]
           const continuesNext = inRun(message, next)
@@ -622,7 +667,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
                 {!message.private && message.replyTo && <ReplyQuote name={quoted ? displayName(quoted.senderPubKey) : ""} text={quoted ? displaySummary(quoted) : ""} available={!!quoted} onJump={() => { if (quoted) jumpToMessage(quoted.id) }} />}
                 {!message.private && message.attachment && attachmentView(message)}
                 {message.private ? <SecretMessage content={message.content} expiresAt={message.expiresAt || 0} secret={message.secret} /> : message.shared ? <SharedMessageBundle bundle={message.shared} /> : null}
-                {!message.private && message.poll && <PollCard question={message.poll.question} options={message.poll.options.map((text, i) => ({ id: String(i), text }))} votes={Object.fromEntries(Object.entries(message.poll.votes).map(([pub, option]) => [pub, String(option)]))} myPub={myPub} disabled={!usable} onVote={option => messaging.vote(conversationId, message.id, Number(option))} />}
+                {!message.private && message.poll && <PollCard question={message.poll.question} options={message.poll.options.map((text, i) => ({ id: String(i), text }))} votes={Object.fromEntries(Object.entries(message.poll.votes).map(([pub, option]) => [pub, String(option)]))} myPub={myPub} disabled={!usable || directOnly} onVote={option => messaging.vote(conversationId, message.id, Number(option))} />}
                 {!!message.mentions?.length && !message.private && <p className={loose.length ? "bubble-note" : "sr-only"}>Mentioned: {message.mentions.map(displayName).join(", ")}</p>}
                 {!message.private && !message.shared && !message.poll && message.content
                   ? <BubbleText content={[message.content, searchTerm, !!showMetadata, message.delivery, message.pinned, message.editedAt].join("\n")}><RichMessage text={message.content} highlight={searchTerm} mentions={message.mentions} displayName={displayName} />{meta}</BubbleText> : meta}
@@ -641,10 +686,10 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
                 <DropdownMenuItem variant="destructive" disabled={!ready || sending || deleting} onSelect={() => { afterMessageMenuClose.current = () => { deleteMessageMenu.current = messageNodes.current.get(message.id)?.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]') ?? null; setDeleteError(""); setDeleteTarget(message) } }}><Trash2 />Delete for me…</DropdownMenuItem>
               </MessageActions>
             </div>
-            {mine && !isSelf && message.delivery === "failed" && <button type="button" disabled={sending || !ready} title={message.error} className="message-retry" onClick={() => void retryFailed([message])}><RotateCw className={retrying === message.id ? "animate-spin" : ""} />{retrying === message.id ? "Retrying" : "Failed · Retry"}</button>}
+            {mine && message.delivery === "failed" && <button type="button" disabled={sending || !ready} title={message.error} className="message-retry" onClick={() => void retryFailed([message])}><RotateCw className={retrying === message.id ? "animate-spin" : ""} />{retrying === message.id ? "Retrying" : "Failed · Retry"}</button>}
             {mine && message.delivery === "failed" && message.error && message.error !== deliveryError && message.error !== sendError && <p className="message-error">{message.error}</p>}
           </div>
-        }
+        }}</MessageRow>
     } />
     {(awayFromBottom || unseen > 0) && <button type="button" className="thread-jump" title="Jump to latest" onClick={jumpToLatest}><ArrowDown />{unseen > 0 && <span aria-hidden="true" className="count-badge">{unseen > 99 ? "99+" : unseen}</span>}<span className="sr-only" aria-live="polite">{unseen ? `${unseen} new message${unseen === 1 ? "" : "s"}` : "Jump to latest"}</span></button>}
     </div>
@@ -653,7 +698,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       {ready && unavailableGroup && <p className="composer-note">This group has no saved conversation on this device. A new group message may make it available again.</p>}
       {leftGroup && <p className="composer-note">{closedGroup ? "This group is closed. Saved messages are still available." : "You are no longer a member of this group. Your saved conversation is still available."}</p>}
       {membershipUpdating && <p className="composer-note">Updating group membership before sending more messages…</p>}
-      {request && !blocked && <div className="composer-card"><p>{isGroup ? conversation?.invitation ? `Invitation from ${displayName(conversation.invitation.invitation.admin)} · ${conversation.invitation.memberCount} current members. You receive no group messages until you accept.` : "Ask the administrator for a fresh invitation to join this group." : "This person is not in your accepted conversations."} Accept to reply.</p><div className="composer-card-actions"><Button disabled={actionBusy || (isGroup && !conversation?.invitation) || conversation?.invitationStatus === "joining"} onClick={() => void act(async () => { await messaging.acceptRequest(conversationId); if (!isGroup) await messaging.setProfileSharing(conversationId, requestSharing) })}>{conversation?.invitationStatus === "joining" ? "Waiting for administrator…" : "Accept"}</Button>{conversation?.invitation && conversation.invitationStatus !== "joining" && <Button variant="outline" disabled={actionBusy} onClick={() => void act(() => messaging.declineGroupInvitation(conversationId))}>Decline</Button>}{!isGroup && <Button variant="outline" disabled={actionBusy} onClick={() => void act(() => messaging.blockContact(conversationId))}>Block</Button>}</div>{!isGroup && <div className="composer-card-sharing"><ProfileSharingFields owner={myPub} values={messaging.profile.values} selected={requestSharing} onChange={setRequestSharing} disabled={actionBusy} /></div>}</div>}
+      {request && !blocked && <div className="composer-card"><p>{isGroup ? conversation?.invitation ? `Invitation from ${displayName(conversation.invitation.invitation.admin)} · ${conversation.invitation.memberCount} current member${conversation.invitation.memberCount === 1 ? "" : "s"}. You receive no group messages until you accept.` : "Ask the administrator for a fresh invitation to join this group." : "This person is not in your accepted conversations."} Accept to reply.</p><div className="composer-card-actions"><Button disabled={actionBusy || (isGroup && !conversation?.invitation) || conversation?.invitationStatus === "joining"} onClick={() => void act(async () => { await messaging.acceptRequest(conversationId); if (!isGroup) await messaging.setProfileSharing(conversationId, requestSharing) })}>{conversation?.invitationStatus === "joining" ? "Waiting for administrator…" : "Accept"}</Button>{conversation?.invitation && conversation.invitationStatus !== "joining" && <Button variant="outline" disabled={actionBusy} onClick={() => void act(() => messaging.declineGroupInvitation(conversationId))}>Decline</Button>}{!isGroup && <Button variant="outline" disabled={actionBusy} onClick={() => void act(() => messaging.blockContact(conversationId))}>Block</Button>}</div>{!isGroup && <div className="composer-card-sharing"><ProfileSharingFields owner={myPub} values={messaging.profile.values} selected={requestSharing} onChange={setRequestSharing} disabled={actionBusy} /></div>}</div>}
       {blocked && <div className="composer-card"><p>{isGroup ? "This group’s administrator is blocked." : "This person is blocked."}</p><Button variant="outline" disabled={actionBusy || (isGroup && !group)} onClick={() => void act(() => messaging.blockContact(isGroup ? group!.admin : conversationId, false))}>Unblock</Button></div>}
       {(unconfirmed.length > 1 || batchProgress) && <div className="composer-note text-destructive"><span role="status">{batchProgress ? `Retrying ${batchProgress.current} of ${batchProgress.total}…` : `${unconfirmed.length} messages need another attempt.`}</span><Button type="button" size="sm" variant="ghost" disabled={!ready || sending} onClick={() => void retryFailed(unconfirmed, true)}><RotateCw className={batchProgress ? "animate-spin" : ""} />{batchProgress ? "Retrying…" : "Retry failed messages"}</Button></div>}
         <form aria-label="Message composer" onSubmit={event => { event.preventDefault(); if (event.target === event.currentTarget) void submit() }}>
@@ -695,7 +740,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
             setMentionIndex(next); document.getElementById(`message-mention-${next}`)?.focus()
           }
         }} className="mention-list">
-          {mentionCandidates.map((pub, index) => <button type="button" role="option" id={`message-mention-${index}`} aria-selected={index === selectedMentionIndex} key={pub} onPointerDown={event => event.preventDefault()} onClick={() => chooseMention(pub)} ><IdentityIcon pubKey={pub} name={displayName(pub)} size={28} /><span>@{displayName(pub)}</span><span>{shortAddress(pub)}</span></button>)}
+          {mentionCandidates.map((pub, index) => <button type="button" role="option" id={`message-mention-${index}`} aria-selected={index === selectedMentionIndex} key={pub} onPointerDown={event => event.preventDefault()} onClick={() => chooseMention(pub)} ><IdentityIcon pubKey={pub} name={displayName(pub)} size={28} /><span>@{displayName(pub)}</span>{displayName(pub) !== shortAddress(pub) && <span>{shortAddress(pub)}</span>}</button>)}
           {!mentionCandidates.length && <p>{mentionQuery?.query ? "No matching members." : "Everyone is already mentioned."}</p>}
         </div>}
         {!privateMode && <MessageFormattingPreview content={content} />}
@@ -713,7 +758,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       jumpToLatest()
     }} />}
     <PollCreator open={!privateMode && pollOpen} onOpenChange={setPollOpen} onCreate={async (question, options) => { await messaging.createPoll(conversationId, question, options); jumpToLatest() }} />
-    <EditMessageDialog message={editing} onClose={() => setEditing(null)} onSave={(id, value) => messaging.editMessage(conversationId, id, value)} />
+    <EditMessageDialog message={editing} displayName={displayName} onClose={() => setEditing(null)} onSave={(id, value) => messaging.editMessage(conversationId, id, value)} />
     <Dialog open={!!deleteTarget} onOpenChange={open => { if (!open && !deleting) setDeleteTarget(null) }}>
       <DialogContent onOpenAutoFocus={event => { event.preventDefault(); cancelDelete.current?.focus() }} onCloseAutoFocus={event => {
         event.preventDefault()

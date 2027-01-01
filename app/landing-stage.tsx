@@ -133,7 +133,8 @@ export function Opening({ children }: { children: ReactNode }) {
       if (index < DEFAULT_SEAL_TEXT.length) queue.push(setTimeout(type, DEFAULT_SEAL_TEXT[index - 1] === "." ? 420 : 46))
       else queue.push(setTimeout(() => { if (!touched.current) start.current(DEFAULT_SEAL_TEXT) }, 700))
     }
-    queue.push(setTimeout(type, 500))
+    setText("")
+    queue.push(setTimeout(type, 300))
     return () => queue.forEach(clearTimeout)
   }, [])
 
@@ -142,15 +143,15 @@ export function Opening({ children }: { children: ReactNode }) {
     <span data-sun className={styles.sun} aria-hidden="true" />
     <div className={styles.words}>{children}</div>
     <div className={styles.ground}>
-      <form data-stands="draft" data-state={state} data-seal className={styles.draft} onSubmit={event => { event.preventDefault(); begin(); submit(text) }}>
+      <form data-stands="draft" data-state={state} data-seal className={styles.draft} onSubmit={event => { event.preventDefault(); begin(); submit(text); if (event.currentTarget.contains(document.activeElement)) field.current?.focus() }}>
         <label htmlFor={id} className="sr-only">Your message to Mara</label>
         <div className={styles.grow} data-words={`${text || "Say something"} `}>
-          <textarea ref={field} id={id} name="seal-note" rows={1} value={text} readOnly={!hydrated} maxLength={MAX_SEAL_INPUT} placeholder="Say something" autoComplete="off" spellCheck={false} data-seal-input
+          <textarea ref={field} id={id} data-waiting={!hydrated || undefined} name="seal-note" rows={1} value={text} readOnly={!hydrated} maxLength={MAX_SEAL_INPUT} placeholder="Say something" autoComplete="off" spellCheck={false} data-seal-input
             onFocus={event => { begin(); event.currentTarget.select() }}
             onChange={event => { begin(); setText(event.target.value.replaceAll("\n", " ")); setState("draft") }}
             onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); submit(text) } }} />
         </div>
-        {state === "draft" ? <button type="submit" aria-label="Send to Mara" title="Send" disabled={!hydrated || !text.trim()} className={styles.send}><ArrowUp /></button>
+        {state === "draft" ? <button type="submit" aria-label="Send to Mara" title="Send" disabled={!hydrated || !text.trim()} className={styles.send} onMouseDown={event => event.preventDefault()}><ArrowUp /></button>
           : <span className={styles.ticks} data-read={state === "read" || undefined}><Ticks double={state === "read"} /><span className="sr-only">{state === "read" ? "Read" : "Sent"}</span></span>}
       </form>
       <div className={styles.friend}>

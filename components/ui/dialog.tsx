@@ -49,7 +49,12 @@ function DialogOverlay({
 
 /** Notes what had the focus while the dialog was being opened, before anything inside takes it. */
 function RememberFocus({ target }: { target: React.RefObject<Element | null> }) {
-  const [from] = React.useState(() => typeof document === 'undefined' ? null : document.activeElement)
+  const [from] = React.useState(() => {
+    if (typeof document === 'undefined') return null
+    // A menu item is gone by the time the dialog closes; the button that opened the menu is not.
+    const menu = document.activeElement?.closest('[role="menu"][aria-labelledby]')
+    return menu ? document.getElementById(menu.getAttribute('aria-labelledby')!) : document.activeElement
+  })
   React.useLayoutEffect(() => { target.current = from }, [from, target])
   return null
 }

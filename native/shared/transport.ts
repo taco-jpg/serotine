@@ -51,7 +51,10 @@ async function bodyBytes(body?: BodyInit | null): Promise<Uint8Array | undefined
 export function apiFetch(path: string, init: RequestInit = {}, beforeNativeRequest?: () => void): Promise<Response> {
   if (PEER_ONLY) return Promise.reject(new Error("This static edition has no relay API."))
   const bridge = getNativeBridge()
-  if (!bridge) return fetch(path, init)
+  // Browsers only say "Failed to fetch" here, which tells nobody what to do.
+  if (!bridge) return fetch(path, init).catch(cause => {
+    throw cause instanceof TypeError ? new TypeError("Serotine could not be reached. Check your connection and try again.", { cause }) : cause
+  })
   return nativeFetch(bridge, path, init, beforeNativeRequest)
 }
 

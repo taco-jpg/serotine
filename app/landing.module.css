@@ -70,6 +70,9 @@
 .grow::after { content: attr(data-words); visibility: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .grow::after, .grow textarea { grid-area: 1 / 1; min-width: 2em; padding: 6px 0 8px; }
 .grow textarea { width: 100%; height: 100%; margin: 0; border: 0; overflow: hidden; resize: none; background: none; color: inherit; font: inherit; letter-spacing: inherit; overflow-wrap: anywhere; outline: none !important; caret-color: var(--wall); }
+/* The page writes this sentence itself once it can run; without scripts it is simply there a moment later. */
+@media (prefers-reduced-motion: no-preference) { .grow textarea[data-waiting] { animation: unwritten 2.5s step-end; } }
+@keyframes unwritten { from { opacity: 0; } }
 .grow textarea::placeholder { color: inherit; opacity: .55; }
 .grow textarea::selection { background: color-mix(in oklab, var(--figure-ink) 22%, transparent); }
 .send, .ticks { display: grid; flex: none; place-items: center; width: 48px; min-width: 0; height: 48px; min-height: 0; border-radius: 50%; }

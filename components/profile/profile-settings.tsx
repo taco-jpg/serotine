@@ -36,13 +36,24 @@ export function ProfileViewDialog({ peer, onClose }: { peer: string; onClose: ()
   return <Dialog open onOpenChange={open => { if (!open) onClose() }}><DialogContent><DialogHeader><DialogTitle>Profile</DialogTitle><DialogDescription>Only the fields shared with you appear here.</DialogDescription></DialogHeader><ProfileCard pubKey={peer} values={messaging.getProfile(peer)} fallbackName={messaging.contacts.find(contact => contact.pub === peer)?.alias} /><details className="more"><summary>Verify full address</summary><p className="code">{peer}</p></details></DialogContent></Dialog>
 }
 
+/** Spaces alone are not a name, a status or a description. */
+function tidy(values: ProfileValues): ProfileValues {
+  const next = { ...values }
+  for (const key of ["displayName", "status", "bio"] as const) { const text = next[key]?.trim(); if (text) next[key] = text; else delete next[key] }
+  return next
+}
+
 export function ProfileEditor({ onClose }: { onClose: () => void }) {
   const messaging = useMessaging(), owner = messaging.identity?.publicKey || ""
   const [values, setValues] = useState<ProfileValues>(() => structuredClone(messaging.profile.values))
   const [busy, setBusy] = useState(false), [error, setError] = useState("")
   const [autoplay, setAutoplay] = useState(() => { try { return localStorage.getItem("serotine.profile-animation") !== "off" } catch { return false } })
+  const [leaving, setLeaving] = useState(false)
+  // Both colours are always saved together. Picking only an accent keeps the card as it looks here.
+  const [plain] = useState(() => document.documentElement.classList.contains("dark") ? "#18181b" : "#f4f4f5")
+  const dismiss = () => { if (leaving || JSON.stringify(values) === JSON.stringify(messaging.profile.values)) onClose(); else setLeaving(true) }
   const update = <K extends keyof ProfileValues>(key: K, value?: ProfileValues[K]) => setValues(prior => { const next = { ...prior }; if (value === undefined || value === "") delete next[key]; else next[key] = value; return next })
-  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}><DialogContent className="dialog-wide max-h-[90dvh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>Edit profile</DialogTitle><DialogDescription>Every field stays private until you choose friends and fields to share.</DialogDescription></DialogHeader>
+  return <Dialog open onOpenChange={open => { if (!open && !busy) dismiss() }}><DialogContent className="dialog-wide max-h-[90dvh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>Edit profile</DialogTitle><DialogDescription>Every field stays private until you choose friends and fields to share.</DialogDescription></DialogHeader>
     <div className="profile-form">
       <div className="stack content-start">
         <div>{(["avatar", "banner"] as const).map(field => <div key={field}>
@@ -57,12 +68,12 @@ export function ProfileEditor({ onClose }: { onClose: () => void }) {
         <label className="field"><span>Display name</span><Input maxLength={60} value={values.displayName || ""} disabled={busy} onChange={event => update("displayName", event.target.value)} /></label>
         <label className="field"><span>Status</span><Input maxLength={100} value={values.status || ""} placeholder="Text or emoji; not online presence" disabled={busy} onChange={event => update("status", event.target.value)} /></label>
         <label className="field"><span>About me</span><Textarea maxLength={500} value={values.bio || ""} disabled={busy} onChange={event => update("bio", event.target.value)} /></label>
-        <div className="setting !min-h-9 flex-wrap">{(["accent", "background"] as const).map(color => <label key={color} className="flex !flex-none cursor-pointer items-center gap-2.5 capitalize"><input aria-label={`Profile ${color} color`} type="color" value={values.colors?.[color] || (color === "accent" ? "#1d4ed8" : "#18181b")} disabled={busy} onChange={event => update("colors", { accent: values.colors?.accent || "#1d4ed8", background: values.colors?.background || "#18181b", [color]: event.target.value })} />{color}</label>)}{values.colors && <Button variant="ghost" size="sm" className="-my-1 ml-auto" onClick={() => update("colors")}>Remove colors</Button>}</div>
+        <div className="setting !min-h-9 flex-wrap">{(["accent", "background"] as const).map(color => <label key={color} className="flex !flex-none cursor-pointer items-center gap-2.5 capitalize"><input aria-label={`Profile ${color} color`} type="color" value={values.colors?.[color] || (color === "accent" ? "#1d4ed8" : plain)} disabled={busy} onChange={event => update("colors", { accent: values.colors?.accent || "#1d4ed8", background: values.colors?.background || plain, [color]: event.target.value })} />{color}</label>)}{values.colors && <Button variant="ghost" size="sm" className="-my-1 ml-auto" onClick={() => update("colors")}>Remove colors</Button>}</div>
       </div>
       <div className="set content-start">
         <ProfileCard values={values} pubKey={owner} />
         <p className="help">Changes reach only friends who already have permission for those fields. Local contact nicknames stay separate.</p>
         <label className="setting"><span>Play profile animations<small>Reduced-motion preferences always take priority.</small></span><input type="checkbox" className="switch" checked={autoplay} onChange={event => { const enabled = event.target.checked; try { localStorage.setItem("serotine.profile-animation", enabled ? "on" : "off"); setAutoplay(enabled); window.dispatchEvent(new Event("serotine:profile-animation")) } catch { setError("Animation preference could not be saved.") } }} /></label>
       </div>
-    </div>{error && <p role="alert">{error}</p>}<DialogFooter><Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button><Button disabled={busy} onClick={async () => { setBusy(true); setError(""); try { await messaging.saveProfile(values); onClose() } catch (cause) { setError(cause instanceof Error ? cause.message : "Your profile could not be saved.") } finally { setBusy(false) } }}>{busy && <Loader2 className="size-4 animate-spin" />}Save profile</Button></DialogFooter></DialogContent></Dialog>
+    </div>{error && <p role="alert">{error}</p>}{leaving && <p role="alert">Your changes are not saved yet.</p>}<DialogFooter>{leaving ? <Button variant="secondary" onClick={onClose}>Discard changes</Button> : <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>}<Button disabled={busy} onClick={async () => { setBusy(true); setError(""); setLeaving(false); try { await messaging.saveProfile(tidy(values)); onClose() } catch (cause) { setError(cause instanceof Error ? cause.message : "Your profile could not be saved.") } finally { setBusy(false) } }}>{busy && <Loader2 className="size-4 animate-spin" />}Save profile</Button></DialogFooter></DialogContent></Dialog>
 }

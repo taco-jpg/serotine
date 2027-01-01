@@ -37,6 +37,15 @@ export function LoginForm() {
     }).finally(() => { if (active) setChecking(false) })
     return () => { active = false }
   }, [attempt])
+  useEffect(() => {
+    // Another tab may create or restore an identity while this page waits; show what is true now.
+    const refresh = (event: StorageEvent) => {
+      if (event.key !== null && !event.key.startsWith("serotine_identity")) return
+      void loadIdentity().then(identity => { setHasIdentity(!!identity); setError(null); if (identity) setRecoveryRequired(false) }).catch(() => undefined)
+    }
+    window.addEventListener("storage", refresh)
+    return () => window.removeEventListener("storage", refresh)
+  }, [])
   const run = async (action: () => Promise<unknown>) => {
     setLoading(true); setError(null)
     try { await action(); router.replace("/chat") }

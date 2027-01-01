@@ -8,6 +8,7 @@ import { Check, FolderPlus, Loader2, Mic, Paperclip, Play, RotateCw, Settings2, 
 import { AudioPlayer } from "./audio-player"
 import { MAX_FILE_BYTES, attachmentFileLimit, attachmentPreviewKind, formatFileSize, safeFilename, validateAttachmentFile, type AttachmentCaption, type AttachmentKind, type AttachmentProgress, type PreparedAttachment } from "@/lib/attachments"
 import { bindFileInputEvents } from "./file-input-events"
+import { ignoreDoubleClick } from "@/lib/focus"
 import { compactAttachment } from "@/lib/compact-attachment"
 import { AutoCompactFilesSetting, useAutoCompactFiles } from "./use-auto-compact-files"
 import { closeFromBackdrop } from "./attachment-view"
@@ -18,6 +19,8 @@ import { saveBankFiles } from "@/lib/file-bank"
 
 const RECORDING_LIMIT_SECONDS = 300
 const MAX_QUEUED_FILES = 8
+// A second click of a double-click must neither end a recording that just began nor send one that just ended.
+const DOUBLE_CLICK_MS = 500
 type StageFile = (file: File, kind: AttachmentKind, onProgress?: AttachmentProgress, signal?: AbortSignal) => Promise<PreparedAttachment>
 type PublishFile = (prepared: PreparedAttachment, caption?: AttachmentCaption) => Promise<unknown>
 type FileStage = {
@@ -33,6 +36,9 @@ type FileStage = {
   discard: (prepared: PreparedAttachment) => Promise<unknown>
 }
 type PendingFile = { id: number; file: File; kind: AttachmentKind; originalBytes?: number; stage?: FileStage; publishing?: boolean }
+
+// Files and recordings that were not sent yet wait here while another chat is open.
+const unsent = new Map<string, Pick<PendingFile, "file" | "kind" | "originalBytes">[]>()
 
 export type AttachmentComposerState = { count: number; unavailable: boolean }
 export type AttachmentComposerHandle = {
@@ -105,6 +111,8 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
   const recorder = useRef<MediaRecorder | null>(null)
   const stream = useRef<MediaStream | null>(null)
   const discardRecording = useRef(false)
+  const recordingSince = useRef(0)
+  const stopButton = useRef<HTMLButtonElement>(null)
   const requestId = useRef(0)
   const [queue, setQueue] = useState<PendingFile[]>([])
   const [error, setError] = useState("")
@@ -180,6 +188,8 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
     }
     return item
   }, [onStage, onPublish, onDiscard])
+  const addStageRef = useRef(addStage)
+  addStageRef.current = addStage
 
   function releaseMicrophone(expectedStream = stream.current) {
     expectedStream?.getTracks().forEach(track => track.stop())
@@ -204,7 +214,10 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
     return () => {
       preparationId.current++
       requestId.current++
-      for (const item of queueRef.current) if (item.stage && !item.publishing) discardStage(item.stage)
+      const left = queueRef.current.filter(item => !item.publishing)
+      if (left.length) unsent.set(currentScope, left.map(({ file, kind, originalBytes }) => ({ file, kind, originalBytes })))
+      else unsent.delete(currentScope)
+      for (const item of left) if (item.stage) discardStage(item.stage)
       queueRef.current = []
       busyRef.current = false
       preparingRef.current = false
@@ -217,8 +230,21 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
   }, [currentScope, discardStage])
 
   useEffect(() => {
-    setQueue([]); setBusy(false); setPreparing(false); setRequesting(false); setRecording(false); setError("")
+    setBusy(false); setPreparing(false); setRequesting(false); setRecording(false); setError("")
+    queueRef.current = (unsent.get(currentScope) || []).map(item => addStageRef.current({ ...item, id: nextFileId.current++ }))
+    unsent.delete(currentScope)
+    setQueue(queueRef.current)
+    pumpRef.current()
   }, [currentScope])
+
+  const unsaved = queue.length > 0 || recording
+  useEffect(() => {
+    if (!unsaved) return
+    // Files and recordings only live in this page, so a reload asks first.
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener("beforeunload", warn)
+    return () => window.removeEventListener("beforeunload", warn)
+  }, [unsaved])
 
   const getState = useCallback((): AttachmentComposerState => ({
     count: queueRef.current.length,
@@ -253,7 +279,7 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
     setPreparing(true)
     setError("")
     try {
-      if (queueRef.current.length + files.length > MAX_QUEUED_FILES) throw new Error(`You can queue up to ${MAX_QUEUED_FILES} files. Send or remove a file before adding more.`)
+      if (queueRef.current.length + files.length > MAX_QUEUED_FILES) throw new Error(queueRef.current.length ? `You can queue up to ${MAX_QUEUED_FILES} files. Send or remove a file before adding more.` : `You can send up to ${MAX_QUEUED_FILES} files at once. Choose fewer.`)
       const prepared: PendingFile[] = []
       for (const original of files) {
         validateAttachmentFile(original, autoCompact ? MAX_FILE_BYTES : maxFileBytes)
@@ -349,6 +375,7 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
         pumpStages()
       }
       instance.start(500)
+      recordingSince.current = Date.now()
       setSeconds(0)
       recordingRef.current = true
       setRecording(true)
@@ -361,6 +388,12 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
         setRequesting(false)
       }
     }
+  }
+
+  function finishRecording(event: React.MouseEvent) {
+    if (recorder.current?.state !== "recording" || Date.now() - recordingSince.current < DOUBLE_CLICK_MS) return
+    recorder.current.stop()
+    ignoreDoubleClick(event, DOUBLE_CLICK_MS)
   }
 
   function cancelRecording() {
@@ -427,6 +460,7 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
   const wasRecording = useRef(false)
   useEffect(() => {
     if (wasRecording.current && !recording) pasteRef?.current?.focus()
+    if (recording && document.activeElement === document.body) stopButton.current?.focus({ preventScroll: true })
     wasRecording.current = recording
   }, [recording, pasteRef])
 
@@ -482,9 +516,9 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
     {error && <p role="alert" className="attachments-note text-destructive">{error}</p>}
     {(requesting || recording) && <div className="recorder" data-live={recording || undefined}>
       <span aria-hidden="true" className="recorder-dot" />
-      <p role="status">{requesting ? "Waiting for microphone permission…" : `Recording ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</p>
+      <p role="status">{requesting ? "Waiting for microphone permission…" : <><span className="recorder-word">Recording </span>{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</>}</p>
       <Button type="button" size="sm" variant="ghost" onClick={cancelRecording}>Cancel</Button>
-      {recording && <Button type="button" size="sm" onClick={() => { if (recorder.current?.state === "recording") recorder.current.stop() }}><Square aria-hidden="true" />Stop & preview</Button>}
+      {recording && <Button type="button" size="sm" ref={stopButton} onClick={finishRecording}><Square aria-hidden="true" />Stop & preview</Button>}
     </div>}
     {children}
     <ToolMenu id={toolbarId} open={toolbarVisible} onClose={onToolbarClose}>

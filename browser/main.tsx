@@ -1,5 +1,5 @@
 import "../app/globals.css"
-import { Component, type ReactNode, useEffect } from "react"
+import { Component, type ReactNode, useDeferredValue, useEffect } from "react"
 import { createRoot } from "react-dom/client"
 import LandingPage from "../app/page"
 import LoginPage from "../app/login/page"
@@ -61,8 +61,11 @@ function Routes() {
   }
   // Deliberately no pathname key: switching conversations must not restart
   // the engine, release call state, or drop an in-flight outgoing message.
-  return <ChatLayoutClient>{page}</ChatLayoutClient>
+  return <ChatLayoutClient><Following>{page}</Following></ChatLayoutClient>
 }
+/** The pressed row lights up at once; the chat it opens, which is much more to draw, comes right behind. */
+function Following({ children }: { children: ReactNode }) { return useDeferredValue(children) }
+
 function Application() {
   const location = useLocation()
   return <ThemeProvider attribute="class" defaultTheme="system" enableSystem enableColorScheme disableTransitionOnChange>

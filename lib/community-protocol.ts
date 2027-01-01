@@ -1,3 +1,4 @@
+import { keptMentions } from "./mention-display"
 import { validSharedMessages, sharedMessagesFallback } from "./shared-messages"
 import { arrayBufferToHex, verifySignature } from "./crypto"
 import { ATTACHMENT_CHUNK_BYTES, MAX_ATTACHMENT_CHUNKS, isAttachmentMeta } from "./attachments"
@@ -480,7 +481,7 @@ export function buildCommunityModel(records: StoredEvent[], owner: string, prefe
     if (!target || target.channelId !== d.channelId || hidden.has(`${target.conversationId}:${target.channelId}:${target.id}`)) continue
     const original = messageEvents.get(`${e.conversationId}:${d.targetId}`)!
     if (original.author !== e.author && !original.recipients.includes(e.author)) continue
-    if (d.type === "edit" && target.senderPubKey === e.author && !target.attachment && !target.poll && !target.shared) { target.content = d.content; target.editedAt = e.timestamp }
+    if (d.type === "edit" && target.senderPubKey === e.author && !target.attachment && !target.poll && !target.shared) { target.content = d.content; target.editedAt = e.timestamp; target.mentions = keptMentions(d.content, target.mentions) }
     else if (d.type === "pin") target.pinned = d.pinned
     else if (d.type === "vote" && target.poll && d.option < target.poll.options.length) target.poll.votes[e.author] = d.option
     else continue

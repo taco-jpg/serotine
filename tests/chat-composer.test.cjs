@@ -64,6 +64,7 @@ function harness(options = {}) {
       }) }
       if (specifier === '@/hooks/use-local-nickname') return { useLocalNickname: () => '' }
       if (specifier === '@/lib/focus') return { focusMessageField() {} }
+      if (specifier === '@/lib/field-height') return { growField() {} }
       if (specifier === '@/hooks/use-today') return { useToday: () => new Date().toDateString() }
       if (specifier === '@/hooks/use-mention-draft') return { useMentionDraft: () => ({ mentionSpans: spans, saveMentionDraft(_value, next) { spans = next } }) }
       if (specifier === '@/lib/composer-mentions') return load('lib/composer-mentions.ts')
@@ -73,6 +74,8 @@ function harness(options = {}) {
       if (specifier === '@/lib/identity') return { shortAddress: pub => pub }
       if (specifier === '@/lib/protocol') return { MAX_MESSAGE_LENGTH: 8000 }
       if (specifier === '@/lib/message-dates') return load('lib/message-dates.ts')
+      if (specifier === '@/lib/message-height') return load('lib/message-height.ts')
+      if (specifier === './message-dates') return load('lib/message-dates.ts')
       if (specifier === '@/lib/mention-display') return { formatMentionText: text => text }
       if (specifier === '@/components/message-text') return { literalSearch: () => null }
       if (specifier === '@/lib/attachments') return {

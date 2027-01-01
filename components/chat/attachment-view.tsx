@@ -169,7 +169,7 @@ function RemoteAttachmentView({ metadata, identity }: { metadata: AttachmentMeta
 
   const currentDescriptor = sessionRef.current?.descriptor === descriptor
   const url = currentDescriptor ? state.url : undefined
-  const show = url && !previewFailed ? preview(metadata, url, state.blob, () => setPreviewFailed(true)) : null
+  const show = url && kind && !previewFailed ? preview(metadata, url, state.blob, () => setPreviewFailed(true)) : null
   const expires = metadata.remote?.expiresAt ? new Date(metadata.remote.expiresAt).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null
   const action = state.loading ? <button type="button" aria-label={`Cancel downloading ${name}`} title="Cancel" className="file-action" onClick={() => sessionRef.current?.controller?.abort()}><X /></button>
     : url ? <a href={url} download={name} aria-label={`Download ${name}`} title={`Download ${name}`} className="file-action"><Download /></a>

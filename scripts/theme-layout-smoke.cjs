@@ -169,7 +169,7 @@ async function main() {
       assert.deepEqual(grouped.map(row => row.timestampHidden), [true, true, true, true, false], 'only the final note repeats a visible timestamp')
       for (const index of [0, 4]) {
         await page.locator(`#message-${fixture.quickNotes[index]}`).getByRole('button', { name: 'Message actions', exact: true }).click()
-        const exactTime = page.getByRole('menu').locator('time')
+        const exactTime = page.locator('[role="menu"][data-state="open"] time')
         await exactTime.waitFor()
         assert.equal(await exactTime.getAttribute('datetime'), grouped[index].dateTime)
         assert.equal(await exactTime.textContent(), grouped[index].fullTime, 'message actions retain the full timestamp')

@@ -969,6 +969,13 @@ test('a friend invitation stays pending and receives no ordinary group traffic u
   await admin.synchronize(); await guest.synchronize()
   assert.equal(guest.instance.model.messages.find(message => message.id === after)?.content, 'After your explicit acceptance')
   assert.equal(guest.instance.model.messages.some(message => message.id === before), false)
+  // Someone removed later is a former member, not a person still waiting to be let in.
+  await admin.instance.updateGroup(cid, { members: [alice.publicKey] })
+  await admin.synchronize(); await guest.synchronize()
+  const former = guest.instance.model.conversations.find(c => c.id === cid)
+  assert.equal(former.invitation, undefined)
+  assert.equal(former.request, false)
+  assert.deepEqual(former.members, [alice.publicKey])
 })
 
 test('administrator cannot forge consent, repeated invitation delivery is idempotent, decline does not block friendship', async () => {

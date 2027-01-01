@@ -27,6 +27,7 @@ export function MessageFormattingTools({ content, inputRef, disabled = false, on
   const [display, setDisplay] = useState(true)
   const sourceInput = useRef<HTMLTextAreaElement>(null)
   const restoreCaret = useRef<number | null>(null)
+  const unfinished = useRef<Partial<Record<EditorSession["kind"], { source: string; language: string; display: boolean }>>>({})
   const sourceId = useId(), languageId = useId(), displayId = useId()
   useEffect(() => { if (disabled) setSession(null) }, [disabled])
   let formatted = "", issue = ""
@@ -45,22 +46,29 @@ export function MessageFormattingTools({ content, inputRef, disabled = false, on
     if (disabled) return
     const node = inputRef.current
     const start = node?.selectionStart ?? content.length, end = node?.selectionEnd ?? start
-    setSource(content.slice(start, end)); setLanguage(""); setDisplay(true)
+    // Nothing selected: go on with what was being written when the editor was last closed.
+    const draft = start === end ? unfinished.current[kind] : undefined
+    setSource(draft?.source ?? content.slice(start, end)); setLanguage(draft?.language ?? ""); setDisplay(draft?.display ?? true)
     restoreCaret.current = null
     setSession({ kind, before: content, start, end })
+  }
+  function close() {
+    if (session) unfinished.current[session.kind] = source.trim() ? { source, language, display } : undefined
+    setSession(null)
   }
   function insert() {
     if (!session || disabled || issue || !formatted) return
     const result = insertFormattedContent(content, session, formatted, session.kind === "code" || display, MAX_MESSAGE_LENGTH)
     onInsert(result)
     restoreCaret.current = result.caret
+    unfinished.current[session.kind] = undefined
     setSession(null)
   }
 
   return <>
     <button type="button" className="tool" disabled={disabled} onPointerDown={event => event.preventDefault()} onClick={() => open("math")}><Sigma /><span>Math</span></button>
     <button type="button" className="tool" disabled={disabled} onPointerDown={event => event.preventDefault()} onClick={() => open("code")}><Code2 /><span>Code</span></button>
-    <Dialog open={!!session && !disabled} onOpenChange={value => { if (!value) setSession(null) }}>
+    <Dialog open={!!session && !disabled} onOpenChange={value => { if (!value) close() }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" onOpenAutoFocus={event => { event.preventDefault(); sourceInput.current?.focus() }} onCloseAutoFocus={event => {
         event.preventDefault()
         const node = inputRef.current
@@ -77,7 +85,7 @@ export function MessageFormattingTools({ content, inputRef, disabled = false, on
           <div role="region" aria-label="Formatting preview" className="well"><p className="help mb-1">Live preview</p><div className="max-h-60 overflow-auto">{preview ? <RichMessage preview text={preview} /> : <p className="text-muted-foreground">{session?.kind === "math" ? "Your formula will appear here." : "Your code will appear here."}</p>}</div></div>
           {issue && <p role="alert">{issue}</p>}
         </div>
-        <DialogFooter><Button type="button" variant="secondary" onClick={() => setSession(null)}>Cancel</Button><Button type="button" disabled={disabled || !!issue || !formatted} onClick={insert}>Insert {session?.kind === "math" ? "math" : "code"}</Button></DialogFooter>
+        <DialogFooter><Button type="button" variant="secondary" onClick={close}>Cancel</Button><Button type="button" disabled={disabled || !!issue || !formatted} onClick={insert}>Insert {session?.kind === "math" ? "math" : "code"}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </>

@@ -419,6 +419,7 @@ async fn api_origin_limits_and_spa_fallback_are_isolated() {
         "/chat/not-a-valid-address",
         "/chat/group%3Anot-a-uuid",
         "/chat/unknown/child",
+        "/no-such-page",
     ] {
         let response = h
             .router

@@ -408,6 +408,7 @@ button.inbox-state svg { width: 15px; height: 15px; }
 .media .file-action { position: absolute; top: 8px; right: 8px; margin: 0; width: 32px; height: 32px; border-radius: 50%; background: rgb(0 0 0 / .46); color: #fff; opacity: 0; transition: opacity var(--motion-feedback); }
 .media:hover .file-action, .media .file-action:focus-visible, .media button.file-action { opacity: 1; }
 .bubble[data-kind="media"] > .bubble-meta > span { inset-inline-end: 8px; bottom: 8px; height: 20px; padding: 0 8px; border-radius: 10px; background: rgb(0 0 0 / .5); color: #fff !important; }
+.bubble[data-kind="media"]:not(:has(video)) > .bubble-meta { pointer-events: none; }
 .bubble[data-kind="media"]:has(video) > .bubble-meta > span { inset: 8px auto auto 8px; }
 
 .file { position: relative; display: flex; align-items: center; gap: 11px; }
@@ -568,6 +569,11 @@ button.inbox-state svg { width: 15px; height: 15px; }
 .recorder { display: flex; align-items: center; gap: 6px; height: var(--bar); padding: 0 8px 0 20px; }
 .recorder button { border-radius: 18px !important; }
 .recorder > p { flex: 1; font-variant-numeric: tabular-nums; }
+.recorder[data-live] > p { white-space: nowrap; }
+@media (max-width: 359px) {
+  .recorder { padding-left: 12px; }
+  .recorder-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 .recorder-dot { width: 9px; height: 9px; margin-right: 5px; border-radius: 50%; background: var(--muted-foreground); }
 .recorder[data-live] .recorder-dot { background: var(--destructive); animation: pulse 1.4s ease-in-out infinite; }
 .composer-field .attachments[data-recording] .composer-row { display: none; }

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type K
 import { AppLogo } from "@/components/ui/app-logo"
 import { FIGURE } from "@/components/ui/figure"
 import { FileTile } from "@/components/ui/file-tile"
-import { ArrowUp, CheckSmall, ChevronLeft, Download, Lock, Mic, Phone, PhoneOff, PollSmall, Search, Ticks } from "@/components/ui/icons"
+import { ArrowUp, CheckSmall, ChevronLeft, Lock, Mic, Phone, PhoneOff, PollSmall, Search, Ticks } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { createAddress } from "./landing-seal"
 import { useHydrated, useSeal } from "./landing-client"
@@ -122,7 +122,7 @@ export function TryIt() {
   const [openId, setOpenId] = useState("mara"), [list, setList] = useState(false)
   const [draft, setDraft] = useState(""), [query, setQuery] = useState(""), [typing, setTyping] = useState("")
   const [call, setCall] = useState<{ id: string; since: number } | null>(null), [now, setNow] = useState(0)
-  const root = useRef<HTMLDivElement>(null), scroll = useRef<HTMLDivElement>(null), timers = useRef<ReturnType<typeof setTimeout>[]>([]), opened = useRef(openId)
+  const write = useRef<HTMLInputElement>(null), root = useRef<HTMLDivElement>(null), scroll = useRef<HTMLDivElement>(null), timers = useRef<ReturnType<typeof setTimeout>[]>([]), opened = useRef(openId)
   const chat = chats.find(item => item.id === openId)!
   useEffect(() => { opened.current = list ? "" : openId })
   useEffect(() => { const box = scroll.current; if (box) box.scrollTop = box.scrollHeight }, [openId, chat.lines.length, typing, list])
@@ -155,7 +155,7 @@ export function TryIt() {
     event.preventDefault()
     const text = draft.trim(), to = openId
     if (!text) return
-    setDraft(""); add(to, { from: YOU, text, state: "sent" })
+    setDraft(""); if (event.currentTarget.contains(document.activeElement)) write.current?.focus(); add(to, { from: YOU, text, state: "sent" })
     const { answers, people } = chat
     if (!answers.length) return
     const said = chat.lines.filter(line => line.from === YOU).length
@@ -205,7 +205,7 @@ export function TryIt() {
               {who && !mine && <span className="message-avatar">{!after && <Face color={COLORS[line.from as keyof typeof COLORS]} text={who[0]} size={32} />}</span>}
               <div className="bubble" data-joined-top={before || undefined} data-joined-bottom={after || undefined} data-tail={!after || undefined}>
                 {who && !mine && !before && <p className="bubble-sender" style={{ "--tile": COLORS[line.from as keyof typeof COLORS] } as CSSProperties}>{who}</p>}
-                {line.file && <div className="file"><FileTile name={line.file[0]} /><div className="file-text"><p>{line.file[0]}</p><p>{line.file[1]}</p></div><span className="file-action"><Download /></span></div>}
+                {line.file && <div className="file"><FileTile name={line.file[0]} /><div className="file-text"><p>{line.file[0]}</p><p>{line.file[1]}</p></div></div>}
                 {line.poll && <div className="poll"><p className="poll-question">{line.poll.question}</p><div role="group" aria-label={line.poll.question}>{line.poll.options.map((option, at) => {
                   const votes = Object.values(line.poll!.votes), total = votes.length, mineToo = line.poll!.votes[YOU] === at, number = votes.filter(vote => vote === at).length
                   return <button key={option} type="button" className="poll-option" disabled={!hydrated} aria-pressed={mineToo} onClick={() => change(chat.id, item => ({ ...item, lines: item.lines.map(other => other.id === line.id ? { ...other, poll: { ...other.poll!, votes: { ...other.poll!.votes, [YOU]: at } } } : other) }))}>
@@ -221,8 +221,8 @@ export function TryIt() {
         {typing === chat.id && <div className={`message ${styles.typing}`}><div className="message-line"><div className="bubble" data-tail><span className={styles.dots} aria-hidden="true"><i /><i /><i /></span></div></div></div>}
       </div></div>
       <footer className="chat-composer"><form className="composer" aria-label={`Example message to ${chat.name}`} onSubmit={submit}><div className="composer-field"><div className={`composer-row ${styles.composer}`}>
-        <Lock aria-hidden="true" /><input value={draft} readOnly={!hydrated} maxLength={200} placeholder="Write a message…" aria-label={`Write to ${chat.name}`} autoComplete="off" onChange={event => setDraft(event.target.value)} />
-        <span className="composer-send" data-mode={draft.trim() ? "send" : "voice"}>{!draft.trim() && <span className="composer-mic" aria-hidden="true"><Mic /></span>}<Button type="submit" size="icon" aria-label="Send the example message" disabled={!draft.trim()} className="composer-submit size-full min-h-0 min-w-0 rounded-full shadow-none"><ArrowUp /></Button></span>
+        <Lock aria-hidden="true" /><input ref={write} value={draft} readOnly={!hydrated} maxLength={200} placeholder="Write a message…" aria-label={`Write to ${chat.name}`} autoComplete="off" onChange={event => setDraft(event.target.value)} />
+        <span className="composer-send" data-mode={draft.trim() ? "send" : "voice"}>{!draft.trim() && <span className="composer-mic" aria-hidden="true"><Mic /></span>}<Button type="submit" size="icon" aria-label="Send the example message" onMouseDown={event => event.preventDefault()} disabled={!draft.trim()} className="composer-submit size-full min-h-0 min-w-0 rounded-full shadow-none"><ArrowUp /></Button></span>
       </div></div></form></footer>
     </section></div>
   </div>

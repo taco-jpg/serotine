@@ -50,3 +50,22 @@ export function partitionMentionText(text: string, mentions: readonly string[] =
 export function formatMentionText(text: string, mentions: readonly string[] = [], displayName?: MentionDisplayName): string {
   return partitionMentionText(text, mentions, displayName).map(part => part.text).join("")
 }
+
+/** The mentions an edited text still carries. */
+export function keptMentions(text: string, mentions?: readonly string[]): string[] | undefined {
+  const kept = mentions?.filter(pub => formatMentionText(text, [pub], () => "\u0000") !== text)
+  return kept?.length ? kept : undefined
+}
+
+/** A stored text holds short addresses. Shows names while it is edited, and puts the addresses back after. */
+export function editableMentions(text: string, mentions: readonly string[] = [], displayName?: MentionDisplayName) {
+  const names = new Map<string, string>()
+  const stored = partitionMentionText(text, mentions, shortAddress), shown = partitionMentionText(text, mentions, displayName)
+  if (stored.length === shown.length) shown.forEach((part, index) => { if (part.publicKey && part.text !== stored[index].text) names.set(part.text, stored[index].text) })
+  const longest = [...names].sort((left, right) => right[0].length - left[0].length)
+  const restore = (edited: string) => longest.reduce((result, [name, address]) => result.replace(new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "gu"), () => address), edited)
+  const named = shown.map(part => part.text).join("")
+  // Two people with one name, or a name that was also typed as plain words, could not be told apart afterwards.
+  if (restore(named) !== stored.map(part => part.text).join("")) return { text, restore: (edited: string) => edited }
+  return { text: named, restore }
+}

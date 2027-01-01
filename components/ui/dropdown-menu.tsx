@@ -9,7 +9,9 @@ import { cn } from '@/lib/utils'
 function DropdownMenu({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+  // A modal menu changes the pointer and scroll rules of the whole page, which restyles every
+  // element several times before the menu can show. DropdownMenuContent covers the page instead.
+  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" modal={false} {...props} />
 }
 
 function DropdownMenuPortal({
@@ -35,12 +37,25 @@ function DropdownMenuContent({
   className,
   sideOffset = 6,
   collisionPadding = 8,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
   return (
+    <>
+    {/* Takes the click that closes the menu, so it never also lands on what is underneath. */}
+    <DropdownMenuPrimitive.Portal><div aria-hidden="true" className="pointer-events-auto fixed inset-0 z-50" onMouseDown={event => event.preventDefault()} /></DropdownMenuPrimitive.Portal>
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
+        onCloseAutoFocus={event => {
+          onCloseAutoFocus?.(event)
+          // Whatever the chosen item put the focus in, such as a search field, keeps it.
+          const now = document.activeElement
+          if (now?.matches("input, textarea") && event.target instanceof HTMLElement && !event.target.contains(now)) event.preventDefault()
+          // Closing with a click elsewhere leaves the focus nowhere; give it back to the button.
+          const trigger = event.target instanceof HTMLElement && document.getElementById(event.target.getAttribute('aria-labelledby') ?? '')
+          if (!event.defaultPrevented && trigger && document.activeElement === document.body) trigger.focus({ preventScroll: true })
+        }}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
@@ -50,6 +65,7 @@ function DropdownMenuContent({
         {...props}
       />
     </DropdownMenuPrimitive.Portal>
+    </>
   )
 }
 

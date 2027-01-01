@@ -386,6 +386,15 @@
   animation-timing-function: var(--motion-ease);
 }
 }
+/* A menu taller than the screen shows a shade at the edge it continues past. */
+[data-slot="dropdown-menu-content"] {
+  background-image: linear-gradient(var(--popover) 40%, transparent), linear-gradient(transparent, var(--popover) 60%),
+    linear-gradient(color-mix(in oklab, var(--popover-foreground) 16%, transparent), transparent), linear-gradient(transparent, color-mix(in oklab, var(--popover-foreground) 16%, transparent));
+  background-position: top, bottom, top, bottom;
+  background-size: 100% 36px, 100% 36px, 100% 14px, 100% 14px;
+  background-repeat: no-repeat;
+  background-attachment: local, local, scroll, scroll;
+}
 @keyframes product-disclose { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 /* Mounted only when these controls become visible, never on route replacement. */
 .chat-shell [role="search"], .chat-shell .tool-menu:not(.hidden),

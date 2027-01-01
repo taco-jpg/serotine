@@ -14,6 +14,12 @@ export interface GroupAdmissionStatus {
   terminal: boolean
   invitations: Array<{ invitationId: string; invitee: string; expiresAt: number; status: GroupInvitationStatus; acceptance?: GroupAcceptance }>
 }
+/** The group exists, but some of the people chosen for it could not be invited. */
+export class GroupInvitesError extends Error {
+  constructor(readonly groupId: string, missing: number) {
+    super(`The group was created, but ${missing === 1 ? "one invitation" : `${missing} invitations`} could not be sent. Invite them again from the group's details.`)
+  }
+}
 export const isGroupAddress = (value: unknown): value is string => typeof value === "string" && value.startsWith("group:") && ID_PATTERN.test(value.slice(6))
 const exact = (value: object, fields: string[]) => Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value, key))
 const signature = (value: unknown) => typeof value === "string" && /^[0-9a-f]{128}$/.test(value)

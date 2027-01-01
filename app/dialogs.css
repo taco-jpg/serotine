@@ -202,7 +202,7 @@ label.setting { cursor: pointer; }
 /* ── Profile ───────────────────────────────────────────────────────────────── */
 
 .profile-card { overflow: hidden; border-radius: 18px; background: var(--hover); font-size: .875rem; line-height: 1.25rem; }
-.profile-card > div { display: grid; gap: 10px; padding: 16px; }
+.profile-card > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 16px; }
 .profile-who { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .profile-who > :first-child { flex: none; }
 .profile-who h3 { overflow-wrap: anywhere; font-size: 1.0625rem !important; }

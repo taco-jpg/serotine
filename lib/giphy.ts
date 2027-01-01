@@ -132,7 +132,9 @@ async function request(path: string, params: Record<string, string>, signal?: Ab
   signal?.throwIfAborted()
   const url = new URL(`${GIPHY_API}${path}`)
   url.search = new URLSearchParams({ api_key: key, ...params, rating: "g" }).toString()
-  const response = await fetch(url, { signal, credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "error" })
+  const response = await fetch(url, { signal, credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", redirect: "error" }).catch(cause => {
+    throw cause instanceof TypeError ? new Error("GIPHY could not be reached. Check your connection and try again.", { cause }) : cause
+  })
   if (response.status === 429) throw new Error("GIPHY’s search limit has been reached. Please try again later.")
   if (response.status === 401 || response.status === 403) throw new Error("GIF search is not available with this site’s current GIPHY key.")
   if (!response.ok) throw new Error("GIPHY is unavailable right now. Please try again.")

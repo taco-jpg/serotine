@@ -34,11 +34,12 @@ export function DirectDelivery({ messaging, conversationId, privateMode, open, o
     </div>}
     <Dialog open={open} onOpenChange={onOpenChange}><DialogContent>
       <DialogHeader><DialogTitle>Delivery settings</DialogTitle><DialogDescription>{direct ? "Force P2P is on. New messages go straight to this person’s device." : "New messages travel through the encrypted relay."}</DialogDescription></DialogHeader>
-      <p className="text-sm leading-relaxed">{DIRECT_NOTICE}</p>
-      <p className="text-sm leading-relaxed text-muted-foreground">Earlier relay traffic remains earlier traffic. Switching modes does not resend pending direct messages. Force P2P supports text and files up to 2 MiB; polls, edits, pins, voice recording and server file tools are unavailable.</p>
-      {!direct ? <><label className="flex items-start gap-2.5 text-sm"><input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={consent} onChange={event => setConsent(event.target.checked)} />I understand online-only delivery and network address sharing.</label><Button className="justify-self-start" disabled={!consent || busy} onClick={() => void act(() => messaging.setDeliveryMode(conversationId, "direct-only"), () => onOpenChange(false))}>Enable Force P2P</Button></>
-        : <Button className="justify-self-start" variant="outline" disabled={busy || progress !== null} onClick={() => void act(() => messaging.setDeliveryMode(conversationId, "relay"), () => onOpenChange(false))}>Use encrypted relay for new messages</Button>}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <p>{DIRECT_NOTICE}</p>
+      <p className="help">Earlier relay traffic remains earlier traffic. Switching modes does not resend pending direct messages. Force P2P supports text and files up to 2 MiB; polls, edits, pins, voice recording and server file tools are unavailable.</p>
+      {!direct && <label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />I understand online-only delivery and network address sharing.</label>}
+      {error && <p role="alert">{error}</p>}
+      {!direct ? <Button className="dialog-main" disabled={!consent || busy} onClick={() => void act(() => messaging.setDeliveryMode(conversationId, "direct-only"), () => onOpenChange(false))}>Enable Force P2P</Button>
+        : <Button className="dialog-main" disabled={busy || progress !== null} onClick={() => void act(() => messaging.setDeliveryMode(conversationId, "relay"), () => onOpenChange(false))}>Use encrypted relay for new messages</Button>}
     </DialogContent></Dialog>
   </>
 }

@@ -4,6 +4,10 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./messenger.css" layer(components);
+@import "./communities.css" layer(components);
+@import "./calls.css" layer(components);
+@import "./dialogs.css" layer(components);
+@import "./site.css" layer(components);
 
 /* One family for everything people read and press. Accented and Vietnamese
  * letters load only when a page contains them. */

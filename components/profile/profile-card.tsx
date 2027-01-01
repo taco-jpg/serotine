@@ -49,8 +49,16 @@ export function FallbackProfileIcon({ pubKey, name, size = 32 }: { pubKey: strin
 export function ProfileCard({ values, pubKey, fallbackName }: { values: ProfileValues; pubKey: string; fallbackName?: string }) {
   const background = values.colors?.background
   const light = background ? [1, 3, 5].reduce((sum, index, channel) => sum + parseInt(background.slice(index, index + 2), 16) * [0.299, 0.587, 0.114][channel], 0) > 150 : undefined
-  return <article aria-label="Profile card" className="overflow-hidden rounded-xl border border-border bg-card" style={background ? { backgroundColor: background, color: light ? "#111111" : "#ffffff" } : undefined}>
-    {values.banner ? <ProfileImage media={values.banner} alt="Profile banner" className="aspect-[3/1] w-full" /> : <div className="h-14 bg-muted/40" />}
-    <div className="space-y-3 p-4"><div className="flex items-center gap-3">{values.avatar ? <ProfileImage media={values.avatar} alt="Profile picture" className="size-16 shrink-0 rounded-full" /> : <FallbackProfileIcon pubKey={pubKey} name={values.displayName || fallbackName} size={64} />}<div className="min-w-0"><h3 className="break-words text-lg font-semibold">{values.displayName || fallbackName || shortAddress(pubKey)}</h3><p className="break-all text-xs opacity-75">{shortAddress(pubKey)}</p></div></div>{values.colors && <div className="h-1 rounded-full" style={{ backgroundColor: values.colors.accent }} />}{values.status && <p className="break-words text-sm">{values.status}</p>}{values.bio && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{values.bio}</p>}<p className="text-xs opacity-70">Pictures and profile names do not verify identity.</p></div>
+  return <article aria-label="Profile card" className="profile-card" style={background ? { backgroundColor: background, color: light ? "#111111" : "#ffffff", "--card-ground": background } as React.CSSProperties : undefined}>
+    {values.banner && <ProfileImage media={values.banner} alt="Profile banner" className="aspect-[3/1] w-full" />}
+    <div>
+      <div className="profile-who">
+        <span className="rounded-full" style={values.colors ? { boxShadow: `0 0 0 3px ${values.colors.accent}` } : undefined}>{values.avatar ? <ProfileImage media={values.avatar} alt="Profile picture" className="block size-16 rounded-full" /> : <FallbackProfileIcon pubKey={pubKey} name={values.displayName || fallbackName} size={64} />}</span>
+        <div className="min-w-0"><h3>{values.displayName || fallbackName || shortAddress(pubKey)}</h3>{(values.displayName || fallbackName) && <p>{shortAddress(pubKey)}</p>}</div>
+      </div>
+      {values.status && <p className="break-words">{values.status}</p>}
+      {values.bio && <p className="whitespace-pre-wrap break-words">{values.bio}</p>}
+      <small>Pictures and profile names do not verify identity.</small>
+    </div>
   </article>
 }

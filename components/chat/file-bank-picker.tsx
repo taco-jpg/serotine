@@ -1,7 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Backpack, File as FileIcon, Pencil, Plus, Trash2 } from "@/components/ui/icons"
+import { FileTile } from "@/components/ui/file-tile"
+import { Backpack, Pencil, Plus, Trash2 } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
@@ -45,10 +46,10 @@ function BankThumbnail({ owner, entry }: { owner: string; entry: BankFile }) {
     return () => { stopped = true; request++; observer?.disconnect(); release() }
   }, [owner, entry.id, entry.size, kind])
   const url = preview?.id === entry.id ? preview.url : ""
-  return <div ref={container} className="flex h-28 w-full items-center justify-center overflow-hidden rounded-lg bg-muted/50">
-    {url && !failed && kind === "image" ? <img src={url} alt="" loading="lazy" className="h-full w-full object-contain" onError={() => setFailed(true)} />
-      : url && !failed && kind === "video" ? <video src={url} muted playsInline preload="metadata" aria-label={`Video preview: ${entry.name}`} className="h-full w-full object-contain" onError={() => setFailed(true)} />
-        : <FileIcon aria-hidden="true" className="size-9 text-muted-foreground" />}
+  return <div ref={container} className="tile-picture">
+    {url && !failed && kind === "image" ? <img src={url} alt="" loading="lazy" onError={() => setFailed(true)} />
+      : url && !failed && kind === "video" ? <video src={url} muted playsInline preload="metadata" aria-label={`Video preview: ${entry.name}`} onError={() => setFailed(true)} />
+        : <FileTile name={entry.name} />}
   </div>
 }
 
@@ -153,45 +154,48 @@ function ScopedFileBankPicker({ owner, disabled = false, onSelectFile }: FileBan
     <DialogContent className="max-w-2xl" onCloseAutoFocus={event => focusAfterPicker(event, trigger.current)}>
       <DialogHeader>
         <DialogTitle>Backpack</DialogTitle>
-        <DialogDescription>Keep favorite GIFs and files ready to reuse. Saved in this browser for this identity; not included in backups. Choose a file to attach.</DialogDescription>
+        <DialogDescription>Files and GIFs to reuse. Choose one to attach it.</DialogDescription>
       </DialogHeader>
-      <div className="flex flex-wrap items-center gap-2">
-        <Input type="search" aria-label="Search saved files" placeholder="Search saved files…" value={query} onChange={event => setQuery(event.target.value)} className="min-w-0 flex-1 basis-40" />
-        <Button type="button" variant="outline" disabled={unavailable} onClick={() => upload.current?.click()}><Plus aria-hidden="true" className="size-4" />Add files</Button>
+      <div className="field-row">
+        <Input type="search" aria-label="Search saved files" placeholder="Search saved files…" value={query} onChange={event => setQuery(event.target.value)} />
+        <Button type="button" variant="secondary" disabled={unavailable} onClick={() => upload.current?.click()}><Plus aria-hidden="true" />Add files</Button>
         <input ref={upload} type="file" multiple className="hidden" aria-label="Add files to Backpack" disabled={unavailable} onChange={event => { addFiles(Array.from(event.target.files || [])); event.target.value = "" }} />
       </div>
-      <p className="text-xs text-muted-foreground">{entries.length}/{BANK_MAX_FILES} files · {formatFileSize(bytes)} / {formatFileSize(bankCapacityBytes())} · up to {formatFileSize(attachmentFileLimit())} per file</p>
-      <p className="text-xs text-muted-foreground">Available space depends on your browser.{availableBytes !== undefined ? ` About ${formatFileSize(availableBytes)} is currently available to this site.` : ""}</p>
-      {error && <div role="alert" className="space-y-2 text-sm text-destructive"><p>{error}</p><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>Reload files</Button></div>}
-      {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
-      {editing && <form className="flex flex-wrap gap-2 rounded-xl border border-border/70 p-3" onSubmit={event => {
+      {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-2"><p>{error}</p><Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => void refresh()}>Reload files</Button></div>}
+      {editing && <form className="field" onSubmit={event => {
         event.preventDefault()
         void run(async current => { await renameBankFile(owner, editing.id, name); if (current()) { setEditing(null); await refresh() } })
       }}>
-        <label className="w-full text-sm" htmlFor="file-bank-rename">Rename {editing.name}</label>
-        <Input id="file-bank-rename" autoFocus maxLength={160} value={name} disabled={unavailable} onChange={event => setName(event.target.value)} className="min-w-0 flex-1 basis-40" />
-        <Button type="submit" size="sm" disabled={unavailable || !name.trim()}>Save name</Button>
-        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(null)}>Cancel</Button>
+        <label className="truncate text-xs font-medium" htmlFor="file-bank-rename">Rename {editing.name}</label>
+        <div className="field-row">
+          <Input id="file-bank-rename" autoFocus maxLength={160} value={name} disabled={unavailable} onChange={event => setName(event.target.value)} />
+          <Button type="submit" disabled={unavailable || !name.trim()}>Save name</Button>
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => setEditing(null)}>Cancel</Button>
+        </div>
       </form>}
-      <div className="max-h-[45dvh] min-h-28 overflow-y-auto overscroll-contain">
-        {loading && !entries.length ? <p role="status" className="py-8 text-center text-sm text-muted-foreground">Loading saved files…</p>
-          : !filtered.length ? <p className="py-8 text-center text-sm text-muted-foreground">{query.trim() ? "No saved files match your search." : "Your Backpack is empty. Add a GIF, image, video, or file to get started."}</p>
-            : <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">{filtered.map(entry => <li key={entry.id} className="min-w-0 rounded-xl border border-border/70 p-2">
-              <button type="button" className="w-full rounded-lg text-left focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50" disabled={unavailable} aria-label={`Choose ${entry.name}`} onClick={() => choose(entry)}>
+      <div className="picks">
+        {loading && !entries.length ? <p role="status" className="picks-empty">Loading saved files…</p>
+          : !filtered.length ? <p className="picks-empty">{query.trim() ? "No saved files match your search." : "Your Backpack is empty. Add a GIF, image, video, or file to get started."}</p>
+            : <ul className="tiles">{filtered.map(entry => <li key={entry.id}>
+              <button type="button" className="tile" disabled={unavailable} aria-label={`Choose ${entry.name}`} onClick={() => choose(entry)}>
                 <BankThumbnail owner={owner} entry={entry} />
-                <span className="mt-2 block truncate text-sm font-medium" title={entry.name}>{entry.name}</span>
-                <span className="block text-xs text-muted-foreground">{formatFileSize(entry.size)}{entry.mime === "image/gif" ? " · GIF" : entry.mime.startsWith("video/") ? " · Video" : ""}</span>
+                <span className="tile-name" title={entry.name}>{entry.name}</span>
+                <span className="tile-note">{formatFileSize(entry.size)}{entry.mime === "image/gif" ? " · GIF" : entry.mime.startsWith("video/") ? " · Video" : ""}</span>
               </button>
-              <div className="mt-1 flex justify-end gap-1">
-                <Button type="button" variant="ghost" size="icon" disabled={unavailable} aria-label={`Rename ${entry.name}`} title="Rename saved file" onClick={() => { setEditing(entry); setName(entry.name) }}><Pencil aria-hidden="true" className="size-3.5" /></Button>
-                <Button type="button" variant="ghost" size="icon" disabled={unavailable} aria-label={`Remove ${entry.name} from Backpack`} title="Remove from Backpack" onClick={() => void run(async current => {
+              <div className="tile-actions">
+                <button type="button" disabled={unavailable} aria-label={`Rename ${entry.name}`} title="Rename saved file" onClick={() => { setEditing(entry); setName(entry.name) }}><Pencil aria-hidden="true" /></button>
+                <button type="button" disabled={unavailable} aria-label={`Remove ${entry.name} from Backpack`} title="Remove from Backpack" onClick={() => void run(async current => {
                   await deleteBankFile(owner, entry.id)
                   if (current()) { if (editing?.id === entry.id) setEditing(null); await refresh(); if (current()) setNotice("Removed from Backpack. Sent messages are unchanged.") }
-                })}><Trash2 aria-hidden="true" className="size-3.5" /></Button>
+                })}><Trash2 aria-hidden="true" /></button>
               </div>
             </li>)}</ul>}
       </div>
-      {busy && <p role="status" className="text-xs text-muted-foreground">Working…</p>}
+      <div>
+        {(busy || notice) && <p role="status" className="help !text-foreground">{busy ? "Working…" : notice}</p>}
+        <p className="help">{entries.length}/{BANK_MAX_FILES} files · {formatFileSize(bytes)} / {formatFileSize(bankCapacityBytes())} · up to {formatFileSize(attachmentFileLimit())} per file{availableBytes !== undefined ? ` · about ${formatFileSize(availableBytes)} available to this site` : ""}</p>
+        <p className="help">Saved in this browser for this identity; not included in backups. Available space depends on your browser.</p>
+      </div>
     </DialogContent>
   </Dialog>
 }

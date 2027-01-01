@@ -755,6 +755,8 @@ button.inbox-state svg { width: 15px; height: 15px; }
   .lightbox > a { width: 40px; margin-right: 54px; padding: 0; overflow: hidden; border-radius: 50%; font-size: 0; justify-content: center; gap: 0; }
   .lightbox > img { max-width: 100%; border-radius: 0; }
 }
+/* A dialog takes the focus itself when nothing inside it should; only its controls show a ring. */
+[data-slot="dialog-content"]:focus-visible { outline: none !important; }
 @media (forced-colors: active) {
   .message-check input { appearance: auto; }
   .message-check input:checked::before { content: none; }

@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useId, useRef, useState } from "react"
-import { Camera, QrCode, Upload } from "lucide-react"
+import { Camera, Image as ImageIcon, QrCode } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { parseContactCode } from "@/lib/contact-code"
 
@@ -133,21 +133,21 @@ export function QrScanner({ onScan, disabled = false, parseValue = parseContactC
   }
 
   const cancel = () => { stop(); setCamera("idle"); setReading(false); setExpanded(false); setError(null); setStatus(null) }
-  return <div className="min-w-0 space-y-2">
-    {!expanded ? <Button type="button" size="sm" variant="outline" disabled={disabled} aria-expanded={false} aria-controls={`${id}-scanner`} onClick={() => { setExpanded(true); setError(null); setStatus(null) }}><QrCode className="size-4" />Scan QR code</Button>
-      : <div id={`${id}-scanner`} className="space-y-3 rounded-lg border border-border bg-muted/30 p-3">
-        <p className="text-xs text-muted-foreground">{description}</p>
-        <video ref={video} playsInline muted aria-label="QR camera preview" className={camera === "idle" ? "hidden" : "aspect-video w-full rounded-md bg-black object-cover"} />
+  return <div className="set">
+    {!expanded ? <Button type="button" variant="secondary" className="justify-self-start" disabled={disabled} aria-expanded={false} aria-controls={`${id}-scanner`} onClick={() => { setExpanded(true); setError(null); setStatus(null) }}><QrCode />Scan QR code</Button>
+      : <div id={`${id}-scanner`} className="set">
+        <p className="help">{description}</p>
+        <video ref={video} playsInline muted aria-label="QR camera preview" className={camera === "idle" ? "hidden" : "qr-video"} />
         <div className="flex flex-wrap gap-2">
-          {camera === "idle" ? <Button type="button" size="sm" variant="outline" disabled={disabled || reading} onClick={() => void startCamera()}><Camera className="size-4" />Use camera</Button>
-            : <Button type="button" size="sm" variant="outline" onClick={() => { stop(); setCamera("idle") }}>Stop camera</Button>}
-          <Button type="button" size="sm" variant="outline" disabled={disabled || reading} onClick={() => fileInput.current?.click()}><Upload className="size-4" />Upload QR image</Button>
-          <Button type="button" size="sm" variant="ghost" onClick={cancel}>Cancel scan</Button>
+          {camera === "idle" ? <Button type="button" variant="secondary" disabled={disabled || reading} onClick={() => void startCamera()}><Camera />Use camera</Button>
+            : <Button type="button" variant="secondary" onClick={() => { stop(); setCamera("idle") }}>Stop camera</Button>}
+          <Button type="button" variant="secondary" disabled={disabled || reading} onClick={() => fileInput.current?.click()}><ImageIcon />Upload QR image</Button>
+          <Button type="button" variant="ghost" onClick={cancel}>Cancel scan</Button>
         </div>
         <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" aria-label="QR image" className="sr-only" tabIndex={-1} disabled={disabled || reading} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void readImage(file) }} />
-        {(camera !== "idle" || reading) && <p role="status" className="text-xs text-muted-foreground">{reading ? "Reading QR image…" : camera === "starting" ? "Starting camera…" : "Point the camera at the whole QR code."}</p>}
+        {(camera !== "idle" || reading) && <p role="status" className="help">{reading ? "Reading QR image…" : camera === "starting" ? "Starting camera…" : "Point the camera at the whole QR code."}</p>}
       </div>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {status && <p role="status" className="text-xs text-primary">{status}</p>}
+    {error && <p role="alert">{error}</p>}
+    {status && <p role="status" className="help">{status}</p>}
   </div>
 }

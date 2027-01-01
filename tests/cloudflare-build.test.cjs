@@ -52,3 +52,10 @@ test('elsewhere a missing tool is explained, and nothing is installed', () => {
     assert.deepEqual(fs.readdirSync(home), [])
   } finally { fs.rmSync(home, { recursive: true }) }
 })
+
+// A dry run skips this check, so only a real deployment would show it.
+test('wrangler does not take the project for an OpenNext one and hand the deployment over', () => {
+  assert.deepEqual(fs.readdirSync(root).filter(name => /^open-next\.config\./.test(name)), [])
+  const script = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts['build:legacy']
+  assert.ok(fs.existsSync(path.join(root, /--openNextConfigPath (\S+)/.exec(script)[1])))
+})

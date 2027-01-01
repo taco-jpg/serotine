@@ -47,7 +47,7 @@
     "native:test": "node --test tests/native-*.test.cjs native/desktop/*.test.cjs",
     "native:smoke": "node scripts/native-smoke.cjs",
     "dev:legacy": "next dev",
-    "build:legacy": "opennextjs-cloudflare build",
+    "build:legacy": "opennextjs-cloudflare build --openNextConfigPath legacy/open-next.config.ts",
     "start:legacy": "next start",
     "build:client": "node scripts/build-client.mjs",
     "build:worker": "node scripts/build-worker.mjs",

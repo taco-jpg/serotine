@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react"
 import { Button } from "@/components/ui/button"
-import { RefreshCw, CheckCircle2, XCircle } from "lucide-react"
+import { CheckCircle2, RefreshCw, XCircle } from "@/components/ui/icons"
 import { cn } from "@/lib/utils"
 
 interface LinearCaptchaProps {
@@ -148,16 +148,16 @@ export function LinearCaptcha({ onVerify, className }: LinearCaptchaProps) {
   const xIntercept = { x: -target.b / target.m, y: 0 }
 
   return (
-    <div className={cn("flex flex-col items-center space-y-4 w-full max-w-md mx-auto", className)}>
-      <div className="flex items-center justify-between w-full">
-        <div className="text-sm font-medium">Select the function that matches the graph</div>
-        <Button type="button" variant="ghost" size="icon" onClick={generateCaptcha} className="h-8 w-8" aria-label="Generate another graph">
-          <RefreshCw className="h-4 w-4" />
+    <div className={cn("captcha", className)}>
+      <div className="captcha-head">
+        <p>Select the function that matches the graph</p>
+        <Button type="button" variant="ghost" size="icon" onClick={generateCaptcha} className="thread-action" aria-label="Generate another graph">
+          <RefreshCw className="size-5" />
         </Button>
       </div>
 
-      <div className="relative flex w-full justify-center rounded-sm border border-border bg-background p-3 select-none">
-        <svg width={WIDTH} height={HEIGHT} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="h-auto max-w-full">
+      <div className="captcha-graph">
+        <svg width={WIDTH} height={HEIGHT} viewBox={`0 0 ${WIDTH} ${HEIGHT}`}>
           <defs>
             <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
               <polygon points="0 0, 10 3.5, 0 7" className="fill-foreground" />
@@ -233,22 +233,22 @@ export function LinearCaptcha({ onVerify, className }: LinearCaptchaProps) {
         </svg>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 w-full">
+      <div className="captcha-answers">
         {options.map((opt) => (
           <Button
             key={opt.id}
             type="button"
-            variant={selectedId === opt.id ? (isCorrect ? "default" : "destructive") : "outline"}
+            variant={selectedId === opt.id ? (isCorrect ? "default" : "destructive") : "ghost"}
             className={cn(
-              "w-full font-mono text-xs sm:text-sm transition-all",
-              selectedId === opt.id && isCorrect && "border-primary bg-primary text-primary-foreground",
+              "h-11 w-full rounded-[14px] font-mono text-[.8125rem] shadow-none",
+              selectedId !== opt.id && "bg-[var(--hover)] hover:bg-[var(--press)] dark:hover:bg-[var(--press)]",
             )}
             onClick={() => handleOptionClick(opt.id)}
             disabled={isCorrect === true}
           >
             {formatEquation(opt)}
             {selectedId === opt.id &&
-              (isCorrect ? <CheckCircle2 className="ml-2 h-4 w-4" /> : <XCircle className="ml-2 h-4 w-4" />)}
+              (isCorrect ? <CheckCircle2 className="size-5" /> : <XCircle className="size-5" />)}
           </Button>
         ))}
       </div>

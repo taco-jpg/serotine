@@ -17,9 +17,7 @@ export function SealDemo() {
   return (
     <figure className={styles.seal} data-seal>
       <div className={styles.sealWrite}>
-        <label htmlFor={id} className={styles.sealLabel}>You write<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-          <path d="m4 12-1 5 5-1L18 6l-4-4L4 12Zm7-7 4 4" />
-        </svg></label>
+        <label htmlFor={id} className={styles.sealLabel}>You write</label>
         <textarea id={id} name="seal-note" className={styles.sealInput} value={text} readOnly={!hydrated} maxLength={MAX_SEAL_INPUT} rows={3} placeholder="Type a message…"
           autoComplete="off" spellCheck={false} aria-describedby={`${id}-note`} onChange={event => setText(event.target.value)} data-seal-input />
       </div>
@@ -45,5 +43,5 @@ export function ThemeToggle() {
   const next = resolvedTheme === "dark" ? "light" : "dark"
   return <Button variant="ghost" isIconOnly isDisabled={!hydrated} className={styles.themeToggle}
     label={hydrated ? `Switch to ${next} theme` : "Change color theme"} onClick={() => setTheme(next)}
-    icon={<svg className={styles.themeGlyph} viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="6.5" stroke="currentColor" strokeWidth="1.4" /><path d="M10 3.5a6.5 6.5 0 0 1 0 13Z" fill="currentColor" /></svg>} />
+    icon={<svg className={styles.themeGlyph} viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="7.5" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.5a7.5 7.5 0 0 1 0 15Z" fill="currentColor" /></svg>} />
 }

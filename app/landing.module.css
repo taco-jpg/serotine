@@ -1,167 +1,163 @@
+/* The public page. The bar, the field and the lake come from site.css and globals.css; here are
+ * the headline, the example, and the two lists. Everything sits on one column. */
 .landing {
   --paper: var(--background);
   --ink: var(--foreground);
   --accent: var(--primary);
-  --rule: color-mix(in srgb, var(--border) 72%, transparent);
+  --t2: .875rem;
+  --t3: 1rem;
   --gutter: clamp(1.25rem, 5vw, 5rem);
-  background: var(--paper);
+  background-color: var(--paper);
   color: var(--ink);
-  font-family: var(--font-sans);
-  line-height: 1.55;
-  -webkit-font-smoothing: antialiased;
+  line-height: 1.5;
 }
 :global(html):has(.landing), :global(body):has(.landing) { overflow-x: clip; }
 .landing :where(h1, h2, h3, p, figure, ul, ol) { margin: 0; }
 .landing :where(a, button, textarea, [tabindex]):focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
-.landing :where(a, button) { transition: color var(--motion-feedback), background-color var(--motion-feedback); }
+.landing main:focus-visible { outline: none; }
 .skipLink {
   position: absolute;
   top: 12px;
   left: var(--gutter);
   z-index: 10;
-  padding: 8px 16px;
-  border-radius: var(--radius-control);
+  padding: 10px 18px;
+  border-radius: 14px;
   background: var(--ink);
   color: var(--paper);
   transform: translateY(-180%);
 }
 .skipLink:focus { transform: none; }
 
-.header, .footer, .section {
-  width: min(calc(100% - 2 * var(--gutter)), 67rem);
-  margin-inline: auto;
-}
-.header, .footer, .closing { display: flex; align-items: center; gap: 1rem; }
-.header { min-height: 5rem; max-width: var(--content-wide); width: calc(100% - 2 * var(--gutter)); }
-.brand { display: inline-flex; align-items: center; min-height: 44px; margin-right: auto; }
-.nav { display: flex; align-items: center; gap: clamp(1rem, 2.4vw, 2rem); margin-right: .5rem; }
-.nav a, .landing .quiet { display: inline-flex; align-items: center; min-height: 44px; font-size: .9rem; font-weight: 500; }
-.nav a { color: var(--muted-foreground); text-decoration: none; }
-.nav a:hover { color: var(--accent); }
+.nav a { text-decoration: none; }
 .header .themeToggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  min-width: 0;
+  height: 36px;
+  min-height: 0;
   padding: 0;
-  color: var(--muted-foreground);
   border-radius: 50%;
+  background: none;
+  color: var(--field-foreground);
 }
-.header .themeToggle:hover { background: var(--muted); color: var(--ink); }
-.themeGlyph { width: 21px; height: 21px; }
-.header .openApp, .landing .primary { border-radius: 100px; font-weight: 600; text-decoration: none; }
-.header .openApp { height: 42px; padding-inline: 1.25rem; color: var(--ink); background: transparent; }
-.header .openApp:hover { background: var(--card); border-color: var(--muted-foreground); }
-.landing .primary {
-  gap: 1rem;
-  height: 3.1rem;
-  padding-inline: 1.5rem;
-  font-size: .95rem;
-  background: var(--accent);
-  color: var(--primary-foreground);
-  box-shadow: 0 3px 6px color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.landing .primary:hover { background: color-mix(in srgb, var(--accent) 90%, var(--ink)); }
+.header .themeToggle:hover { background: var(--hover); color: var(--ink); }
+.header .themeToggle:active { background: var(--press); }
+.landing .themeGlyph { width: 20px; height: 20px; }
 
+.landing .openApp, .landing .primary { border: 0; font-weight: 600; letter-spacing: -.006em; text-decoration: none; }
+.landing .openApp { height: 40px; margin-left: 8px; padding-inline: 18px; border-radius: 20px; background: var(--card); box-shadow: var(--lift); color: var(--ink); font-size: var(--t2); }
+.landing .openApp:hover { color: var(--accent); }
+.landing .primary { height: 48px; padding-inline: 24px; border-radius: 16px; background: var(--accent); box-shadow: none; color: var(--primary-foreground); font-size: 1rem; }
+.landing .primary:hover { background: color-mix(in oklab, var(--accent) 90%, var(--ink)); }
+
+/* The lake ends under the panel that follows, so the example stands on its shore. */
 .hero {
+  --shore: clamp(20px, 2.6vw, 48px);
+  padding: clamp(3rem, 5vw, 5rem) var(--gutter) calc(clamp(9rem, 13vw, 16rem) + var(--shore));
   text-align: center;
-  padding: clamp(3.25rem, 5vw, 5.5rem) var(--gutter) clamp(10rem, 13vw, 15rem);
 }
 .landing .heroTitle, .landing .sectionTitle {
+  color: color-mix(in oklab, var(--accent) 13%, var(--ink));
   font-family: var(--font-serif);
   font-weight: 480;
   text-wrap: balance;
-  color: color-mix(in srgb, var(--accent) 13%, var(--ink));
 }
 .landing .heroTitle { font-size: clamp(3.45rem, 7.35vw, 7.8rem); line-height: 1.05; letter-spacing: -.05em; }
-.heroTitle em { color: var(--accent); font-style: italic; font-weight: 440; margin-right: .05em; }
-.hero .heroLine {
-  max-width: 26em;
-  margin: .8rem auto 1.75rem;
-  font-size: clamp(1rem, 1.4vw, 1.25rem);
-  color: var(--muted-foreground);
-  text-wrap: balance;
-  line-height: 1.55;
-}
+.heroTitle em { margin-right: .05em; color: var(--accent); font-style: italic; font-weight: 440; }
+.hero .heroLine { max-width: 26em; margin: .8rem auto 1.75rem; color: var(--field-foreground); font-size: clamp(1.0625rem, 1.4vw, 1.25rem); line-height: 1.5; text-wrap: balance; }
+.landing .sectionTitle { font-size: clamp(1.75rem, 2.6vw, 2.375rem); line-height: 1.15; letter-spacing: -.035em; }
 
-.section { padding-block: clamp(2.5rem, 4.4vw, 4.5rem); }
-.section + .section, .footer { border-top: 1px solid var(--rule); }
-.landing .sectionTitle { font-size: clamp(2rem, 3.25vw, 3rem); line-height: 1.1; letter-spacing: -.04em; }
-.section .itemTitle { font-size: 1rem; font-weight: 650; letter-spacing: -.015em; line-height: 1.5; margin-bottom: .35rem; }
-.steps, .limitList { list-style: none; padding: 0; display: grid; gap: 2rem; }
-.steps { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 2rem; }
-.section li p { font-size: .95rem; line-height: 1.65; color: var(--muted-foreground); }
-.limits { display: grid; grid-template-columns: 1fr 2fr; gap: 2rem; }
-.limitList { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.closing, .footer { justify-content: space-between; flex-wrap: wrap; }
-.footer { padding-block: 2rem max(2rem, env(safe-area-inset-bottom)); }
-.footer .footnote { color: var(--muted-foreground); font-size: .825rem; line-height: 1.6; }
+.section, .demo, .footer { width: min(100% - 2 * var(--gutter), 70rem); margin-inline: auto; }
+.section { padding-top: clamp(4rem, 7vw, 6.5rem); }
+.section .itemTitle { margin-bottom: 4px; color: inherit; font-size: var(--t3); font-weight: 600; line-height: 1.5; letter-spacing: -.01em; }
+.section li p { font-size: var(--t3); line-height: 1.5; text-wrap: pretty; }
 
-/* The sender, relay and recipient share one connected surface. */
-.seal {
-  margin-top: 1.75rem;
-  display: grid;
-  grid-template-columns: 1fr 1.25fr 1fr;
-  border-radius: var(--radius-surface);
-  border: 1px solid var(--rule);
-  background: var(--card);
-}
-.sealWrite, .sealCarry, .sealRead { min-width: 0; padding: 1.4rem clamp(1rem, 2vw, 2rem); }
-.sealCarry { border-inline: 1px solid var(--rule); background: color-mix(in srgb, var(--accent) 3%, var(--card)); }
-.sealLabel { display: flex; gap: .5rem; align-items: center; font-size: .875rem; font-weight: 650; margin-bottom: .8rem; }
-.sealLabel svg { height: .9rem; width: .9rem; color: var(--accent); }
-.sealInput, .bubble { min-height: 4.5rem; padding: .7rem .85rem; font: inherit; font-size: .95rem; line-height: 1.55; }
+/* What you write, what travels, and what arrives, in one panel. */
+.demo { position: relative; margin-top: calc(-1 * clamp(20px, 2.6vw, 48px)); padding: clamp(24px, 2.6vw, 36px) clamp(20px, 2.6vw, 36px) clamp(20px, 2vw, 28px); border-radius: 22px; background: var(--card); box-shadow: var(--lift); color: var(--card-foreground); }
+.seal { display: grid; grid-template-columns: 1fr 1.15fr 1fr; margin-top: 24px !important; }
+.sealWrite, .sealCarry, .sealRead { min-width: 0; }
+.sealWrite { padding-right: 28px; }
+.sealCarry, .sealRead { padding-left: 28px; border-left: 1px solid var(--line); }
+.sealCarry { padding-right: 28px; }
+.sealLabel { display: block; margin-bottom: 10px; color: var(--muted-foreground); font-size: var(--t2); font-weight: 600; line-height: 1.25rem; }
 .sealInput {
   display: block;
-  resize: vertical;
   width: 100%;
-  border-radius: var(--radius-control);
-  background: var(--card);
-  border: 1px solid var(--input);
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--hover);
   color: var(--ink);
+  font: inherit;
+  font-size: var(--t3);
+  line-height: 1.5;
+  min-height: 4.25rem;
+  field-sizing: content;
+  resize: none;
+  transition: background-color var(--motion-feedback), box-shadow var(--motion-feedback);
 }
-.bubble {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--message-outgoing-foreground);
-  background: var(--message-outgoing);
-  border-radius: 1rem 1rem 1rem .3rem;
-  min-height: 2.9rem;
-  width: fit-content;
+.sealInput::placeholder { color: var(--muted-foreground); opacity: 1; }
+.sealInput:hover { background: var(--press); }
+.landing .sealInput:focus { outline: none; background: var(--card); box-shadow: 0 0 0 1.5px var(--ring); }
+.cipher { color: var(--muted-foreground); font: .84rem/1.7 var(--font-mono); overflow-wrap: anywhere; }
+.bubble { width: fit-content; min-height: 2.5rem; max-width: 100%; padding: 8px 14px; border-radius: 18px 18px 18px 6px; background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); font-size: var(--t3); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.sealNote { grid-column: 1 / -1; margin-top: 24px; color: var(--muted-foreground); font-size: var(--t2); line-height: 1.45; }
+
+.steps, .limitList { display: grid; padding: 0; list-style: none; }
+.steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin-top: 28px !important; }
+.steps li { padding-top: 18px; border-top: 1px solid color-mix(in oklab, var(--ink) 16%, transparent); }
+.steps li p { color: var(--field-foreground); }
+
+.limits { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 40px; }
+.landing .quiet { display: inline-flex; align-items: center; min-height: 44px; margin-top: 4px; color: var(--field-foreground); font-size: var(--t2); font-weight: 500; text-decoration-color: color-mix(in oklab, currentColor 36%, transparent); text-underline-offset: 3px; }
+.landing .quiet:hover { color: var(--accent); }
+.limitList { padding: 8px clamp(20px, 2.6vw, 36px); border-radius: 22px; background: var(--card); box-shadow: var(--lift); color: var(--card-foreground); }
+.limitList li { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); gap: 24px; padding-block: 18px; }
+.limitList li + li { border-top: 1px solid var(--line); }
+.limitList li p { color: var(--muted-foreground); }
+
+.closing { display: grid; justify-items: center; gap: 24px; padding-block: clamp(5rem, 9vw, 8rem); text-align: center; }
+.footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 32px; padding-block: 24px max(24px, env(safe-area-inset-bottom)); border-top: 1px solid color-mix(in oklab, var(--ink) 14%, transparent); }
+.footer :global(.app-logo-mark) { width: 28px; height: 28px; }
+.footer :global(.app-logo-word) { font-size: 1.3125rem; }
+.footer .footnote { color: var(--field-foreground); font-size: var(--t2); line-height: 1.5; }
+
+@media (pointer: coarse) {
+  .header .themeToggle { width: 44px; height: 44px; }
+  .landing .openApp { height: 44px; border-radius: 22px; }
 }
-.cipher { font: .84rem/1.7 var(--font-mono); color: var(--muted-foreground); overflow-wrap: anywhere; }
-.sealNote { grid-column: 1 / -1; font-size: .8rem; color: var(--muted-foreground); padding: 1rem 1.4rem; border-top: 1px solid var(--rule); }
 @media (min-width: 50rem) and (max-height: 48rem) {
-  .hero { padding-block: 2.5rem clamp(8.5rem, 12vw, 13rem); }
-  .hero + .section { padding-top: 2.125rem; }
-  .seal { margin-top: 1.375rem; }
+  .hero { padding-top: 2.25rem; padding-bottom: calc(clamp(8.5rem, 12vw, 14rem) + var(--shore)); }
+}
+@media (max-width: 60rem) {
+  .limits { grid-template-columns: minmax(0, 1fr); gap: 20px; }
 }
 @media (max-width: 48rem) {
-  .nav { display: none; }
-  .header { gap: .4rem; min-height: 4.5rem; }
-  .header .openApp { padding-inline: .95rem; }
-  .steps, .limits, .limitList, .seal { grid-template-columns: 1fr; gap: 1.25rem; }
-  .seal { gap: 0; }
-  .sealWrite, .sealCarry, .sealRead { padding: 1.25rem; }
-  .sealCarry { border-inline: none; border-block: 1px solid var(--rule); }
-  .sealInput { font-size: 1rem; }
-  .closing { flex-direction: column; align-items: flex-start; }
+  .nav { display: none !important; }
+  .header .themeToggle { width: 44px; height: 44px; }
+  .landing .openApp { height: 44px; margin-left: 4px; border-radius: 22px; }
+  .seal, .steps { grid-template-columns: minmax(0, 1fr); }
+  .sealWrite, .sealCarry, .sealRead { padding-inline: 0; }
+  .sealCarry, .sealRead { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); border-left: 0; }
+  .steps { gap: 24px; }
+  .steps li { padding-top: 16px; }
+  .footer { flex-direction: column; align-items: flex-start; }
 }
 @media (max-width: 40rem) {
-  .hero { padding-top: 4rem; }
+  .hero { padding-top: 3.5rem; }
   .landing .heroTitle { font-size: clamp(3.25rem, 14.5vw, 4.75rem); }
   .hero .heroLine { max-width: 22rem; }
+  .limitList li { grid-template-columns: minmax(0, 1fr); gap: 0; padding-block: 16px; }
 }
 @media (max-width: 22rem) {
-  .landing { --gutter: .875rem; }
-  .header { gap: 0; }
-  .header .openApp { padding-inline: .7rem; }
+  .landing { --gutter: 1rem; }
+  .landing .openApp { padding-inline: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .landing *, .landing *::before, .landing *::after { transition: none; animation: none; }
 }
 @media (forced-colors: active) {
-  .header .openApp, .landing .primary, .sealInput, .bubble { border: 1px solid ButtonText; }
+  .demo, .limitList, .landing .openApp, .landing .primary, .sealInput, .bubble { border: 1px solid ButtonText; }
   .landing :focus-visible { outline-color: Highlight; }
 }

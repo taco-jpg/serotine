@@ -27,30 +27,23 @@ const limits = [
 ]
 
 function CreateIdentity() {
-  return <Button asChild size="lg" className={styles.primary}>
-    <Link prefetch={false} href="/login">
-      Create your identity
-      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false">
-        <path d="M3 10h14m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </Link>
-  </Button>
+  return <Button asChild className={styles.primary}><Link prefetch={false} href="/login">Create your identity</Link></Button>
 }
 
 export default function LandingPage() {
   return (
     <LandingTheme>
-      <div id="serotine-landing" className={styles.landing}>
+      <div id="serotine-landing" className={`site-field ${styles.landing}`}>
         <a href="#main" className={styles.skipLink}>Skip to content</a>
-        <header className={styles.header}>
-          <Link href="/" className={styles.brand} aria-label="Serotine home"><AppLogo /></Link>
+        <header className={`site-bar ${styles.header}`}>
+          <Link href="/" className="site-brand" aria-label="Serotine home"><AppLogo /></Link>
           <nav className={styles.nav} aria-label="On this page">
-            <TextLink type="inherit" color="secondary" href="#how-it-works">How it works</TextLink>
-            <TextLink type="inherit" color="secondary" href="#limits">Limits</TextLink>
-            <TextLink type="inherit" color="secondary" href={repository} target="_blank" rel="noopener noreferrer">Source</TextLink>
+            <TextLink type="inherit" color="inherit" className="site-link" href="#how-it-works">How it works</TextLink>
+            <TextLink type="inherit" color="inherit" className="site-link" href="#limits">Limits</TextLink>
+            <TextLink type="inherit" color="inherit" className="site-link" href={repository} target="_blank" rel="noopener noreferrer">Source</TextLink>
           </nav>
           <ThemeToggle />
-          <Button asChild variant="outline" className={styles.openApp}><Link prefetch={false} href="/chat">Open app</Link></Button>
+          <Button asChild className={styles.openApp}><Link prefetch={false} href="/chat">Open app</Link></Button>
         </header>
 
         <main id="main" tabIndex={-1}>
@@ -61,7 +54,7 @@ export default function LandingPage() {
             <CreateIdentity />
           </section>
 
-          <section id="how-it-works" className={styles.section} aria-labelledby="demo-title">
+          <section id="how-it-works" className={styles.demo} aria-labelledby="demo-title">
             <Heading level={2} id="demo-title" className={styles.sectionTitle}>What happens when you send a message?</Heading>
             <SealDemo />
           </section>

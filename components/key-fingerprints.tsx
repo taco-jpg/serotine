@@ -4,6 +4,7 @@ import { hasCodePairing } from "@/lib/direct-policy"
 import { PEER_ONLY } from "@/lib/peer-mode"
 import { useEffect, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { RegistrationDetails } from "@/components/registration-details"
 import { Input } from "@/components/ui/input"
 import { importKey } from "@/lib/crypto"
 import { loadIdentity, validateAddress, type Identity } from "@/lib/identity"
@@ -81,6 +82,7 @@ export function KeyFingerprints({ identity }: { identity: Identity }) {
       </Button>
     </div>}
     {registration && <p role={registration.ok ? "status" : "alert"} className={registration.ok ? "help" : undefined}>{registration.text}</p>}
+    {!PEER_ONLY && registration && <RegistrationDetails address={identity.publicKey} />}
   </section>
   <section className="set">
     <div className="field">

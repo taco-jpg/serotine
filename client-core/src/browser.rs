@@ -268,3 +268,8 @@ impl DirectAssembly {
             .map_err(|e| js_sys::Error::new(e).into())
     }
 }
+
+#[wasm_bindgen(js_name=heldForKeys)]
+pub fn held_for_keys(record: &str, owner: &str) -> bool {
+    parse(record).is_ok_and(|v| crate::model::held_for_keys(&v, owner))
+}

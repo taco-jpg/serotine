@@ -26,6 +26,7 @@ interface RustClient {
   fileCipher(key: CryptoKey, body: Uint8Array, descriptor: string, encrypt: boolean): Promise<ArrayBuffer>
   validSignal(kind: string, value: string, now: number): boolean
   directSignalText(data: string): string
+  heldForKeys(record: string, owner: string): boolean
   pairingCode(signal: string): string
   readPairingCode(code: string, peer: string, owner: string, now: number): string
   discoveryServer(value: string): string
@@ -98,7 +99,7 @@ export function projectInbox(core: RustClient, records: StoredEvent[], owner: st
     indices.set(value, snapshots.length)
     return snapshots.push(group) - 1
   }
-  const rows = records.map(({ key, local, legacy, receivedAt, sequence, delivered, error, event }) => {
+  const rows = records.map(({ key, local, legacy, receivedAt, sequence, delivered, error, missingPeerKey, event }) => {
     const { id, kind, author, conversationId, group, timestamp, route, recipients, payload: p } = event
     const payload = {
       expiresAt: p.expiresAt, destroyBefore: p.destroyBefore, secret: p.secret, ttlSeconds: p.ttlSeconds,
@@ -107,7 +108,7 @@ export function projectInbox(core: RustClient, records: StoredEvent[], owner: st
       groupInvitation: p.groupInvitation, groupAcceptance: p.groupAcceptance, invitation: p.invitation,
       attachment: p.attachment && { id: p.attachment.id, chunks: p.attachment.chunks, remote: !!p.attachment.remote },
     }
-    return { key, local, legacy, receivedAt, sequence, delivered, error,
+    return { key, local, legacy, receivedAt, sequence, delivered, error, missingPeerKey,
       event: { id, kind, author, conversationId, group: reference(group), timestamp, route, recipients, payload } }
   })
   const model: Projection = JSON.parse(core.messagingModel(JSON.stringify({ owner, contacts, preferences, snapshots, records: rows }), now, deleted))

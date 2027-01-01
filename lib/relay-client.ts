@@ -130,4 +130,4 @@ export const getEventFeed: typeof Actions.getEventFeed = (data, proof) => relay(
 export const getLegacyInbox: typeof Actions.getLegacyInbox = (data, proof) => relay("message:inbox", data, proof)
 export const retireIdentity: typeof Actions.retireIdentity = (data, proof) => relay("identity:retire", data, proof)
 export const publishPeerKey: typeof Actions.publishPeerKey = (data, proof) => relay("keys:publish", data, proof)
-export const readPeerKey: typeof Actions.readPeerKey = (data, proof) => relay("keys:read", data, proof)
+export const readPeerKey = (data: Parameters<typeof Actions.readPeerKey>[0], proof: RequestProof, beforeNativeRequest?: () => void): ReturnType<typeof Actions.readPeerKey> => relay("keys:read", data, proof, beforeNativeRequest)

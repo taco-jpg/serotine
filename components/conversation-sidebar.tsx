@@ -70,7 +70,7 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
     : conversation.kind === "self" ? <NoteAvatar size={size} />
       : <IdentityIcon pubKey={conversation.id} name={name} size={size} />)
   const muted = conversation.notificationMode === "muted"
-  const failed = !!conversation.sendError || (outgoing && last?.delivery === "failed")
+  const failed = !!conversation.sendError || !!conversation.heldForKeys?.length || (outgoing && last?.delivery === "failed")
   const author = collapsed || !last || notice || conversation.kind === "self" ? "" : outgoing ? "You" : conversation.kind === "group" && !last.private ? (displayName?.(last.senderPubKey) || "").split(" ")[0] : ""
   const empty = conversation.kind === "self" ? "Notes, links and files for yourself" : conversation.kind === "group" ? `${conversation.members.length} members` : "No messages yet"
   if (rustClient) return rustClient.renderRow(rowComponents, {

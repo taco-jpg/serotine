@@ -69,6 +69,34 @@ fn deleted(row: &V, cid: &str, prefs: &V) -> bool {
                     contains(&msg["attachmentKeys"], &json!([e["author"], x]).to_string())
                 })))
 }
+// Hold only the exact single-destination relay failure. Runtime and
+// persisted records share this check, including the original pre-marker text.
+const NO_BINDING: &str = "This relay returned no post-quantum keys for this address. Compare the address and relay with the receiving device under Security → Check key registration.";
+const OLD_NO_BINDING: &str =
+    "This contact has no post-quantum keys yet. Ask them to open the updated app, then retry.";
+pub fn held_for_keys(row: &V, owner: &str) -> bool {
+    let event = &row["event"];
+    let peer = s(event, "conversationId");
+    if row["local"] != true
+        || row["legacy"] == true
+        || event["author"] != owner
+        || event["route"] == "direct-only"
+        || peer == owner
+        || !crate::protocol::public_key(peer)
+        || list(&event["recipients"]).len() != 1
+        || event["recipients"][0] != peer
+        || contains(&row["delivered"], peer)
+    {
+        return false;
+    }
+    let prefix = format!("{}…{}: ", &peer[..8], &peer[peer.len() - 6..]);
+    match s(row, "error").strip_prefix(&prefix) {
+        Some(NO_BINDING) => row["missingPeerKey"] == true,
+        Some(OLD_NO_BINDING) => true,
+        _ => false,
+    }
+}
+
 fn delivery(row: &V) -> &'static str {
     let e = &row["event"];
     let direct = e["route"] == "direct-only";
@@ -215,7 +243,7 @@ fn message(index: usize, row: &V, owner: &str, cid: &str) -> V {
     if !e["route"].is_null() {
         m["route"] = e["route"].clone();
     }
-    if !row["error"].is_null() {
+    if !row["error"].is_null() && !held_for_keys(row, owner) {
         m["error"] = row["error"].clone();
     } else if e["route"] == "direct-only" && status == "failed" {
         m["error"] =
@@ -369,6 +397,7 @@ struct Inbox {
     membership: Membership,
     settings: Dict,
     errors: Dict,
+    holds: HashMap<String, Vec<V>>,
     invites: Invitations,
 }
 impl Inbox {
@@ -391,6 +420,7 @@ impl Inbox {
         ids.extend(membership.groups.keys().cloned());
         ids.extend(self.settings.keys().cloned());
         ids.extend(self.errors.keys().cloned());
+        ids.extend(self.holds.keys().cloned());
         ids.extend(strings(&prefs["accepted"]).map(str::to_owned));
         ids.extend(rows.keys().cloned());
         let mut chats = Vec::new();
@@ -453,6 +483,9 @@ impl Inbox {
             }
             if let Some(group) = g {
                 chat["group"] = group.clone();
+            }
+            if let Some(held) = self.holds.get(&id) {
+                chat["heldForKeys"] = json!(held);
             }
             if let Some(err) = self.errors.get(&id).filter(|v| v.is_string()) {
                 chat["sendError"] = err.clone();
@@ -567,7 +600,14 @@ pub fn reduce(data: &V, now: i64, include_deleted: bool) -> crate::Result<V> {
         }
         authorized.push(&row["key"]);
         let status = delivery(row);
-        if status == "failed" {
+        let held = status == "failed" && held_for_keys(row, owner);
+        if held {
+            inbox
+                .holds
+                .entry(cid.to_owned())
+                .or_default()
+                .push(e["id"].clone());
+        } else if status == "failed" {
             inbox.errors.insert(cid.into(), row["error"].clone());
         }
         if invitation || group["deleted"] == true {
@@ -585,11 +625,13 @@ pub fn reduce(data: &V, now: i64, include_deleted: bool) -> crate::Result<V> {
             "attachment-chunk" if author == owner => {
                 let ch = chunks.entry((cid, s(p, "attachmentId"))).or_default();
                 ch.indices.insert(n(p, "index"));
-                ch.failed |= status == "failed";
-                ch.pending |= status == "pending";
-                if ch.error.is_none() && !s(row, "error").is_empty() {
-                    ch.error = Some(s(row, "error").into());
+                if status == "failed" && !ch.failed {
+                    ch.failed = true;
+                    if !held {
+                        ch.error = row["error"].as_str().map(str::to_owned);
+                    }
                 }
+                ch.pending |= status == "pending";
             }
             k if visible(k) => {
                 messages
@@ -651,4 +693,46 @@ pub fn reduce(data: &V, now: i64, include_deleted: bool) -> crate::Result<V> {
         .map(|(_, g)| g)
         .collect();
     Ok(json!({"messages":output,"groups":groups,"conversations":chats,"authorized":authorized}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn holds_are_bound_to_a_single_undelivered_relay_recipient() {
+        let peer = format!("04{}", "a".repeat(128));
+        let owner = format!("04{}", "b".repeat(128));
+        let prefix = "04aaaaaa…aaaaaa: ";
+        let mut row = json!({"event":{"author":owner,"conversationId":peer,"recipients":[peer]},
+            "local":true,"delivered":[],"missingPeerKey":true,"error":format!("{prefix}{NO_BINDING}")});
+        assert!(held_for_keys(&row, &owner));
+        assert!(!held_for_keys(&row, &peer));
+        for (field, value) in [
+            ("legacy", json!(true)),
+            ("local", json!(false)),
+            ("delivered", json!([peer])),
+            ("missingPeerKey", json!(false)),
+            ("error", json!("Timeout")),
+            ("error", json!(NO_BINDING)),
+        ] {
+            let mut changed = row.clone();
+            changed[field] = value;
+            assert!(!held_for_keys(&changed, &owner));
+        }
+        for (field, value) in [
+            ("author", json!(peer)),
+            ("recipients", json!([peer, owner])),
+            ("recipients", json!([owner])),
+            ("route", json!("direct-only")),
+            ("conversationId", json!("group:invalid")),
+        ] {
+            let mut changed = row.clone();
+            changed["event"][field] = value;
+            assert!(!held_for_keys(&changed, &owner));
+        }
+        row.as_object_mut().unwrap().remove("missingPeerKey");
+        assert!(!held_for_keys(&row, &owner));
+        row["error"] = json!(format!("{prefix}{OLD_NO_BINDING}"));
+        assert!(held_for_keys(&row, &owner));
+    }
 }

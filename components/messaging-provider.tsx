@@ -36,6 +36,7 @@ const empty = {
   shareMessages: unavailable, sendText: unavailable, sendSecret: unavailable, setPrivateMode: unavailable, destroyPrivateHistory: unavailable, editMessage: unavailable, deleteMessage: unavailable, pinMessage: unavailable, createPoll: unavailable, vote: unavailable, createGroup: unavailable, updateGroup: unavailable, leaveGroup: unavailable,
   inviteGroupMember: unavailable, revokeGroupInvitation: unavailable, declineGroupInvitation: unavailable, dissolveGroup: unavailable, getPendingGroupInvitations: () => [],
   acceptRequest: unavailable, blockContact: unavailable, markRead: unavailable, archiveConversation: unavailable, deleteConversation: unavailable, setNotificationMode: unavailable, setReadReceipts: unavailable, requestNotifications: unavailable, retry: unavailable, sync: unavailable, sendEvent: unavailable, refresh: unavailable,
+  checkHeldKeys: unavailable, retryKeyHolds: unavailable,
   getAttachmentChunks: () => [],
   getPrivateMode: () => 0,
 } satisfies MessagingContextValue
@@ -115,6 +116,7 @@ export function MessagingProvider({ children }: { children: ReactNode }) {
     updateGroup: engine.updateGroup, leaveGroup: engine.leaveGroup, acceptRequest: engine.acceptRequest, blockContact: engine.blockContact, markRead: engine.markRead,
     archiveConversation: engine.archiveConversation, deleteConversation: engine.deleteConversation,
     setNotificationMode: engine.setNotificationMode, setReadReceipts: engine.setReadReceipts, requestNotifications: engine.requestNotifications, retry: engine.retry, sync: engine.sync,
+    checkHeldKeys: engine.checkHeldKeys, retryKeyHolds: engine.retryKeyHolds,
     sendEvent: engine.sendEvent, getAttachmentChunks: engine.getAttachmentChunks, refresh: engine.refresh,
   } : { ...empty, ready, error }, [engine, ready, error, revision])
   const communityValue = useMemo<CommunityContextValue>(() => ({

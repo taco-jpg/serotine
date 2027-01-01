@@ -4,7 +4,7 @@ import { PEER_ONLY, PEER_LIMITS } from "./peer-mode"
 import { maintainV5, releaseV5, v5Required } from "./v5/vault"
 import { v5Migration } from "./v5/witness"
 import { sendId, receiveId } from "./v5/packets"
-import { enrollDevice, KeyStorageError, PeerKeyError } from "./pq-peer"
+import { enrollDevice, KeyStorageError, MISSING_PEER_KEYS, MissingPeerKeyError, PeerKeyError, recipientKeys } from "./pq-peer"
 import { ProfileService } from "./profile-service"
 import { validProfileWire } from "./profiles"
 import { GROUP_INVITATION_MS, signGroupInvitation, signGroupAcceptance, validateGroupInvitation, validateGroupAcceptance, type GroupInvitationPreview, type GroupAdmissionStatus } from "./group-admission"
@@ -178,6 +178,24 @@ function canSendTo(record: StoredEvent, peer: string) {
   // explicit retry. New failures leave other destinations free to continue.
   return !record.delivered.includes(peer) && (!record.error || (!!record.failedRecipients && !record.failedRecipients.includes(peer)))
 }
+// Older outboxes only persisted the rendered error. Recognize precisely the
+// single-destination failure, never a generic verification or transport error.
+function heldForKeys(record: StoredEvent, owner: string) {
+  const { event, error } = record
+  if (rustClient) {
+    const { author, conversationId, route, recipients } = event
+    const { local, legacy, delivered, missingPeerKey } = record
+    return rustClient.heldForKeys(JSON.stringify({ local, legacy, delivered, error, missingPeerKey,
+      event: { author, conversationId, route, recipients } }), owner)
+  }
+  const peer = event.conversationId
+  if (!error || !record.local || record.legacy || event.author !== owner || event.route === "direct-only"
+    || !PUBLIC_KEY_PATTERN.test(peer) || peer === owner || event.recipients.length !== 1
+    || event.recipients[0] !== peer || record.delivered.includes(peer)) return false
+  const prefix = shortAddress(peer) + ": "
+  return (record.missingPeerKey === true && error === prefix + MISSING_PEER_KEYS) ||
+    error === prefix + "This contact has no post-quantum keys yet. Ask them to open the updated app, then retry."
+}
 export function isMultiPersonReceipt(event: MessagingEvent) {
   return (event.kind === "receipt" && validGroupId(event.conversationId)) || (event.kind === "community" && event.payload.community?.type === "receipt")
 }
@@ -292,18 +310,30 @@ export function buildMessagingModel(records: StoredEvent[], owner: string, conta
   // Legacy files wait for their chunk events. Remote files publish ciphertext before metadata.
   for (const message of messages.values()) if (message.attachment && !message.attachment.remote && message.senderPubKey === owner) {
     const chunks = ordered.filter(r => authorized.has(r.key) && r.event.kind === "attachment-chunk" && r.event.author === owner && conversationForEvent(r.event, owner) === message.conversationId && r.event.payload.attachmentId === message.attachment!.id)
+    const failed = chunks.find(r => outboxStatus(r) === "failed")
     if (new Set(chunks.map(r => r.event.payload.index)).size < message.attachment.chunks) message.delivery = "pending"
-    else if (chunks.some(r => outboxStatus(r) === "failed")) { message.delivery = "failed"; message.error = chunks.find(r => r.error)?.error }
-    else if (chunks.some(r => outboxStatus(r) === "pending")) message.delivery = "pending"
+    else if (failed) {
+      message.delivery = "failed"
+      message.error = heldForKeys(failed, owner) ? undefined : failed.error
+    } else if (chunks.some(r => outboxStatus(r) === "pending")) message.delivery = "pending"
   }
   const list = [...messages.values()].sort((a, b) => a.timestamp - b.timestamp || a.id.localeCompare(b.id))
   // Receipts and group controls can fail without producing a message bubble.
   // Keep their delivery errors with the affected conversation, not the inbox.
   const sendErrors = new Map<string, string>()
+  const holds = new Map<string, string[]>()
   for (const record of ordered) if (authorized.has(record.key) && outboxStatus(record) === "failed") {
-    sendErrors.set(conversationForEvent(record.event, owner), record.error!)
+    const id = conversationForEvent(record.event, owner)
+    if (heldForKeys(record, owner)) {
+      const ids = holds.get(id) ?? []
+      ids.push(record.event.id)
+      holds.set(id, ids)
+      // The live status replaces the persisted text, including legacy advice.
+      const message = messages.get(`${id}:${record.event.id}`)
+      if (message && message.error === record.error) message.error = undefined
+    } else sendErrors.set(id, record.error!)
   }
-  const ids = new Set([owner, ...contacts.map(c => c.pub), ...groups.keys(), ...privateSettings.keys(), ...list.map(m => m.conversationId), ...preferences.accepted, ...sendErrors.keys()])
+  const ids = new Set([owner, ...contacts.map(c => c.pub), ...groups.keys(), ...privateSettings.keys(), ...list.map(m => m.conversationId), ...preferences.accepted, ...sendErrors.keys(), ...holds.keys()])
   // Acceptance is local consent, not an authenticated membership snapshot.
   // Before the administrator publishes membership, only the invitation below
   // may represent this group; never synthesize a direct contact from its ID.
@@ -316,7 +346,7 @@ export function buildMessagingModel(records: StoredEvent[], owner: string, conta
     const known = id === owner || contacts.some(c => c.pub === id) || preferences.accepted.includes(id) || rows.some(m => m.senderPubKey === owner) || group?.admin === owner
     const blocked = preferences.blocked.includes(id) || !!(group && preferences.blocked.includes(group.admin))
     const activityAt = lastMessage?.timestamp ?? createdAt.get(id) ?? 0
-    return { id, kind: group ? "group" : id === owner ? "self" : "direct", name: group?.name ?? (id === owner ? "You" : contacts.find(c => c.pub === id)?.alias || shortAddress(id)), members: group ? terminalGroups.has(id) ? [] : group.members.filter(x => !left.get(id)?.has(x)) : id === owner ? [owner] : [owner, id], unreadCount: blocked ? 0 : rows.filter(m => m.senderPubKey !== owner && m.timestamp > (preferences.readAt[id] ?? 0)).length, lastMessage, updatedAt: activityAt, activityAt, notificationMode: preferences.notifications[id] ?? "all", blocked, request: !known && !blocked && !terminalGroups.has(id), archived: preferences.archived?.includes(id) ?? false, group, sendError: sendErrors.get(id), privateTtlSeconds: privateSettings.get(id)?.payload.ttlSeconds }
+    return { id, kind: group ? "group" : id === owner ? "self" : "direct", name: group?.name ?? (id === owner ? "You" : contacts.find(c => c.pub === id)?.alias || shortAddress(id)), members: group ? terminalGroups.has(id) ? [] : group.members.filter(x => !left.get(id)?.has(x)) : id === owner ? [owner] : [owner, id], unreadCount: blocked ? 0 : rows.filter(m => m.senderPubKey !== owner && m.timestamp > (preferences.readAt[id] ?? 0)).length, lastMessage, updatedAt: activityAt, activityAt, notificationMode: preferences.notifications[id] ?? "all", blocked, request: !known && !blocked && !terminalGroups.has(id), archived: preferences.archived?.includes(id) ?? false, group, sendError: sendErrors.get(id), heldForKeys: holds.get(id), privateTtlSeconds: privateSettings.get(id)?.payload.ttlSeconds }
   }).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
   for (const [id, preview] of invitations) {
     const invitation = preview.invitation, state = invitationStates.get(id)
@@ -1207,6 +1237,42 @@ export class MessagingEngine {
     for (const record of this.records) if (this.authorizedKeys.has(record.key) && record.event.kind === "attachment-chunk" && record.event.author === message.senderPubKey && conversationForEvent(record.event, this.identity.publicKey) === cid && record.event.payload.attachmentId === message.attachment.id && record.event.payload.index! < message.attachment.chunks) chunks.set(record.event.payload.index!, record.event.payload.data!)
     return [...chunks].map(([index, data]) => ({ index, data })).sort((a, b) => a.index - b.index)
   }
+  private assertKeyCheckAllowed(peer: string) {
+    this.assertActive()
+    const conversation = this.model.conversations.find(item => item.id === peer)
+    if (PEER_ONLY || this.hosted || !this.key || conversation?.kind !== "direct" || !conversation.heldForKeys?.length
+      || conversation.request || conversation.blocked || this.preferences.closedRetention?.includes(peer)
+      || this.getDeliveryMode(peer) !== "relay") throw new Error("Key checks are unavailable for this conversation.")
+  }
+  // Checking is read-only with respect to the outbox. Never release old failed
+  // messages, edits or receipts merely because the contact is now registered.
+  checkHeldKeys = async (peer: string) => {
+    const guard = () => this.assertKeyCheckAllowed(peer)
+    guard()
+    try {
+      await recipientKeys(this.key!, peer, { beforeRead: guard })
+      guard()
+      return true
+    } catch (cause) {
+      if (cause instanceof MissingPeerKeyError) return false
+      throw cause
+    }
+  }
+  retryKeyHolds = async (peer: string, ids: readonly string[]) => {
+    if (!await this.checkHeldKeys(peer)) throw new MissingPeerKeyError()
+    const selected = new Set(ids)
+    const owner = this.identity.publicKey
+    await this.refresh()
+    for (const record of this.records) {
+      if (record.event.conversationId !== peer || !selected.has(record.event.id)
+        || !this.authorizedKeys.has(record.key) || !heldForKeys(record, owner)) continue
+      this.assertKeyCheckAllowed(peer)
+      await saveStoredEvent(owner, { ...record, error: undefined, failedRecipients: undefined, missingPeerKey: undefined })
+    }
+    this.assertActive()
+    if (this.running) this.syncRequested = true
+    else await this.sync()
+  }
   retry = async (messageId?: string) => {
     this.assertActive()
     const directMessage = this.model.messages.find(m => m.id === messageId)
@@ -1223,10 +1289,11 @@ export class MessagingEngine {
       const matchingChunk = communityMessage
         ? sameCommunityMessage && communityData?.type === "attachment-chunk" && communityData.attachmentId === communityMessage.attachment?.id
         : message?.attachment && record.event.kind === "attachment-chunk" && record.event.payload.attachmentId === message.attachment.id
-      if (record.local && record.event.route !== "direct-only" && record.error && (!messageId || (record.event.id === messageId && sameCommunityMessage) || matchingChunk)) { this.assertActive(); await saveStoredEvent(this.identity.publicKey, { ...record, error: undefined, failedRecipients: undefined }) }
+      if (record.local && record.event.route !== "direct-only" && record.error && (!messageId || (record.event.id === messageId && sameCommunityMessage) || matchingChunk)) { this.assertActive(); await saveStoredEvent(this.identity.publicKey, { ...record, error: undefined, failedRecipients: undefined, missingPeerKey: undefined }) }
     }
     this.assertActive()
-    await this.sync()
+    if (this.running) this.syncRequested = true
+    else await this.sync()
   }
   sync = async () => {
     if (this.disposed || this.running || !this.key) return
@@ -1417,6 +1484,7 @@ export class MessagingEngine {
             if (this.disposed) return
             const message = error instanceof Error ? error.message : "Sending failed. Retry when connected."
             record.error = error instanceof PeerKeyError ? `${shortAddress(recipientPubKey)}: ${message}` : message
+            record.missingPeerKey = error instanceof MissingPeerKeyError && record.event.conversationId === recipientPubKey ? true : undefined
             record.failedRecipients = [...new Set([...(record.failedRecipients ?? []), recipientPubKey])]
             await saveStoredEvent(owner, record)
             if (error instanceof PeerKeyError) continue

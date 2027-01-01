@@ -77,7 +77,7 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
     {avatar}
     {conversation.unreadCount > 0 && <span aria-hidden="true" className="count-badge" data-muted={muted || undefined}>{countLabel(conversation.unreadCount)}</span>}
   </Link>
-  const failed = !!conversation.sendError || (outgoing && last?.delivery === "failed")
+  const failed = !!conversation.sendError || !!conversation.heldForKeys?.length || (outgoing && last?.delivery === "failed")
   const author = !last || notice || conversation.kind === "self" ? "" : outgoing ? "You" : conversation.kind === "group" && !last.private ? (displayName?.(last.senderPubKey) || "").split(" ")[0] : ""
   const prefix = place ? `${author ? `${author} in ` : ""}${place}: ` : author ? `${author}: ` : ""
   const empty = conversation.kind === "self" ? "Notes, links and files for yourself" : conversation.kind === "group" ? `${conversation.members.length} members` : "No messages yet"

@@ -49,6 +49,14 @@ const store = {
 }
 const relay = {
   publishPeerKey: async (data, proof) => ({ success: await authentication.verifyRequestProof('keys:publish', data, proof) }),
+  readPeerKey: async (data, proof) => {
+    assert.equal(await authentication.verifyRequestProof('keys:read', data, proof), true)
+    const identity = [alice, bob, charlie, dave].find(who => who.publicKey === data.address)
+    if (!identity) return { success: true, bundle: null }
+    const key = await cryptography.importKey(identity.privateKey, 'encryption', 'private')
+    const { bundle } = await load(path.join(root, 'lib/pq-peer.ts')).deviceFor(key)
+    return { success: true, bundle }
+  },
   storeEncryptedEvent: async (data, proof) => {
     assert.equal(await authentication.verifyRequestProof('event:send', data, proof), true)
     attempts.push({ owner: proof.publicKey, ...data })
@@ -346,6 +354,86 @@ test('failed fanout retains recipient acknowledgements and retries only its miss
   await sender.synchronize()
   assert.equal(attempts.filter(a => a.id === id && a.recipientPubKey === bob.publicKey).length, 1)
   assert.equal(sender.instance.model.messages.find(m => m.id === id).delivery, 'sent')
+})
+
+test('a saved missing-key banner recovers on the same address without replaying other failures', async t => {
+  const keys = load(path.join(root, 'lib/pq-peer.ts'))
+  const { shortAddress } = load(path.join(root, 'lib/identity.ts'))
+  const original = await engine(alice)
+  const id = await original.instance.sendText(bob.publicKey, 'A held message')
+  const receipt = await original.instance.sendEvent(bob.publicKey, 'receipt', { targetId: crypto.randomUUID(), receipt: 'delivered' })
+  const unrelated = await original.instance.sendText(charlie.publicKey, 'Other chat')
+  const hold = t.mock.method(cryptography, 'encryptForPeer', async () => { throw new keys.MissingPeerKeyError() })
+  await original.synchronize()
+  hold.mock.restore()
+  const row = [...recordsFor(alice.publicKey).values()].find(row => row.event.id === id)
+  assert.equal(row.missingPeerKey, true)
+  // Simulate a message stored by an unpatched browser, including the exact
+  // abbreviated prefix. No changes to the signed event or the address.
+  delete row.missingPeerKey
+  row.error = shortAddress(bob.publicKey) + ': This contact has no post-quantum keys yet. Ask them to open the updated app, then retry.'
+  const declined = await original.instance.sendText(bob.publicKey, 'Another failure')
+  rejectRecipient = bob.publicKey
+  rejectError = retiredRecipient
+  await original.synchronize()
+  rejectRecipient = undefined
+  original.instance.dispose()
+  const sender = await engine(alice)
+  const conversation = () => sender.instance.model.conversations.find(c => c.id === bob.publicKey)
+  assert.deepEqual(new Set(conversation().heldForKeys), new Set([id, receipt]))
+  assert.equal(conversation().sendError, retiredRecipient, 'other failures remain visible')
+  assert.equal(sender.instance.model.messages.find(m => m.id === id).error, undefined, 'old advice is replaced by the live check')
+  assert.equal(await sender.instance.checkHeldKeys(bob.publicKey), true)
+  await sender.synchronize()
+  assert.equal(packets.length, 0, 'a successful check is not permission to resend')
+  const missingAgain = t.mock.method(relay, 'readPeerKey', async () => ({ success: true, bundle: null }))
+  await assert.rejects(sender.instance.retryKeyHolds(bob.publicKey, [id, receipt]), keys.MissingPeerKeyError)
+  assert.equal(packets.length, 0, 'a cached positive lookup cannot release a send after a fresh null')
+  assert.deepEqual(new Set(conversation().heldForKeys), new Set([id, receipt]))
+  missingAgain.mock.restore()
+  await sender.instance.retryKeyHolds(bob.publicKey, [id, receipt, unrelated, declined])
+  await sender.synchronize()
+  await sender.synchronize()
+  assert.equal(packets.length, 2)
+  assert.deepEqual(new Set(packets.map(row => row.id)), new Set([receipt, id]))
+  assert.ok(packets.every(p => p.recipientPubKey === bob.publicKey && JSON.parse(p.encryptedData).version === 4))
+  assert.equal(conversation().heldForKeys, undefined)
+  assert.equal(conversation().sendError, retiredRecipient)
+  assert.deepEqual(sender.instance.model.conversations.find(c => c.id === charlie.publicKey).heldForKeys, [unrelated])
+})
+
+test('a key check cannot release a hold after a policy change or a pin conflict', async t => {
+  const keys = load(path.join(root, 'lib/pq-peer.ts'))
+  const sender = await engine(alice)
+  const id = await sender.instance.sendText(bob.publicKey, 'Held')
+  const hold = t.mock.method(cryptography, 'encryptForPeer', async () => { throw new keys.MissingPeerKeyError() })
+  await sender.synchronize()
+  hold.mock.restore()
+  const retry = () => sender.instance.retryKeyHolds(bob.publicKey, [id])
+  const direct = 'serotine.direct.v1:' + alice.publicKey + ':' + bob.publicKey
+  const entered = deferred(), release = deferred()
+  const lookup = t.mock.method(keys, 'recipientKeys', async (_key, _peer, { beforeRead }) => {
+    entered.resolve()
+    await release.promise
+    beforeRead()
+  })
+  const pending = retry()
+  await entered.promise
+  localValues.set(direct, '1')
+  release.resolve()
+  await assert.rejects(pending, /unavailable/)
+  await assert.rejects(retry(), /unavailable/)
+  assert.equal(lookup.mock.callCount(), 1)
+  lookup.mock.restore()
+  localValues.delete(direct)
+  localValues.set('serotine_pq_pin:' + alice.publicKey + ':' + bob.publicKey, '0'.repeat(128))
+  await assert.rejects(retry(), /key changed/)
+  prefs.set(alice.publicKey, { ...defaults(), blocked: [bob.publicKey] })
+  await sender.instance.refresh()
+  await assert.rejects(retry(), /unavailable/)
+  await sender.synchronize()
+  assert.equal(attempts.length, 0)
+  assert.equal(sender.instance.model.messages.find(m => m.id === id).delivery, 'failed')
 })
 
 test('a retired contact only fails its own conversation while healthy sends and incoming messages stay online', async () => {

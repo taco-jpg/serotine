@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { enrollDevice, KeyStorageError, PeerKeyError } from "./pq-peer"
 import { ProfileService } from "./profile-service"
 import { validProfileWire } from "./profiles"
@@ -38,8 +39,12 @@ const sameSet = (left: string[], right: string[]) => left.length === right.lengt
 const validTime = (value: number) => Number.isSafeInteger(value) && value > 0 && value <= Date.now() + 60_000
 const validId = (value: unknown): value is string => typeof value === "string" && ID_PATTERN.test(value)
 const validText = (value: unknown, max = MAX_MESSAGE_LENGTH): value is string => typeof value === "string" && !!value.trim() && value.length <= max
-function eventText(e: Omit<MessagingEvent, "signature"> | MessagingEvent) { return JSON.stringify(["serotine:event:v3", e.id, e.author, e.conversationId, e.recipients, e.timestamp, e.kind, e.payload, e.group ?? null, ...(e.route ? [e.route] : [])]) }
-function groupText(g: Omit<GroupState, "signature"> | GroupState) { return JSON.stringify(g.protocol === 2 ? ["serotine:group:v4", g.id, g.name, g.admin, g.members, g.epoch, g.updatedAt, g.admissions ?? [], g.legacyMembers ?? [], g.consumedInvitations ?? [], g.deleted ?? false] : ["serotine:group:v3", g.id, g.name, g.admin, g.members, g.epoch, g.updatedAt]) }
+function eventText(e: Omit<MessagingEvent, "signature"> | MessagingEvent) {
+  if (rustClient) return rustClient.eventText(JSON.stringify(e))
+  return JSON.stringify(["serotine:event:v3", e.id, e.author, e.conversationId, e.recipients, e.timestamp, e.kind, e.payload, e.group ?? null, ...(e.route ? [e.route] : [])]) }
+function groupText(g: Omit<GroupState, "signature"> | GroupState) {
+  if (rustClient) return rustClient.groupText(JSON.stringify(g))
+  return JSON.stringify(g.protocol === 2 ? ["serotine:group:v4", g.id, g.name, g.admin, g.members, g.epoch, g.updatedAt, g.admissions ?? [], g.legacyMembers ?? [], g.consumedInvitations ?? [], g.deleted ?? false] : ["serotine:group:v3", g.id, g.name, g.admin, g.members, g.epoch, g.updatedAt]) }
 async function signText(text: string, identity: Identity) {
   const key = await crypto.subtle.importKey("jwk", { ...identity.privateKey, key_ops: ["sign"] }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])
   return arrayBufferToHex(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(text)))

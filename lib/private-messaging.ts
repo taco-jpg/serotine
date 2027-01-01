@@ -1,8 +1,14 @@
+import { rustClient } from "./rust-client"
 import { PUBLIC_KEY_PATTERN } from "./protocol"
 import type { StoredEvent } from "./messaging-types"
 
 /** Only already signature-validated records may establish a destruction cutoff. */
 export function privateDestroyCutoffs(records: StoredEvent[], owner: string): Record<string, number> {
+  if (rustClient) {
+    const controls = records.filter(record => !record.legacy && record.event.kind === "private-destroy")
+      .map(({ event }) => ({ event }))
+    return JSON.parse(rustClient.privateDestroyCutoffs(owner, JSON.stringify(controls)))
+  }
   const cutoffs: Record<string, number> = {}
   for (const record of records) {
     const event = record.event

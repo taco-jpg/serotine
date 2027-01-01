@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { ID_PATTERN, PUBLIC_KEY_PATTERN } from "./protocol"
 import type { CommunityTransfer } from "./community-types"
 import { validateCommunityTransfers } from "./community-protocol"
@@ -15,6 +16,7 @@ export function retentionDescriptor(conversationId: string, owner: string, times
   return { kind: "direct", first, second, timestamp }
 }
 export async function retentionScopeId(descriptor: RetentionDescriptor): Promise<string> {
+  if (rustClient) return rustClient.retentionScope(JSON.stringify(descriptor))
   const value = descriptor.kind === "direct" ? ["direct", descriptor.first, descriptor.second] : [descriptor.kind, descriptor.founder, descriptor.key]
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(["serotine-retention-v1", ...value])))
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("")

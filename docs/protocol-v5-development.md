@@ -2,6 +2,10 @@
 
 Status: experimental; not a deployable protocol or security claim. No v4 application, runtime, schema or wire behavior is changed by this first increment. The owner may revise these decisions before the protocol is frozen.
 
+## Native Rust experiment
+
+The [nine-family native implementation](../experiments/protocol-v5/rust/README.md) runs separately from the original JavaScript research modules and all production clients. It includes a real two-device example, signed directory snapshots, a one-time prekey, encrypted persistent inbox and outbox, per-direction chains, bounded reordering and an ordered P-521/ML-KEM refresh. The experiment measures 80,392 application bytes for first contact with a three-byte text, and 76 to 800 extra bytes per later binary record. Those measurements apply to this one-device format only. They do not establish Signal parity, an optimal first-contact size or a production migration plan.
+
 ## Objective
 
 Retain Serotine's post-quantum identity authentication and adopt independently implemented, specification-led Signal-style session key evolution. Optimize routine messaging by avoiding public-key operations and large repeated key bundles when an authenticated session permits it. Do not trade authentication, forward secrecy or compromise recovery for speed.

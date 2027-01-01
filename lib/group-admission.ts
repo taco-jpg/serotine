@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { arrayBufferToHex, verifySignature } from "./crypto"
 import type { Identity } from "./identity"
 import { ID_PATTERN, PUBLIC_KEY_PATTERN } from "./protocol"
@@ -28,6 +29,7 @@ export async function signGroupInvitation(invitation: Omit<GroupInvitation, "sig
 }
 export async function validateGroupInvitation(value: unknown): Promise<boolean> {
   try {
+    if (rustClient) return rustClient.validGroupInvitation(JSON.stringify(value), Date.now())
     const i = value as GroupInvitation
     if (!i || typeof i !== "object" || !exact(i, ["id", "groupId", "admin", "invitee", "createdAt", "expiresAt", "signature"])
       || !ID_PATTERN.test(i.id) || !isGroupAddress(i.groupId) || !PUBLIC_KEY_PATTERN.test(i.admin) || !PUBLIC_KEY_PATTERN.test(i.invitee) || i.admin === i.invitee
@@ -44,6 +46,7 @@ export async function signGroupAcceptance(invitation: GroupInvitation, identity:
 }
 export async function validateGroupAcceptance(value: unknown): Promise<boolean> {
   try {
+    if (rustClient) return rustClient.validGroupAcceptance(JSON.stringify(value), Date.now())
     const a = value as GroupAcceptance
     return !!a && typeof a === "object" && exact(a, ["invitation", "acceptedAt", "signature"])
       && await validateGroupInvitation(a.invitation) && Number.isSafeInteger(a.acceptedAt) && a.acceptedAt >= a.invitation.createdAt - 60_000

@@ -16,12 +16,16 @@ const compiled = buildSync({ absWorkingDir: root, stdin: { resolveDir: root, con
   'export * from "./lib/identity"', 'export * from "./lib/crypto"',
   'export * from "./lib/pq-peer"', 'export * from "./lib/pq-public"',
   'export * from "./lib/request-auth"',
+  'export * from "./lib/message-format"', 'export * from "./lib/composer-mentions"',
+  'export * from "./lib/group-admission"', 'export * from "./lib/private-messaging"',
+  'export * from "./lib/retention-protocol"',
+  'export * from "./lib/messaging-history"', 'export * from "./lib/rust-client"',
 ].join('\n') }, bundle: true, platform: 'browser', format: 'cjs', target: 'es2022', write: false }).outputFiles[0].text;
-function client(fetcher = () => { throw new Error('Network forbidden'); }) {
+function client(fetcher = () => { throw new Error('Network forbidden'); }, engine) {
   const storage = new Map();
   const localStorage = { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) };
   const mod = { exports: {} };
-  new Function('module', 'exports', 'localStorage', 'window', 'fetch', compiled)(mod, mod.exports, localStorage, new EventTarget(), fetcher);
+  new Function('module', 'exports', 'localStorage', 'window', 'fetch', '__SEROTINE_CLIENT__', compiled)(mod, mod.exports, localStorage, new EventTarget(), fetcher, engine);
   return { api: mod.exports, localStorage };
 }
 
@@ -102,8 +106,8 @@ test('Rust transcript + noble/WebCrypto v4 packets interoperate with original cl
     assert.equal(url, '/api/relay');
     return route.POST(new Request(origin + url, init));
   };
-  async function newClient(backup) {
-    const c = client(fetcher);
+  async function newClient(backup, engine) {
+    const c = client(fetcher, engine);
     const password = 'synthetic transfer password';
     const identity = backup
       ? await c.api.restoreIdentityBackup(backup, password)
@@ -118,6 +122,20 @@ test('Rust transcript + noble/WebCrypto v4 packets interoperate with original cl
   assert.notEqual(a.address, b.address);
   await a.api.confirmDeviceEnrollment(a.key);
   await b.api.confirmDeviceEnrollment(b.key);
+
+  const rust = await newClient(undefined, wasm);
+  assert.equal(rust.api.rustClient, wasm);
+  await rust.api.confirmDeviceEnrollment(rust.key);
+  const direct = await rust.api.encryptForPeer('rust to legacy', rust.key, b.address);
+  assert.equal(await b.api.decryptFromPeer(direct, b.key, rust.address, 'incoming'), 'rust to legacy');
+  assert.equal(await rust.api.decryptFromPeer(direct, rust.key, b.address, 'outgoing'), 'rust to legacy');
+  const response = await b.api.encryptForPeer('legacy to rust', b.key, rust.address);
+  assert.equal(await rust.api.decryptFromPeer(response, rust.key, b.address, 'incoming'), 'legacy to rust');
+  for (const field of ['signature', 'pqSignature', 'ciphertext']) {
+    const packet = JSON.parse(response);
+    packet[field] = (packet[field].startsWith('A') ? 'B' : 'A') + packet[field].slice(1);
+    await assert.rejects(rust.api.decryptFromPeer(JSON.stringify(packet), rust.key, b.address, 'incoming'));
+  }
 
   const message = 'synthetic \u{1F9EA} cross-language v4 packet';
   const first = await a.provider.seal(message, a.key, b.address);
@@ -205,4 +223,49 @@ test('Rust transcript + noble/WebCrypto v4 packets interoperate with original cl
   for (const c of [a, b]) for (const secret of [c.identity.privateKey.d, c.identity.privateKey.serotinePQ]) {
     assert.equal(visible.includes(secret), false);
   }
+});
+
+test('Rust and original browser agree on UTF-16 edits, formatting and deletion merges', () => {
+  const old = client().api, rust = client(undefined, wasm).api;
+  const compare = (name, ...args) => {
+    const actual = rust[name](...args);
+    assert.deepEqual(actual, old[name](...args), name);
+    return actual;
+  };
+  const { content, span } = compare('insertMention', '🦇 @Lo', {start: 3, end: 6}, 'pk', ' Louis  B. ');
+  compare('findMentionQuery', '🦇 @Lo', 6);
+  compare('serializeMentionDraft', content, [span]);
+  compare('updateMentionSpans', content, 'x ' + content, [span]);
+  compare('updateMentionSpans', content, content, [span], span);
+  const ticks = String.fromCharCode(96);
+  for (const s of ['a $1.5 $$f$$', '🦇 \\(x\\) \\[z\\]', ticks+'x'+ticks, ticks.repeat(3)+'js\nx\n'+ticks.repeat(3),
+    ticks.repeat(3)+'\nabc', '\\('+'😀'.repeat(501)+'\\)', '\\\\(old\\)']) compare('parseMessageFormatting', s);
+  const marker = (admin, deletedAt) => ({ room: { deletedAt, eventKeys:[admin], messageIds:[admin], leftMembers:[admin],
+    group: { admin, epoch:deletedAt, signature: admin }, groupEvents: [{key:'a', receivedAt:deletedAt}] } });
+  compare('mergeMessageDeletions', marker('a', 12), marker('b', 3));
+  compare('mergeConversationDeletions', marker('a', 8), marker('a', 9));
+});
+
+test('Rust shares relay rules for group admission, retention and private history cutoffs', async () => {
+  const old = client().api, rust = client(undefined, wasm).api;
+  const first = await old.createIdentity(), second = await rust.createIdentity();
+  const admin = first.publicKey, invitee = second.publicKey;
+  const createdAt = Date.now();
+  const invitation = await old.signGroupInvitation({
+    id: webcrypto.randomUUID(), groupId: 'group:' + webcrypto.randomUUID(),
+    admin, invitee, createdAt, expiresAt: createdAt + 60000,
+  }, first);
+  assert.equal(await rust.validateGroupInvitation(invitation), true);
+  const acceptance = await rust.signGroupAcceptance(invitation, second);
+  assert.equal(await rust.validateGroupAcceptance(acceptance), true);
+  assert.equal(await old.validateGroupAcceptance(acceptance), true);
+  assert.equal(await rust.validateGroupAcceptance({ ...acceptance, acceptedAt: createdAt + 70000 }), false);
+  assert.equal(await rust.validateGroupInvitation({ ...invitation, invitee: admin }), false);
+  const descriptor = old.retentionDescriptor(invitee, admin, createdAt);
+  assert.equal(await rust.retentionScopeId(descriptor), await old.retentionScopeId(descriptor));
+  const record = {event: {kind:'private-destroy', author:admin, conversationId:invitee, recipients:[invitee],
+    timestamp:123, payload:{destroyBefore:122}}};
+  const events = [record, {...record, legacy:true}, {event:{...record.event, payload:{destroyBefore:124}}}];
+  assert.deepEqual(rust.privateDestroyCutoffs(events, invitee), old.privateDestroyCutoffs(events, invitee));
+  assert.deepEqual(rust.privateDestroyCutoffs(events, invitee), {[admin]:122});
 });

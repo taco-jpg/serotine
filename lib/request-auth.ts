@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { AUTH_WINDOW_MS, ID_PATTERN, PUBLIC_KEY_PATTERN, requestText, type RequestProof } from "./protocol"
 import { hexToArrayBuffer, arrayBufferToHex } from "./encoding"
 
@@ -6,7 +7,10 @@ import { hexToArrayBuffer, arrayBufferToHex } from "./encoding"
 export async function createRequestProof(action: string, payload: unknown, privateJwk: JsonWebKey, publicKey: string, timestamp = Date.now()): Promise<RequestProof> {
   const proof = { publicKey, timestamp, nonce: crypto.randomUUID() }
   const key = await crypto.subtle.importKey("jwk", { ...privateJwk, key_ops: ["sign"] }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])
-  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(requestText(action, payload, proof)))
+  const text = rustClient
+    ? rustClient.signingText(action, JSON.stringify(payload ?? null), publicKey, timestamp, proof.nonce)
+    : requestText(action, payload, proof)
+  const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(text))
   return { ...proof, signature: arrayBufferToHex(signature) }
 }
 

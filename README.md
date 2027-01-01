@@ -10,7 +10,7 @@ Direct voice/video calls, group calls, and community voice channels are describe
 
 The regular messenger now has a Rust server, with a native executable and a Cloudflare Worker compiled to WebAssembly. The relay, request authentication, key directory, group admission, retention, files, call and room coordination, direct signaling, WebSocket state, and storage maintenance live in `crates/serotine-core`.
 
-The existing React/TypeScript browser application is built into static assets. Its device-local identities, end-to-end encryption, IndexedDB history, backups, WebRTC media, and user interface are preserved. This is a Rust **server/runtime rewrite**, not a claim that the browser application has been rewritten in Rust. No Next.js server or OpenNext adapter is involved in the Rust serving path.
+The static browser loads Rust WebAssembly for routing, message formatting, mentions, deletion merging, signed request transcripts and v4 packet validation. React renders the interface. Browser adapters manage WebCrypto keys, post-quantum operations, IndexedDB, backups and WebRTC. See [the browser client](client-core/README.md) for compatibility tests.
 
 | Component | Source |
 | --- | --- |
@@ -18,6 +18,8 @@ The existing React/TypeScript browser application is built into static assets. I
 | Native HTTP/WebSocket server, SQLite and private object files | `crates/serotine-server` |
 | Cloudflare Worker, D1/R2 and existing Durable Objects | `crates/serotine-worker` |
 | Static browser entry and navigation adapter | `browser` |
+| Rust browser client and interoperability tests | [client-core](client-core/README.md) |
+| Native v5 experiment, offline only | [v5 Rust implementation](experiments/protocol-v5/rust/README.md) |
 | Build, deployment and migration notes | [Rust runtime guide](docs/rust-runtime.md) |
 
 ## Installed apps (SIP-10)
@@ -84,6 +86,8 @@ Install the Rust toolchain pinned in `rust-toolchain.toml`, Node.js 22.13 or new
 
 ```sh
 npm ci
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.131 --locked
 npm run build:client
 cargo run --locked -p serotine-server
 ```

@@ -1,12 +1,14 @@
-# Browser UI migration — lane 1
+# Browser Rust migration
 
-This is the regular human-facing messenger, not the server rewrite or the managed assistant. Stage 1 migrates **top-level page dispatch** into Rust/Wasm; every existing visual component and the single React messaging provider remain. The default build is unchanged. No protocol, authorization, address parser, identity/backup format, storage, API, native wrapper, hosted bot, SIP status, or v5 experiment is modified.
+The static browser builds both Rust modules by default. The small navigation module classifies routes. The [client crate](../client-core/README.md) handles packet validation, signed event transcripts, group invitations, retention scopes, private-message deletion controls, merging deletion markers, formatting and mentions. React and the messaging provider continue to own the UI lifecycle, storage and browser APIs. Neither module activates the native v5 experiment.
+
+The route module may be disabled with `SEROTINE_RUST_UI=0`. This leaves client validation active. The local attributes `data-serotine-route-engine` and `data-serotine-client-engine` show which implementations were loaded. A restrictive script policy can prevent WebAssembly compilation. In that case the original v4 client remains available. Rejection by an initialized Rust verifier always ends that operation.
 
 ## Framework decision
 
 | Option | Evaluation |
 | --- | --- |
-| Minimal Rust/Wasm (selected) | No new crates, framework, DOM runtime or generated binding package. Keep browser anchors, existing React layout/theme and accessible controls. Bound raw Wasm to 32 KiB (uncompressed; base64 overhead is additional). The byte-only ABI has no imports or network access. |
+| Minimal Rust/Wasm (selected) | The route module needs no generated binding package. The separate client module uses wasm-bindgen. Keep browser anchors, existing React layout/theme and accessible controls. Bound raw Wasm to 32 KiB (uncompressed; base64 overhead is additional). The byte-only ABI has no imports or network access. |
 | Leptos | Fine-grained reactive Rust UI, client-side mode and progressive enhancement; useful for future independently mounted islands. Adds a renderer/reactivity stack and transitive license/size audit. Avoid SSR/server functions in this migration. |
 | Yew | React-like components/virtual DOM, client-side renderer and JS interop. Conceptually familiar, but mounting two full renderers duplicates work until migration finishes. |
 | Dioxus | Rust signals and virtual DOM; cross-platform value, but its native/desktop choices are outside this lane. A second renderer/CLI is unjustified for dispatch. |
@@ -15,14 +17,15 @@ Upstream references: https://docs.rs/leptos/latest/leptos/ ; https://yew.rs/docs
 
 ## Boundary and rollback
 
-The existing browser adapter owns native History API, popstate/hashchange, anchors, external URL handling, scroll and query/fragment delivery. The new pure Rust classifier chooses landing, login, inbox, community, conversation candidate or 404. The existing TypeScript address parser still validates/decodes candidates. Route selection is synchronous (no second renderer or late provider remount); the same React page components and ChatLayoutClient instance remain. The current title/favicon behavior stays with the existing owners. Only normalized pathname bytes, bounded to 4096, cross a private non-shared module with zero imports; no query/fragment, message, key or storage access. The buffer is cleared after a call. The optional module is embedded in the existing JS entry (no separate request, MIME issue or stale asset). Missing, denied, malformed, overlong or trapped input uses the exact previous dispatch. The local data-serotine-route-engine DOM attribute distinguishes actual Wasm execution from fallback; no telemetry.
+The existing browser adapter owns native History API, popstate/hashchange, anchors, external URL handling, scroll and query/fragment delivery. The new pure Rust classifier chooses landing, login, inbox, community, conversation candidate or 404. The existing TypeScript address parser still validates/decodes candidates. Route selection is synchronous (no second renderer or late provider remount); the same React page components and ChatLayoutClient instance remain. The current title/favicon behavior stays with the existing owners. Only normalized pathname bytes, bounded to 4096, cross a private non-shared module with zero imports; no query/fragment, message, key or storage access. The buffer is cleared after a call. The route module is embedded in the existing JS entry (no separate request, MIME issue or stale asset). Missing, denied, malformed, overlong or trapped input uses the exact previous dispatch. The local data-serotine-route-engine DOM attribute distinguishes actual Wasm execution from fallback; no telemetry.
 
 No CSP change is required or proposed. A policy disallowing Wasm compilation will use fallback (see https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src). Do not add unsafe-eval to enable it. Keep native/legacy builds unchanged.
 
 ## Reproduce (development only)
 
-Use the existing pinned Rust toolchain and wasm32-unknown-unknown target; existing Node/npm dependencies and Playwright Chromium. No additional crates or network services. On a fresh clone with installed dependencies:
+Install the pinned Rust toolchain, the wasm32-unknown-unknown target, the repository npm dependencies and Playwright Chromium. Then run
 
+    cargo install wasm-bindgen-cli --version 0.2.131 --locked
     rustc --edition=2024 --test browser/rust-ui/route.rs -o /tmp/serotine-route-tests
     /tmp/serotine-route-tests
     SEROTINE_RUST_UI=1 node --test tests/rust-ui-route.test.cjs

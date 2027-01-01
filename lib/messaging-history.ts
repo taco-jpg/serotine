@@ -1,3 +1,6 @@
+// This standalone module also runs without a module loader.
+declare const __SEROTINE_CLIENT__: typeof import("./rust-client").rustClient
+const rustClient = typeof __SEROTINE_CLIENT__ === "undefined" ? undefined : __SEROTINE_CLIENT__
 import type { ConversationDeletion, MessageDeletion, MessagingPreferences, StoredEvent } from "./messaging-types"
 
 export function storedConversationId(record: StoredEvent, owner: string) {
@@ -50,6 +53,7 @@ export function isDeletedLegacyMessage(row: { peerPubKey: string; senderPubKey: 
 }
 
 export function mergeConversationDeletions(incoming: MessagingPreferences["deleted"] = {}, existing: MessagingPreferences["deleted"] = {}) {
+  if (rustClient) return JSON.parse(rustClient.mergeDeletions(JSON.stringify(incoming), JSON.stringify(existing), false)) as Record<string, ConversationDeletion>
   const merged: Record<string, ConversationDeletion> = { ...incoming }
   for (const [cid, local] of Object.entries(existing)) {
     const remote = merged[cid]
@@ -64,6 +68,7 @@ export function mergeConversationDeletions(incoming: MessagingPreferences["delet
 }
 
 export function mergeMessageDeletions(incoming: MessagingPreferences["deletedMessages"] = {}, existing: MessagingPreferences["deletedMessages"] = {}) {
+  if (rustClient) return JSON.parse(rustClient.mergeDeletions(JSON.stringify(incoming), JSON.stringify(existing), true)) as Record<string, MessageDeletion>
   const merged = mergeConversationDeletions(incoming, existing) as Record<string, MessageDeletion>
   for (const cid of Object.keys(merged)) merged[cid] = { ...merged[cid],
     messageIds: [...new Set([...(incoming[cid]?.messageIds ?? []), ...(existing[cid]?.messageIds ?? [])])],

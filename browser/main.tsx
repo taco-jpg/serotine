@@ -16,7 +16,9 @@ import { parseConversationAddress } from "../lib/conversation-route"
 import { RouteNotFound, useLocation, usePathname } from "./navigation"
 import { createRouteSelector, resolveRoute, RouteKind } from "./route-selection"
 
-// Defined only by the optional static-browser build. Legacy/native entrypoints
+import { rustClient } from "../lib/rust-client"
+
+// Defined by the static browser build. Legacy/native entrypoints
 // need neither a Rust compiler nor a change to their security policies.
 declare const __SEROTINE_ROUTE_WASM__: string | undefined
 const routeSelector = createRouteSelector(typeof __SEROTINE_ROUTE_WASM__ === "string" ? __SEROTINE_ROUTE_WASM__ : undefined)
@@ -41,6 +43,7 @@ function Routes() {
   useEffect(() => {
     // Local, non-identifying diagnostic; allows tests to distinguish Wasm from fallback.
     document.documentElement.dataset.serotineRouteEngine = routeEngine
+    document.documentElement.dataset.serotineClientEngine = rustClient ? "rust-wasm" : "webcrypto"
   }, [routeEngine])
   useEffect(() => {
     // The mounted chat layout owns its generic unread title across chat routes.

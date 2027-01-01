@@ -1,3 +1,7 @@
+// This standalone module also runs without a module loader.
+declare const __SEROTINE_CLIENT__: typeof import("./rust-client").rustClient
+const rustClient = typeof __SEROTINE_CLIENT__ === "undefined" ? undefined : __SEROTINE_CLIENT__
+
 export const MAX_DISPLAY_MATH_LENGTH = 2000
 export const MAX_INLINE_MATH_LENGTH = 1000
 
@@ -41,6 +45,7 @@ function inlineParts(text: string): MessageFormatPart[] {
 
 /** One grammar shared by received messages, the editor preview, and mention labels. */
 export function parseMessageFormatting(text: string): MessageFormatPart[] {
+  if (rustClient) return JSON.parse(rustClient.parseFormatting(text))
   const parts: MessageFormatPart[] = []
   const opening = /(?<!`)(`{3,})([^\n`]*)\n/g
   let start = 0

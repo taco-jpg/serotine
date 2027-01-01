@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Build the unchanged browser UI for the Rust service; no Next server runtime. */
+import { buildClientCore } from "./build-client-core.mjs"
 import { build } from "esbuild"
 import postcss from "postcss"
 import tailwind from "@tailwindcss/postcss"
@@ -12,9 +13,8 @@ import { FIRST_PAINT } from "../lib/first-paint.mjs"
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const destination = path.join(root, "dist", "client")
 const globals = path.join(root, "app", "globals.css")
-// Explicitly opt in to the isolated Rust navigation slice. Default and legacy
-// builds retain the existing toolchain and route behavior.
-const routeWasm = process.env.SEROTINE_RUST_UI === "1"
+const core = await buildClientCore(root)
+const routeWasm = process.env.SEROTINE_RUST_UI !== "0"
   ? (await (await import("./build-route-wasm.mjs")).buildRouteWasm()).toString("base64")
   : undefined
 await rm(destination, { recursive: true, force: true })
@@ -48,7 +48,8 @@ const result = await build({
     // environment values are copied into the application bundle.
     "process.env.NEXT_PUBLIC_GIPHY_API_KEY": JSON.stringify(process.env.NEXT_PUBLIC_GIPHY_API_KEY) ?? "undefined",
   },
-  loader: { ".module.css": "local-css", ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".svg": "file" },
+  inject: [core],
+  loader: { ".wasm": "binary", ".module.css": "local-css", ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".svg": "file" },
   external: ["/fonts/*", "/giphy/*"],
   plugins: [{
     name: "serotine-tailwind",

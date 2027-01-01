@@ -135,7 +135,7 @@ export function CommunityInboxActions({ community, archived, selected, onError, 
   const [open, setOpen] = useState(false)
   const locked = useRef(false)
   const trigger = useRef<HTMLButtonElement>(null)
-  const returnFocus = usePressMenu(trigger, ".chat-row", () => setOpen(true))
+  const returnFocus = usePressMenu(trigger, ".chat-row", open, () => setOpen(true))
   async function run(action: () => Promise<unknown>, notice: string) {
     if (locked.current) return
     locked.current = true; setBusy(true); onError("")

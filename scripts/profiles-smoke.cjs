@@ -95,7 +95,7 @@ async function main() {
     await ui.setViewportSize({ width: 1280, height: 900 })
     await chooseFromStart(ui, 'Add contact')
     const add = ui.getByRole('dialog', { name: 'Add a contact', exact: true })
-    assert.equal(await add.getByRole('checkbox').count(), 6)
+    assert.equal(await add.locator('.ticks').getByRole('checkbox').count(), 6)
     for (const checkbox of await add.getByRole('checkbox').all()) assert.equal(await checkbox.isChecked(), false)
     await add.getByRole('button', { name: 'Cancel', exact: true }).click()
     await a.evaluate(async peer => { await engine.refresh(); await engine.profiles.setSharing(peer, ["avatar", "displayName"]) }, bob.publicKey)

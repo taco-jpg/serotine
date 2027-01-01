@@ -4,18 +4,19 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
-const { spawn } = require('node:child_process')
+const { spawnNativeServer } = require('./native-server-support.cjs')
+const { execFileSync } = require('node:child_process')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3182'
 assert.match(port, /^\d+$/)
-const origin = `http://localhost:${port}`
+const origin = `http://127.0.0.1:${port}`
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 async function identity() {
   const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits', 'deriveKey'])
-  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex'), privateKey: await crypto.subtle.exportKey('jwk', pair.privateKey) }
+  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex'), privateKey: { ...await crypto.subtle.exportKey('jwk', pair.privateKey), serotinePQ: Buffer.from(crypto.getRandomValues(new Uint8Array(64))).toString('base64') } }
 }
 async function until(check, message, timeout = 30000) {
   const deadline = Date.now() + timeout
@@ -28,13 +29,13 @@ async function main() {
   const artifacts = process.env.SEROTINE_BROWSER_ARTIFACTS || fs.mkdtempSync('/tmp/serotine-staged-uploads-')
   fs.mkdirSync(artifacts, { recursive: true })
   const logPath = path.join(artifacts, 'server.log'), log = fs.openSync(logPath, 'w')
-  const server = spawn(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), 'dev', '--webpack', '--port', port, '--hostname', '127.0.0.1'], { cwd: root, env: process.env, stdio: ['ignore', log, log] })
+  const server = spawnNativeServer({ root, port, artifacts, log })
   let browser, sender, recipient
   try {
     await until(async () => {
       if (server.exitCode !== null) throw new Error(fs.readFileSync(logPath, 'utf8').slice(-3000))
       try { return (await fetch(`${origin}/api/files`, { signal: AbortSignal.timeout(3000) })).ok } catch { return false }
-    }, 'Next did not become ready', 120000)
+    }, 'Server did not become ready', 120000)
     const configuration = await (await fetch(`${origin}/api/files`)).json()
     assert.equal(configuration.available, true, 'local R2 binding must be enabled for this suite')
     assert.equal(configuration.maxFileBytes, 1024 ** 3)
@@ -146,11 +147,7 @@ async function main() {
     await sender.screenshot({ path: path.join(artifacts, 'backpack-mobile.png'), animations: 'disabled', style: 'nextjs-portal { display: none; }' })
     assert.deepEqual(errors, [])
     console.log(`PASS Backpack saves in browser and shows 5 GB / 1 GB limits at 320px; artifacts: ${artifacts}`)
-    await new Promise((resolve, reject) => {
-      const cleanup = spawn(process.execPath, [path.join(root, 'scripts/file-upload-cleanup.cjs'), origin], { cwd: root, stdio: 'inherit' })
-      cleanup.once('error', reject)
-      cleanup.once('exit', code => code === 0 ? resolve() : reject(new Error(`File cleanup exited with ${code}`)))
-    })
+    execFileSync(process.execPath, [path.join(root, 'scripts/file-upload-cleanup.cjs'), origin], { cwd: root, stdio: 'inherit' })
   } catch (error) {
     for (const [name, page] of [['sender', sender], ['recipient', recipient]]) if (page && !page.isClosed()) {
       await page.screenshot({ path: path.join(artifacts, `${name}-failure.png`), fullPage: true, animations: 'disabled' }).catch(() => {})

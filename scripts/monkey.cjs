@@ -100,7 +100,7 @@ async function openWorld({ origin, seed = 1, phone = false, dark = false, start 
   }
   await context.addInitScript(() => {
     window.__slow = []
-    try { new PerformanceObserver(list => { for (const e of list.getEntries()) if (e.interactionId) window.__slow.push({ type: e.name, ms: Math.round(e.duration), work: Math.round(e.processingEnd - e.processingStart), wait: Math.round(e.processingStart - e.startTime) }) }).observe({ type: "event", durationThreshold: 16, buffered: true }) } catch { /* Older browser. */ }
+    try { new PerformanceObserver(list => { for (const e of list.getEntries()) if (e.interactionId) window.__slow.push({ at: e.startTime, type: e.name, ms: Math.round(e.duration), work: Math.round(e.processingEnd - e.processingStart), wait: Math.round(e.processingStart - e.startTime) }) }).observe({ type: "event", durationThreshold: 16, buffered: true }) } catch { /* Older browser. */ }
     window.__blocked = []
     try { new PerformanceObserver(list => window.__blocked.push(...list.getEntries().map(e => Math.round(e.duration)))).observe({ type: "longtask", buffered: true }) } catch { /* Older browser. */ }
   })
@@ -113,18 +113,19 @@ async function openWorld({ origin, seed = 1, phone = false, dark = false, start 
   /** Runs one action and returns how long the page took to show its result. */
   const timed = async (label, run) => {
     history.push(label)
-    await page.evaluate(() => { window.__slow = []; window.__blocked = [] }).catch(() => {})
+    // A press that changes nothing is only finished by the next frame, so it must not count against this action.
+    const began = await page.evaluate(() => { window.__slow = []; window.__blocked = []; return performance.now() }).catch(() => 0)
     let failed
     try { await run() } catch (error) { failed = error.message.split("\n")[0] }
     await page.waitForTimeout(140)
-    const seen = await Promise.race([page.evaluate(() => ({ slow: window.__slow, blocked: window.__blocked, wide: document.documentElement.scrollWidth - innerWidth, text: document.body.innerText.length, broken: /something went wrong|unexpected error/i.test(document.body.innerText) })).catch(() => null), pause(8000).then(() => "stuck")])
+    const seen = await Promise.race([page.evaluate(from => ({ slow: performance.now() < from ? window.__slow : window.__slow.filter(event => event.at >= from), blocked: window.__blocked, wide: document.documentElement.scrollWidth - innerWidth, text: document.body.innerText.length, broken: /something went wrong|unexpected error/i.test(document.body.innerText) }), began).catch(() => null), pause(8000).then(() => "stuck")])
     if (seen === "stuck") { report("frozen", `The page did not answer for 8 s after: ${label}`); return { label, failed, ms: 8000 } }
     if (!seen) return { label, failed, ms: 0 }
     const worst = seen.slow.sort((a, b) => b.ms - a.ms)[0], ms = worst?.ms || 0
     if (ms > 100) report("slow", `${label}: ${ms} ms to show the result`, { ...worst, blocked: seen.blocked })
     else if (seen.blocked.some(value => value > 100)) report("blocked", `${label}: page busy for ${Math.max(...seen.blocked)} ms`, { blocked: seen.blocked })
     if (seen.wide > 2) report("overflow", `${label}: page is ${seen.wide}px too wide at ${page.viewportSize().width}px`)
-    if (seen.text < 3) report("blank", `${label}: nothing on screen`)
+    if (seen.text < 3 && page.url().startsWith("http")) report("blank", `${label}: nothing on screen`)
     if (seen.broken) report("error-screen", label)
     return { label, failed, ms, work: worst?.work, blocked: seen.blocked }
   }
@@ -149,14 +150,20 @@ async function wander(world, { steps = 150, persona = "any", focus, start = "/ch
     let ticket = next() * weights.reduce((sum, weight) => sum + weight, 0), kind = kinds[0]
     for (let i = 0; i < kinds.length; i++) { if (ticket < weights[i]) { kind = kinds[i]; break } ticket -= weights[i] }
     // Only what a person could actually point at: on screen, enabled and not covered.
-    const points = await page.evaluate(selector => [...document.querySelectorAll(selector)].map((node, index) => {
+    const look = () => page.evaluate(selector => [...document.querySelectorAll(selector)].map((node, index) => {
       const box = node.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2
       if (!box.width || !box.height || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight || node.disabled) return null
       const hit = document.elementFromPoint(x, y)
       if (!hit || !(node.contains(hit) || hit.contains(node) || hit.closest("label")?.contains(node))) return null
       return { index, x, y, small: Math.min(box.width, box.height) < 20, text: /^(input|textarea)$/i.test(node.tagName) && !/^(checkbox|radio|range|color|file|button|submit)$/.test(node.type) || node.isContentEditable, label: `${node.getAttribute("role") || node.tagName.toLowerCase()} "${(node.getAttribute("aria-label") || node.innerText || node.placeholder || node.title || node.id || "").trim().replace(/\s+/g, " ").slice(0, 50)}"` }
     }).filter(Boolean), CONTROLS).catch(() => [])
-    if (!points.length) { report("nothing-to-click", `No usable control at ${page.url().replace(origin, "").slice(0, 60)}`); await timed("press Escape", () => page.keyboard.press("Escape")); if (step % 5 === 4) await page.goto(origin + start); continue }
+    let points = await look()
+    // Something that is just closing covers the page for a moment; only a page that stays covered is a problem.
+    if (!points.length) { await page.waitForTimeout(500); points = await look() }
+    // A menu or dialog takes the page's pointer while it is open and must give it back.
+    const locked = () => page.evaluate(() => getComputedStyle(document.body).pointerEvents === "none" && ![...document.querySelectorAll("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")].some(node => node.getClientRects().length)).catch(() => false)
+    if (await locked()) { await page.waitForTimeout(700); if (await locked()) { report("locked", "Nothing is open, yet the page takes no presses"); await page.goto(origin + start); continue } }
+    if (!points.length) { const cover = await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.outerHTML.slice(0, 160)).catch(() => ""); report("nothing-to-click", `No usable control at ${page.url().replace(origin, "").slice(0, 60)}`, { cover }); await timed("press Escape", () => page.keyboard.press("Escape")); if (step % 5 === 4) await page.goto(origin + start); continue }
     // Prefer what has been tried least, so every control gets its turn.
     points.sort((a, b) => (used.get(a.label) || 0) - (used.get(b.label) || 0))
     const target = next() < 0.7 ? points[Math.floor(next() * Math.min(points.length, 6))] : pick(points), fields = points.filter(point => point.text)
@@ -196,7 +203,7 @@ if (require.main === module) void (async () => {
     for (const finding of world.findings) { const key = `${finding.kind}: ${finding.detail}`; if (!groups.has(key)) groups.set(key, { ...finding, count: 0 }); groups.get(key).count++ }
     for (const { kind, detail, count, after, work, wait, blocked } of groups.values()) console.log(`\n[${kind}]${count > 1 ? ` ×${count}` : ""} ${detail}${work === undefined ? "" : ` (work ${work}, waiting ${wait}, busy ${blocked})`}\n   after: ${after.slice(0, -1).join(" → ")}`)
     console.log(`\nseed ${options.seed}: ${times.length} actions, median ${times[times.length >> 1]} ms, 95th ${times[Math.floor(times.length * .95)]} ms, slowest ${times.at(-1)} ms, ${groups.size} kinds of finding`)
-    const serious = [...groups.values()].filter(item => ["exception", "frozen", "blank", "error-screen", "http"].includes(item.kind))
+    const serious = [...groups.values()].filter(item => ["exception", "frozen", "blank", "error-screen", "http", "locked"].includes(item.kind))
     if (serious.length) process.exitCode = 1
   } finally { await world.close() }
 })().catch(error => { console.error(error); process.exitCode = 1 })

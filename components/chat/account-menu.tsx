@@ -2,6 +2,7 @@
 
 import { PEER_ONLY } from "@/lib/peer-mode"
 import { useRef, useState } from "react"
+import { WarmUp } from "@/components/warm-up"
 import { AccountTools } from "@/components/account-tools"
 import { useAppearance } from "@/components/mode-toggle"
 import { Bell, Check, Copy, MonitorSmartphone, Puzzle, QrCode, UserRound } from "@/components/ui/icons"
@@ -33,6 +34,21 @@ export function AccountMenu({ identity, name, status, copied, onCopy, onInvite, 
   const { label, recoveryStyle, items, dialog } = useAppearance(trigger)
   // Dialogs opened from a menu item wait a frame so the menu hands focus back first.
   const later = (action: () => void) => () => requestAnimationFrame(action)
+  const contents = <>
+    <div className="account-card">
+      <IdentityIcon pubKey={identity.publicKey} name={name || undefined} size={40} />
+      <p><span>{name || "Your identity"}</span><span>{STATUS[status].short}</span></p>
+    </div>
+    <DropdownMenuItem onSelect={later(onProfile)}><UserRound />Edit profile</DropdownMenuItem>
+    <DropdownMenuItem onSelect={later(onInvite)}><QrCode />Invite a friend</DropdownMenuItem>
+    <DropdownMenuItem onSelect={event => { event.preventDefault(); onCopy() }}>{copied ? <Check /> : <Copy />}<span className="min-w-0 flex-1 whitespace-nowrap">{copied ? "Address copied" : "Copy my address"}</span><span className="menu-hint">{shortAddress(identity.publicKey)}</span></DropdownMenuItem>
+    <DropdownMenuSeparator />
+    <DropdownMenuItem onSelect={later(onSettings)}><Bell />Notifications and privacy</DropdownMenuItem>
+    <DropdownMenuItem onSelect={later(() => setToolsOpen(true))}><MonitorSmartphone />Backups and linked devices</DropdownMenuItem>
+    <DropdownMenuItem onSelect={later(onPlugins)}><Puzzle />Plugins</DropdownMenuItem>
+    <DropdownMenuSeparator />
+    <div role="group" aria-label={label}>{items}</div>
+  </>
   return <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -41,23 +57,12 @@ export function AccountMenu({ identity, name, status, copied, onCopy, onInvite, 
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={8} style={recoveryStyle} className="w-76">
-        <div className="account-card">
-          <IdentityIcon pubKey={identity.publicKey} name={name || undefined} size={40} />
-          <p><span>{name || "Your identity"}</span><span>{STATUS[status].short}</span></p>
-        </div>
-        <DropdownMenuItem onSelect={later(onProfile)}><UserRound />Edit profile</DropdownMenuItem>
-        <DropdownMenuItem onSelect={later(onInvite)}><QrCode />Invite a friend</DropdownMenuItem>
-        <DropdownMenuItem onSelect={event => { event.preventDefault(); onCopy() }}>{copied ? <Check /> : <Copy />}<span className="min-w-0 flex-1 whitespace-nowrap">{copied ? "Address copied" : "Copy my address"}</span><span className="menu-hint">{shortAddress(identity.publicKey)}</span></DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={later(onSettings)}><Bell />Notifications and privacy</DropdownMenuItem>
-        <DropdownMenuItem onSelect={later(() => setToolsOpen(true))}><MonitorSmartphone />Backups and linked devices</DropdownMenuItem>
-        <DropdownMenuItem onSelect={later(onPlugins)}><Puzzle />Plugins</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <div role="group" aria-label={label}>{items}</div>
+        {contents}
       </DropdownMenuContent>
     </DropdownMenu>
     <span role="status" className="sr-only">{STATUS[status].full}</span>
     <AccountTools identity={identity} open={toolsOpen} onOpenChange={setToolsOpen} />
     {dialog}
+    <WarmUp>{contents}</WarmUp>
   </>
 }

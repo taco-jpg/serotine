@@ -362,6 +362,20 @@ test('authenticated private plugin negotiation enables both peers without messag
   assert.deepEqual(sender.instance.records.find(row => row.event.id === id).event.payload.plugin, { id: plugins.PRIVATE_CHAT_PLUGIN_ID, version: '1.0.0' })
 })
 
+test('a compatibility question that could not reach a contact yet is asked again once they are there', async t => {
+  const sender = await engine(alice, t, false), receiver = await engine(bob, t, false)
+  await sender.instance.acceptRequest(bob.publicKey); await receiver.instance.acceptRequest(alice.publicKey)
+  const send = relay.storeEncryptedEvent
+  relay.storeEncryptedEvent = async () => { throw new Error('This contact has not set up yet.') }
+  try { await sender.instance.setPluginEnabled(plugins.PRIVATE_CHAT_PLUGIN_ID, true, true); await sender.sync() }
+  finally { relay.storeEncryptedEvent = send }
+  assert.equal(packets.length, 0)
+  await receiver.instance.setPluginEnabled(plugins.PRIVATE_CHAT_PLUGIN_ID, true, true)
+  for (let i = 0; i < 4; i++) { await receiver.sync(); await sender.sync() }
+  assert.equal(receiver.instance.getPluginAvailability(plugins.PRIVATE_CHAT_PLUGIN_ID, alice.publicKey).available, true)
+  assert.equal(sender.instance.getPluginAvailability(plugins.PRIVATE_CHAT_PLUGIN_ID, bob.publicKey).available, true)
+})
+
 test('unknown, unsupported and blocked peers cannot activate shared private behavior', async t => {
   const sender = await engine(alice, t, false), receiver = await engine(bob, t, false)
   await sender.instance.setPluginEnabled(plugins.PRIVATE_CHAT_PLUGIN_ID, true, true)
@@ -435,6 +449,30 @@ test('capability versions, replay nonces, and changed device sessions fail close
   assert.equal(negotiation.availability(bob.publicKey, manifest, now + 2).available, true)
   negotiation.observe(bob.publicKey, { protocol: 1, session: crypto.randomUUID(), sequence: 1, plugins: [{ id: manifest.id, version: manifest.version }] }, now + 3, now + 3)
   assert.equal(negotiation.availability(bob.publicKey, manifest, now + 3).available, false)
+})
+
+test('an answer that arrives late, or from another open tab, still agrees on private chat', () => {
+  const manifest = plugins.FIRST_PARTY_PLUGINS[0], on = [{ id: manifest.id, version: manifest.version }], now = 1_000_000
+  const ready = negotiation => negotiation.availability('peer', manifest, now).available
+
+  const late = new plugins.PluginNegotiation(), peer = new plugins.PluginNegotiation()
+  const answer = peer.advertise(on, { responseTo: late.challenge('peer', now) })
+  late.observe('peer', peer.advertise(on, { request: crypto.randomUUID() }), now, now)
+  assert.equal(ready(late), false, 'a statement alone proves nothing')
+  late.observe('peer', answer, now, now)
+  assert.equal(ready(late), true, 'an answer overtaken by a later event counts')
+
+  const off = new plugins.PluginNegotiation(), leaving = new plugins.PluginNegotiation()
+  const stale = leaving.advertise(on, { responseTo: off.challenge('peer', now) })
+  off.observe('peer', leaving.advertise([]), now, now); off.observe('peer', stale, now, now)
+  assert.equal(ready(off), false, 'a late answer never brings back what was turned off since')
+
+  const tabs = new plugins.PluginNegotiation(), first = new plugins.PluginNegotiation(), second = new plugins.PluginNegotiation()
+  const question = tabs.challenge('peer', now)
+  tabs.observe('peer', first.advertise(on, { responseTo: question }), now, now)
+  tabs.observe('peer', second.advertise(on, { responseTo: question }), now + 1, now)
+  assert.equal(ready(tabs), true, 'the second tab repeats the answer, it does not cancel it')
+  assert.ok(tabs.challenge('peer', now), 'an answered question can be asked again')
 })
 
 test('disabling private chat during the last storage check prevents the prepared relay request', async t => {
@@ -600,4 +638,20 @@ test('code pairing stops pending assisted setup from a different tab and respect
   await assert.rejects(instance.pairDirect(bob.publicKey, '', ''), /requires v5/)
   await assert.rejects(other.setDeliveryMode(bob.publicKey, 'direct-only', 'code'), /requires v5/)
   assert.equal(packets.length, 0)
+})
+
+test('a block shows before it is saved and the last press wins', async t => {
+  const { instance } = await engine(alice, t, false)
+  await instance.acceptRequest(bob.publicKey)
+  const blocked = () => instance.model.conversations.find(item => item.id === bob.publicKey)?.blocked
+  let saved = false
+  const first = new Promise(resolve => { const stop = instance.subscribe(() => { stop(); resolve([blocked(), saved]) }) })
+  const press = instance.blockContact(bob.publicKey).then(() => { saved = true })
+  assert.deepEqual(await first, [true, false], 'shown while it is still being saved')
+  await press
+  await Promise.all([false, true, false].map(value => instance.blockContact(bob.publicKey, value)))
+  assert.equal(blocked(), false)
+  await instance.blockContact(bob.publicKey)
+  await instance.refresh()
+  assert.equal(blocked(), true, 'the saved choice is the shown one')
 })

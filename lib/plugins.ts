@@ -111,29 +111,36 @@ export class PluginNegotiation {
   readonly session = crypto.randomUUID()
   private sequence = 0
   private peers = new Map<string, PeerState>()
-  private pending = new Map<string, { nonce: string; requestedAt: number }>()
+  private pending = new Map<string, { nonce: string; requestedAt: number; answered?: boolean }>()
   private responded = new Set<string>()
   advertise(plugins: PluginCapability[], extra: Pick<PluginCapabilities, "request" | "responseTo"> = {}): PluginCapabilities {
     return { protocol: 1, session: this.session, sequence: ++this.sequence, plugins, ...extra }
   }
   challenge(peer: string, now = Date.now()): string | undefined {
     const prior = this.pending.get(peer)
-    if (prior && now - prior.requestedAt < PLUGIN_CHALLENGE_MS) return undefined
+    if (prior && !prior.answered && now - prior.requestedAt < PLUGIN_CHALLENGE_MS) return undefined
     const nonce = crypto.randomUUID(); this.pending.set(peer, { nonce, requestedAt: now })
     this.peers.delete(peer)
     return nonce
   }
+  question(peer: string) { const asked = this.pending.get(peer); return asked?.answered ? undefined : asked?.nonce }
   observe(peer: string, advertisement: PluginCapabilities, timestamp: number, now = Date.now()) {
     const prior = this.peers.get(peer)
-    // Sequence orders simultaneous events from a session without clock/UUID ties.
-    if (prior && (prior.session === advertisement.session ? advertisement.sequence <= prior.sequence : timestamp < prior.timestamp)) return
     const pending = this.pending.get(peer)
     const confirmed = !!pending && advertisement.responseTo === pending.nonce && now - pending.requestedAt <= PLUGIN_CHALLENGE_MS
       && timestamp >= pending.requestedAt - 60_000 && timestamp <= now + 60_000
+    // Every open tab of the peer answers, so a question stays answerable until it expires.
+    if (confirmed) pending.answered = true
+    // Sequence orders simultaneous events from a session without clock/UUID ties.
+    if (prior && (prior.session === advertisement.session ? advertisement.sequence <= prior.sequence : timestamp < prior.timestamp)) {
+      // Events can arrive in any order. A late answer still proves the peer is there now, while
+      // what they have enabled stays as their newest statement says.
+      if (confirmed) prior.confirmedUntil = now + PLUGIN_COMPATIBILITY_MS
+      return
+    }
     const sameSession = prior?.session === advertisement.session && JSON.stringify(prior.plugins) === JSON.stringify(advertisement.plugins)
     this.peers.set(peer, { session: advertisement.session, sequence: advertisement.sequence, timestamp, plugins: advertisement.plugins,
       confirmedUntil: confirmed ? now + PLUGIN_COMPATIBILITY_MS : sameSession ? prior.confirmedUntil : 0 })
-    if (confirmed) this.pending.delete(peer)
   }
   shouldRespond(peer: string, advertisement: PluginCapabilities, timestamp: number, now = Date.now()) {
     if (!advertisement.request || timestamp < now - PLUGIN_CHALLENGE_MS || timestamp > now + 60_000) return false

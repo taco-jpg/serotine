@@ -25,6 +25,7 @@ import { dayLabel, messageTime } from "@/lib/message-dates"
 import { useToday } from "@/hooks/use-today"
 import { literalSearch } from "@/components/message-text"
 import { type MessageRecord, type NotificationMode } from "@/lib/messaging-types"
+import { DetailsDialog, type DetailsHandle, type DetailsTab } from "@/components/chat/details-dialog"
 import { AttachmentComposer, type AttachmentComposerHandle, type AttachmentComposerState } from "@/components/chat/attachment-composer"
 import { AttachmentView } from "@/components/chat/attachment-view"
 import { MessageActions, selectMessageText } from "@/components/chat/message-actions"
@@ -166,9 +167,8 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const [summaryOpen, setSummaryOpen] = useState(false)
   const [selectedMessages, setSelectedMessages] = useState<string[] | null>(null)
   const [secretOpen, setSecretOpen] = useState(false)
-  const [infoOpen, setInfoOpen] = useState(false)
+  const info = useRef<DetailsHandle>(null)
   const [deliveryOpen, setDeliveryOpen] = useState(false)
-  const [infoTab, setInfoTab] = useState<"settings" | "files" | "links" | "pins">("settings")
   const [mentionOpen, setMentionOpen] = useState(false)
   const { mentionSpans, saveMentionDraft } = useMentionDraft(myPub, conversationId, content, draftReady, !privateMode)
   const [mentionQuery, setMentionQuery] = useState<MentionQuery | null>(null)
@@ -489,6 +489,8 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     try { await action(); if (success) setAnnouncement(success) } catch (cause) { setSendError(errorText(cause)) }
     finally { setActionBusy(false) }
   }
+  // Shown at once, so a second press is a change of mind and never one too many.
+  const setBlocked = (pub: string, value: boolean) => { setSendError(""); return messaging.blockContact(pub, value).catch(cause => setSendError(errorText(cause))) }
   const openSummary = () => {
     if (messaging.getDeliveryMode(conversationId) === "direct-only") { setSendError("AI Summary is unavailable in Force P2P. No conversation content was sent."); return }
     if (!summaryAvailability.available) { setSendError("Enable AI Summary in Manage plugins to use /summarize. This command was not sent."); return }
@@ -557,7 +559,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     } finally { setDeleting(false) }
   }
   const attachmentView = (message: MessageRecord) => !message.private && message.attachment && (directOnly && message.attachment.remote ? <p className="bubble-note">Earlier relay attachment. Change delivery mode to retrieve it from server storage.</p> : <AttachmentView identity={identity} metadata={message.attachment} chunks={messaging.getAttachmentChunks(conversationId, message.id)} />)
-  const openMessageFromInfo = (id: string) => { setInfoOpen(false); requestAnimationFrame(() => jumpToMessage(id)) }
+  const openMessageFromInfo = (id: string) => { info.current?.hide(); requestAnimationFrame(() => jumpToMessage(id)) }
   const statusLabel = { connecting: "Connecting inbox…", online: "Inbox connected", offline: "Inbox sync unavailable" }[status]
   // Nothing typed yet: the field offers a voice message where Send will be.
   const canRecord = !privateMode && !directOnly && !content.trim() && !hasAttachments
@@ -578,7 +580,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       <Button type="submit" aria-label="Send message" title="Send" onMouseDown={event => event.preventDefault()} disabled={!usable || !draftReady || (!content.trim() && !hasAttachments) || sending || attachmentsUnavailable || (privateSendingPaused && resolvePluginCommand(content) !== AI_SUMMARY_PLUGIN_ID)} size="icon" className="composer-submit size-full min-h-0 min-w-0 rounded-full shadow-none">{busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}</Button>
     </div>
   </div>
-  const openInfo = (tab: typeof infoTab) => { setInfoTab(tab); setInfoOpen(true) }
+  const openInfo = (tab: DetailsTab) => info.current?.show(tab)
   const openSearch = () => { setSearchOpen(true); setQuery(""); setMatchIndex(0) }
   const closeSearch = () => { setSearchOpen(false); setQuery(""); input.current?.focus() }
   const toggleSelection = () => setSelectedMessages(current => current === null ? [] : null)
@@ -698,8 +700,8 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       {ready && unavailableGroup && <p className="composer-note">This group has no saved conversation on this device. A new group message may make it available again.</p>}
       {leftGroup && <p className="composer-note">{closedGroup ? "This group is closed. Saved messages are still available." : "You are no longer a member of this group. Your saved conversation is still available."}</p>}
       {membershipUpdating && <p className="composer-note">Updating group membership before sending more messages…</p>}
-      {request && !blocked && <div className="composer-card"><p>{isGroup ? conversation?.invitation ? `Invitation from ${displayName(conversation.invitation.invitation.admin)} · ${conversation.invitation.memberCount} current member${conversation.invitation.memberCount === 1 ? "" : "s"}. You receive no group messages until you accept.` : "Ask the administrator for a fresh invitation to join this group." : "This person is not in your accepted conversations."} Accept to reply.</p><div className="composer-card-actions"><Button disabled={actionBusy || (isGroup && !conversation?.invitation) || conversation?.invitationStatus === "joining"} onClick={() => void act(async () => { await messaging.acceptRequest(conversationId); if (!isGroup) await messaging.setProfileSharing(conversationId, requestSharing) })}>{conversation?.invitationStatus === "joining" ? "Waiting for administrator…" : "Accept"}</Button>{conversation?.invitation && conversation.invitationStatus !== "joining" && <Button variant="outline" disabled={actionBusy} onClick={() => void act(() => messaging.declineGroupInvitation(conversationId))}>Decline</Button>}{!isGroup && <Button variant="outline" disabled={actionBusy} onClick={() => void act(() => messaging.blockContact(conversationId))}>Block</Button>}</div>{!isGroup && <div className="composer-card-sharing"><ProfileSharingFields owner={myPub} values={messaging.profile.values} selected={requestSharing} onChange={setRequestSharing} disabled={actionBusy} /></div>}</div>}
-      {blocked && <div className="composer-card"><p>{isGroup ? "This group’s administrator is blocked." : "This person is blocked."}</p><Button variant="outline" disabled={actionBusy || (isGroup && !group)} onClick={() => void act(() => messaging.blockContact(isGroup ? group!.admin : conversationId, false))}>Unblock</Button></div>}
+      {request && !blocked && <div className="composer-card"><p>{isGroup ? conversation?.invitation ? `Invitation from ${displayName(conversation.invitation.invitation.admin)} · ${conversation.invitation.memberCount} current member${conversation.invitation.memberCount === 1 ? "" : "s"}. You receive no group messages until you accept.` : "Ask the administrator for a fresh invitation to join this group." : "This person is not in your accepted conversations."} Accept to reply.</p><div className="composer-card-actions"><Button disabled={actionBusy || (isGroup && !conversation?.invitation) || conversation?.invitationStatus === "joining"} onClick={() => void act(async () => { await messaging.acceptRequest(conversationId); if (!isGroup) await messaging.setProfileSharing(conversationId, requestSharing) })}>{conversation?.invitationStatus === "joining" ? "Waiting for administrator…" : "Accept"}</Button>{conversation?.invitation && conversation.invitationStatus !== "joining" && <Button variant="outline" disabled={actionBusy} onClick={() => void act(() => messaging.declineGroupInvitation(conversationId))}>Decline</Button>}{!isGroup && <Button variant="outline" disabled={actionBusy} onClick={() => void setBlocked(conversationId, true)}>Block</Button>}</div>{!isGroup && <div className="composer-card-sharing"><ProfileSharingFields owner={myPub} values={messaging.profile.values} selected={requestSharing} onChange={setRequestSharing} disabled={actionBusy} /></div>}</div>}
+      {blocked && <div className="composer-card"><p>{isGroup ? "This group’s administrator is blocked." : "This person is blocked."}</p><Button variant="outline" disabled={actionBusy || (isGroup && !group)} onClick={() => void setBlocked(isGroup ? group!.admin : conversationId, false)}>Unblock</Button></div>}
       {(unconfirmed.length > 1 || batchProgress) && <div className="composer-note text-destructive"><span role="status">{batchProgress ? `Retrying ${batchProgress.current} of ${batchProgress.total}…` : `${unconfirmed.length} messages need another attempt.`}</span><Button type="button" size="sm" variant="ghost" disabled={!ready || sending} onClick={() => void retryFailed(unconfirmed, true)}><RotateCw className={batchProgress ? "animate-spin" : ""} />{batchProgress ? "Retrying…" : "Retry failed messages"}</Button></div>}
         <form aria-label="Message composer" onSubmit={event => { event.preventDefault(); if (event.target === event.currentTarget) void submit() }}>
           <div className="composer-field" data-disabled={!usable || undefined}>
@@ -745,7 +747,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
         </div>}
         {!privateMode && <MessageFormattingPreview content={content} />}
         {mentions.length > 0 && <div className="composer-mentions">{mentions.map(pub => <button type="button" key={pub} aria-label={`Remove mention of ${displayName(pub)}`} title="Remove mention" disabled={busy} onClick={() => removeMention(pub)}>@{displayName(pub)}<X /></button>)}</div>}
-        <div className={!privateMode && !draftSaved ? "composer-note text-destructive" : "sr-only"}><span>{privateMode ? "Private draft stays only in this tab" : !draftSaved ? draftIssue === "read" ? "Saved draft could not be loaded" : draftIssue === "clear" ? "Sent text is waiting to be cleared from storage" : "Draft is only in this tab · Do not close it" : content ? "Draft saved on this browser" : "History saved on this browser"}</span>{!privateMode && !draftSaved && <Button type="button" size="sm" variant="ghost" onClick={retryDraftSave}>{draftIssue === "read" ? "Try loading draft again" : draftIssue === "clear" ? "Retry draft cleanup" : "Try saving draft again"}</Button>}</div>
+        <div data-below="" className={!privateMode && !draftSaved ? "composer-note text-destructive" : "sr-only"}><span>{privateMode ? "Private draft stays only in this tab" : !draftSaved ? draftIssue === "read" ? "Saved draft could not be loaded" : draftIssue === "clear" ? "Sent text is waiting to be cleared from storage" : "Draft is only in this tab · Do not close it" : content ? "Draft saved on this browser" : "History saved on this browser"}</span>{!privateMode && !draftSaved && <Button type="button" size="sm" variant="ghost" onClick={retryDraftSave}>{draftIssue === "read" ? "Try loading draft again" : draftIssue === "clear" ? "Retry draft cleanup" : "Try saving draft again"}</Button>}</div>
         {content.length > MAX_MESSAGE_LENGTH - 1000 && <p className="composer-count">{content.length.toLocaleString()} / {MAX_MESSAGE_LENGTH.toLocaleString()}</p>}
       </div>
     </footer>
@@ -772,7 +774,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
         <DialogFooter><Button ref={cancelDelete} variant="outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>Cancel</Button><Button variant="destructive" disabled={deleting} onClick={() => void deleteSelectedMessage()}>{deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}Delete for me</Button></DialogFooter>
       </DialogContent>
     </Dialog>
-    <Dialog open={infoOpen} onOpenChange={setInfoOpen}><DialogContent className="details max-h-[90dvh] overflow-y-auto">
+    <DetailsDialog ref={info}>{(infoTab, setInfoTab) => <>
       <DialogHeader>
         {isSelf ? <NoteAvatar size={72} /> : isGroup ? <GroupAvatar members={activeMembers.filter(pub => pub !== myPub)} displayName={displayName} size={72} /> : <IdentityIcon pubKey={conversationId} name={title} size={72} />}
         <DialogTitle>{title}</DialogTitle>
@@ -785,13 +787,13 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
         {infoTab === "pins" && (pinned.length ? [...pinned].reverse().map(message => <div key={message.id} className="details-item details-pin"><button type="button" title="Jump to message" onClick={() => openMessageFromInfo(message.id)}><b>{displayName(message.senderPubKey)}</b><span className="line-clamp-4">{displaySummary(message)}</span></button><Button size="sm" variant="ghost" disabled={!usable || actionBusy} onClick={() => void act(() => messaging.pinMessage(conversationId, message.id, false))}><PinOff className="size-4" />Unpin</Button></div>) : <p className="details-empty">Pin a message to find it quickly here.</p>)}
         {infoTab === "settings" && <>
           {!isSelf && <div className="details-row"><Bell /><label htmlFor="conversation-notifications">Notifications</label><select id="conversation-notifications" value={notificationMode} disabled={actionBusy} onChange={event => void act(() => messaging.setNotificationMode(conversationId, event.target.value as NotificationMode))}><option value="all">All messages</option><option value="mentions">Mentions only</option><option value="muted">Muted</option></select></div>}
-          <button type="button" className="details-row" onClick={() => { setInfoOpen(false); setPluginsOpen(true) }}><Puzzle /><span>Manage plugins</span></button>
-          {!isGroup && !isSelf && <button type="button" className="details-row text-destructive" disabled={actionBusy} title="Blocking stops new direct messages from this address" onClick={() => void act(() => messaging.blockContact(conversationId, !blocked))}><Ban /><span>{blocked ? "Unblock contact" : "Block contact"}</span></button>}
+          <button type="button" className="details-row" onClick={() => { info.current?.hide(); setPluginsOpen(true) }}><Puzzle /><span>Manage plugins</span></button>
+          {!isGroup && !isSelf && <button type="button" className="details-row text-destructive" disabled={actionBusy} title="Blocking stops new direct messages from this address" onClick={() => void setBlocked(conversationId, !blocked)}><Ban /><span>{blocked ? "Unblock contact" : "Block contact"}</span></button>}
           {isGroup && group && conversation && <GroupSettings groupName={group.name} members={activeMembers.map(pub => ({ pub, label: displayName(pub) }))} candidates={contacts.filter(contact => !activeMembers.includes(contact.pub)).map(contact => ({ pub: contact.pub, label: contact.alias || shortAddress(contact.pub) }))} canManage={group.admin === myPub && !membershipUpdating} left={leftGroup} ownerPub={group.admin} myPub={myPub} onRename={name => messaging.updateGroup(conversationId, { name })} onAdd={async pub => { const address = await parseContactCode(pub); if (activeMembers.includes(address)) throw new Error("This person is already in the group."); await messaging.updateGroup(conversationId, { members: [...activeMembers, address] }) }} onRemove={pub => messaging.updateGroup(conversationId, { members: activeMembers.filter(member => member !== pub) })} onLeave={() => messaging.leaveGroup(conversationId)} onDissolve={() => messaging.dissolveGroup(conversationId)} pendingInvitations={messaging.getPendingGroupInvitations(conversationId).map(item => ({ id: item.invitation.id, label: displayName(item.invitation.invitee) }))} onRevoke={id => messaging.revokeGroupInvitation(conversationId, id)} />}
           {!isGroup && <div className="details-code"><QrCodeCard value={conversationId} title={isSelf ? "Your address QR code" : "Contact address QR code"} caption={isSelf ? "Others scan this in Serotine to add you." : "Scan this in Serotine to add the same contact."} /><details><summary>View full public address</summary><p>{conversationId}</p></details></div>}
         </>}
       </div>
       {sendError && <p role="alert" className="text-sm text-destructive">{sendError}</p>}
-    </DialogContent></Dialog>
+    </>}</DetailsDialog>
   </div>
 }

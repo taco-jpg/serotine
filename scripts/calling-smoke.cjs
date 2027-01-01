@@ -21,12 +21,12 @@ assert.ok(!(blockDirect && signalingOnly), 'TURN fallback verification requires 
 
 async function identity() {
   const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits', 'deriveKey'])
-  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString('hex'), privateKey: await crypto.subtle.exportKey('jwk', keys.privateKey) }
+  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString('hex'), privateKey: { ...await crypto.subtle.exportKey('jwk', keys.privateKey), serotinePQ: Buffer.from(crypto.getRandomValues(new Uint8Array(64))).toString('base64') } }
 }
 
 async function main() {
   const bundle = (await esbuild.build({ stdin: {
-    contents: 'export * from "./lib/identity"; export * from "./lib/call-engine"; export * from "./lib/messaging-store";', resolveDir: root,
+    contents: 'export * from "./lib/identity"; export * from "./lib/call-engine"; export * from "./lib/messaging-store"; export * from "./lib/pq-peer"; export { importKey } from "./lib/crypto";', resolveDir: root,
   }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'SerotineCalling', tsconfig: path.join(root, 'tsconfig.json') })).outputFiles[0].text
   const artifacts = process.env.SEROTINE_BROWSER_ARTIFACTS || fs.mkdtempSync('/tmp/serotine-calling-')
   fs.mkdirSync(artifacts, { recursive: true })
@@ -80,8 +80,11 @@ async function main() {
           window.peerConnections.push(connection)
           return connection
         } })
+        // Calls need both people's post-quantum keys, which signing in publishes.
+        const identity = await SerotineCalling.loadIdentity()
+        await SerotineCalling.enrollDevice(await SerotineCalling.importKey(identity.privateKey, 'encryption', 'private'))
         window.calls = new SerotineCalling.CallEngine({
-          identity: await SerotineCalling.loadIdentity(),
+          identity,
           getPeerPolicy: peer => peer === contact.publicKey ? window.peerPolicy : { accepted: false },
           onCompleted: async call => { window.completedCalls.push(call); await SerotineCalling.saveCallHistory(owner.publicKey, call) },
         }, { reconnectTimeoutMs: 1000 })
@@ -167,6 +170,18 @@ async function main() {
       }
       return false
     }), 'Real RTP audio reached the other peer')
+    // The one who answers has to be heard as well, and seen once they turn their camera on.
+    if (!signalingOnly) {
+      const received = async (page, kind) => page.evaluate(async kind => {
+        for (const pc of window.peerConnections) for (const report of (await pc.getStats()).values()) if (report.type === 'inbound-rtp' && report.kind === kind && report.packetsReceived > 0) return true
+        return false
+      }, kind)
+      await until(() => received(a, 'audio'), 'The caller hears the person who answered')
+      await b.evaluate(() => window.calls.toggleCamera())
+      await until(() => received(a, 'video'), 'The caller sees the person who answered')
+      await b.evaluate(() => window.calls.toggleCamera())
+      console.log('PASS sound and video travel both ways')
+    }
     if (!signalingOnly) {
       await until(async () => await b.evaluate(async () => {
         for (const pc of window.peerConnections) for (const report of (await pc.getStats()).values()) {

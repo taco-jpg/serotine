@@ -33,7 +33,7 @@ export default function RootLayout({
       <head><script dangerouslySetInnerHTML={{ __html: FIRST_PAINT }} /></head>
       <body className="min-h-dvh font-sans antialiased">
         <MobileViewport />
-        <ThemeProvider attribute="class" defaultTheme="system" enableSystem enableColorScheme disableTransitionOnChange>
+        <ThemeProvider attribute="class" defaultTheme="system" enableSystem enableColorScheme>
           {children}
         </ThemeProvider>
       </body>

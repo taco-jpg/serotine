@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useRef, type RefObject } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react"
 import { ignoreThisClick } from "@/lib/focus"
 
 const LONG_PRESS = 420
@@ -13,11 +13,20 @@ const VIDEO_CONTROLS = 64
 /** Opens a row's menu from a right-click or a long press anywhere on the row that holds the
  * trigger. The visible button remains for keyboards, screen readers and hover.
  *
+ * While the menu is open the row has data-menu. Styles use that instead of :has([aria-expanded]),
+ * which makes the browser restyle the whole page every time any menu opens.
+ *
  * Returns what to do with the focus when that menu closes: a press never touched the button, so
  * whoever was writing goes on writing, and nobody else gets a ring around a button they never used. */
-export function usePressMenu(trigger: RefObject<HTMLElement | null>, scope: string, onOpen: () => void) {
+export function usePressMenu(trigger: RefObject<HTMLElement | null>, scope: string, shown: boolean, onOpen: () => void) {
   const open = useRef(onOpen)
   open.current = onOpen
+  useLayoutEffect(() => {
+    const row = shown && trigger.current?.closest<HTMLElement>(scope)
+    if (!row) return
+    row.dataset.menu = ""
+    return () => { delete row.dataset.menu }
+  }, [shown, trigger, scope])
   const writing = useRef<HTMLElement | null | undefined>(undefined)
   useEffect(() => {
     const row = trigger.current?.closest<HTMLElement>(scope)

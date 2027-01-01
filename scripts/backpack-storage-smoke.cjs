@@ -85,7 +85,7 @@ async function main() {
       })
       return { error, previous, retry: await Backpack.listBankFiles(identity) }
     }, migrationOwner)
-    assert.match(rollback.error, /browser is out of storage/)
+    assert.match(rollback.error, /device is out of storage/)
     assert.deepEqual(rollback.previous, { version: 1, stores: ['files'], text: 'saved bytes' })
     assert.equal(rollback.retry.length, 1)
     console.log('PASS interrupted migration rolls back and succeeds on retry without losing the old file')

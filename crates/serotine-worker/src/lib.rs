@@ -90,6 +90,9 @@ pub async fn bounded_body(
     }
 }
 fn response(value: ApiResponse) -> Result<Response> {
+    if let Some(reason) = &value.failure {
+        console_error!("Request failed: {reason}");
+    }
     let headers = Headers::new();
     for (key, value) in value.headers {
         headers.set(&key, &value)?;

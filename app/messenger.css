@@ -170,7 +170,7 @@ button.inbox-state svg { width: 15px; height: 15px; }
 .chat-row-menu { position: absolute; top: 9px; right: 8px; width: 28px; height: 24px; border-radius: 8px; opacity: 0; }
 @media (hover: hover) {
   .chat-row:hover .chat-row-menu, .chat-row:has(:focus-visible) .chat-row-menu, .chat-row-menu[aria-expanded="true"] { opacity: 1; }
-  .chat-row:has(> .chat-row-menu):hover .chat-row-time, .chat-row:has(> .chat-row-menu):has(:focus-visible) .chat-row-time, .chat-row:has(> .chat-row-menu[aria-expanded="true"]) .chat-row-time { visibility: hidden; }
+  .chat-row:has(> .chat-row-menu):hover .chat-row-time, .chat-row:has(> .chat-row-menu):has(:focus-visible) .chat-row-time, .chat-row[data-menu] .chat-row-time { visibility: hidden; }
 }
 .message-result { min-height: 60px; }
 .message-result > :first-child { margin-inline: 6px; }
@@ -277,7 +277,7 @@ button.inbox-state svg { width: 15px; height: 15px; }
 /* The list reaches to the middle of the panels above and below it, so messages pass behind them. */
 .thread-scroll { --under: 26px; position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; margin-block: calc(-1 * var(--under)); }
 /* A note above the field has no panel of its own to hide anything. */
-.thread:has(.composer > .composer-note ~ form) .thread-scroll { margin-bottom: 0; }
+.thread:has(.composer > .composer-note:not([data-below])):has(.composer > form) .thread-scroll { margin-bottom: 0; }
 .thread-list { flex: 1; min-width: 0; min-height: 0; outline: none; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; scroll-padding-block: calc(var(--under) + 12px); }
 /* Until the list has found its place at the newest message, its introduction would show at the
  * bottom and then jump. Show everything at once instead. */
@@ -392,7 +392,7 @@ button.inbox-state svg { width: 15px; height: 15px; }
 .bubble[data-kind="media"] > .bubble-quote { min-width: calc(100% - 8px); margin: 4px; }
 .bubble[data-kind="media"] > .bubble-text { padding: 8px 0; }
 .media { position: relative; max-width: 400px; overflow: hidden; border-radius: inherit; }
-.media:not(:last-child):has(~ .bubble-text) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.bubble:has(> .bubble-text) > .media { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .bubble[data-kind="media"] > :is(.bubble-sender, .bubble-quote):not(.sr-only) ~ .media { border-top-left-radius: 0; border-top-right-radius: 0; }
 .media::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 .5px color-mix(in oklab, var(--foreground) 14%, transparent); pointer-events: none; }
 /* The picture is clipped to its bubble, so the ring goes around the bubble. */
@@ -473,7 +473,7 @@ button.inbox-state svg { width: 15px; height: 15px; }
 .message-actions { display: flex; flex: none; flex-direction: row-reverse; gap: 2px; align-self: center; margin: 0 6px; opacity: 0; transition: opacity var(--motion-feedback); }
 .message[data-mine] .message-actions { flex-direction: row; order: -1; }
 .message-action { width: 32px; height: 32px; color: var(--field-foreground); }
-.message-line:hover .message-actions, .message-actions:focus-within, .message-actions:has([aria-expanded="true"]) { opacity: 1; }
+.message-line:hover .message-actions, .message-actions:focus-within, .message-line[data-menu] .message-actions { opacity: 1; }
 .message-retry { display: flex; align-items: center; gap: 4px; min-height: 0; margin: 4px 4px 0 auto; padding: 2px 0; color: var(--destructive); font-size: var(--t2); font-weight: 560; }
 .message-retry svg { width: 16px; height: 16px; }
 .message-error { margin: 1px 4px 0 auto; max-width: 420px; color: var(--destructive); font-size: var(--t2); line-height: 1.0625rem; text-align: right; }

@@ -32,7 +32,7 @@ export function MessageActions({ align, onReply, onCloseAutoFocus, children }: {
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-  const returnFocus = usePressMenu(trigger, ".message-line", () => setOpen(true))
+  const returnFocus = usePressMenu(trigger, ".message-line", open, () => setOpen(true))
   return <div className="message-actions">
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild><button ref={trigger} type="button" className="message-action" aria-label="Message actions" title="Message actions"><MoreHorizontal /></button></DropdownMenuTrigger>

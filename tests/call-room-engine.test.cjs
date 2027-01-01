@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { test } = require('node:test')
 const ts = require('typescript')
+const { PeerChannels } = require('./support/peer-channels.cjs')
 const root = path.resolve(__dirname, '..')
 const source = ts.transpileModule(fs.readFileSync(path.join(root, 'lib/call-room-engine.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -15,10 +16,13 @@ const iceSource = ts.transpileModule(fs.readFileSync(path.join(root, 'lib/call-i
 }).outputText
 new Function('module', 'exports', iceSource)(iceModule, iceModule.exports)
 const roomId = target => target.kind === 'group' ? `${target.group.id}:admin:${target.group.admin}` : `${target.community.id}:channel:${target.channelId}`
+const channelsModule = { exports: {} }
+new Function('exports', ts.transpileModule(fs.readFileSync(path.join(root, 'lib/call-channels.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(channelsModule.exports)
 const moduleValue = { exports: {} }
 new Function('require', 'module', 'exports', source)(name => {
   if (name === './call-transport') return { CallTransportError, createCallTransport() { throw new Error('Inject configuration transport') } }
   if (name === './call-ice') return iceModule.exports
+  if (name === './call-channels') return channelsModule.exports
   if (name === './call-room-transport') return { callRoomId: roomId, createCallRoomTransport() { throw new Error('Inject room transport') } }
   if (name === './community-protocol') return { canJoinCommunityVoiceChannel(state, pub, id) {
     const channel = state.channels.find(item => item.id === id)
@@ -46,13 +50,12 @@ class Stream {
   addTrack(track) { this.tracks.push(track) }
   removeTrack(track) { this.tracks = this.tracks.filter(item => item !== track) }
 }
-class PeerConnection {
-  constructor(configuration) { this.configuration = configuration; this.senders = []; this.offers = []; this.candidates = []; this.events = []; this.connectionState = 'new'; this.signalingState = 'stable' }
-  addTransceiver(track) { const sender = { track: typeof track === 'string' ? null : track, async replaceTrack(value) { this.track = value } }; this.senders.push(sender); return { sender } }
+class PeerConnection extends PeerChannels {
+  constructor(configuration) { super(); this.configuration = configuration; this.offers = []; this.candidates = []; this.events = []; this.connectionState = 'new'; this.signalingState = 'stable' }
   async createOffer(options) { assert.equal(this.signalingState, 'stable', 'there must be no offer glare'); this.offers.push(options); return { type: 'offer', sdp: SDP } }
   async createAnswer() { assert.equal(this.signalingState, 'have-remote-offer'); return { type: 'answer', sdp: SDP } }
   async setLocalDescription(description) { this.localDescription = description; this.signalingState = description.type === 'offer' ? 'have-local-offer' : 'stable'; this.events.push(`local:${description.type}`) }
-  async setRemoteDescription(description) { this.remoteDescription = description; this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable'; this.events.push(`remote:${description.type}`) }
+  async setRemoteDescription(description) { if (description.type === 'offer') this.takeOffer(); this.remoteDescription = description; this.signalingState = description.type === 'offer' ? 'have-remote-offer' : 'stable'; this.events.push(`remote:${description.type}`) }
   async addIceCandidate(candidate) { assert.ok(this.remoteDescription, 'ICE must wait for authenticated SDP'); this.candidates.push(candidate); this.events.push('ice') }
   setConfiguration(configuration) { this.configuration = configuration }
   close() { this.connectionState = 'closed' }
@@ -177,6 +180,15 @@ test('a late join response after leave releases its old reservation without crea
   const joining = f.engine.joinPreview(); await pause(); await f.engine.leave(); pending.resolve(); await joining
   assert.equal(f.engine.getSnapshot().phase, 'ended'); assert.equal(f.pcs.length, 0)
   assert.ok(f.tracks.every(track => track.readyState === 'ended')); assert.equal(f.bus.members.has(A), false)
+})
+
+test('people who answer in a group call are heard and seen too', async t => {
+  const f = fixture(t, { key: C }), a = f.addPeer(A), b = f.addPeer(B); await f.join('video')
+  for (const peer of [a, b]) f.signal(peer, { kind: 'offer', description: { type: 'offer', sdp: SDP } })
+  await f.poll()
+  const own = kind => f.engine.getSnapshot().localStream.getTracks().find(track => track.kind === kind)
+  for (const pc of f.pcs) for (const kind of ['audio', 'video']) { assert.ok(own(kind)); assert.equal(pc.sends(kind), own(kind)) }
+  await f.engine.toggleCamera(); assert.ok(f.pcs.every(pc => pc.sends('video') === null))
 })
 
 test('ICE arriving before signed SDP is buffered and fingerprint changes close only the affected peer', async t => {

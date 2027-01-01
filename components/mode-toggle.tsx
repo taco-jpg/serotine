@@ -31,10 +31,16 @@ export function useAppearance(trigger: React.RefObject<HTMLButtonElement | null>
   const { theme, setTheme, resolvedTheme } = useTheme()
   const { palette, resetPalette, resetUnsaved } = usePalette()
   const [mounted, setMounted] = React.useState(false)
+  const [picked, setPicked] = React.useState<string>()
   const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [settingsError, setSettingsError] = React.useState("")
   React.useEffect(() => setMounted(true), [])
 
+  // New colours restyle the whole page, so the choice itself shows first and they follow a frame later.
+  const pick = (value: string) => {
+    setPicked(value)
+    requestAnimationFrame(() => setTimeout(() => { setTheme(value); setPicked(undefined) }))
+  }
   const handleSettingsOpenChange = (open: boolean) => {
     setSettingsOpen(open)
     if (!open) requestAnimationFrame(() => trigger.current?.focus())
@@ -46,7 +52,7 @@ export function useAppearance(trigger: React.RefObject<HTMLButtonElement | null>
     Icon: selection?.icon ?? Monitor,
     recoveryStyle: mounted ? safeThemeStyle(resolvedTheme === "dark" ? "dark" : "light") : undefined,
     items: <>
-      <DropdownMenuRadioGroup value={mounted ? theme : undefined} onValueChange={setTheme} aria-label="Theme" className="segmented">
+      <DropdownMenuRadioGroup value={mounted ? picked ?? theme : undefined} onValueChange={pick} aria-label="Theme" className="segmented">
         {themeOptions.map(({ value, label, icon: Icon }) => <DropdownMenuRadioItem key={value} value={value} onSelect={event => event.preventDefault()}><Icon />{label}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
       <DropdownMenuItem onSelect={() => { setSettingsError(""); setSettingsOpen(true) }}><Palette />Palettes & custom themes</DropdownMenuItem>

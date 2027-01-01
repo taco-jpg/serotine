@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 /* global RelayFixed, RelayBefore, relaySmoke */
-// Real browser headers, application signatures/actions, and isolated SQLite.
-// No fetch mocks, request interception, production origin, or saved identities.
+// Real browser headers, application signatures/actions, and the real server with its own SQLite file.
+// No fetch mocks, changed requests, production origin, or saved identities.
 // Run Safari's engine with SEROTINE_BROWSER=webkit node scripts/relay-origin-smoke.cjs
 // after installing its browser/dependencies with npx playwright install --with-deps webkit.
 const assert = require('node:assert/strict')
@@ -9,34 +9,25 @@ const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
 const { DatabaseSync } = require('node:sqlite')
-const ts = require('typescript')
 const esbuild = require('esbuild')
+const { spawnNativeServer } = require('./native-server-support.cjs')
 const { chromium, webkit } = require('playwright')
 const root = path.resolve(__dirname, '..')
-const originError = 'Open Serotine directly to reconnect to messaging.'
+const originError = 'Open Serotine directly to reconnect.'
 const browserName = process.env.SEROTINE_BROWSER || 'chromium'
 assert.ok(['chromium', 'webkit'].includes(browserName), 'SEROTINE_BROWSER must be chromium or webkit')
 
-function loadRoute(db) {
-  const cache = new Map()
-  function load(filename) {
-    if (!path.extname(filename)) filename += '.ts'
-    if (cache.has(filename)) return cache.get(filename).exports
-    const module = { exports: {} }
-    cache.set(filename, module)
-    const source = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
-      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-    }).outputText
-    const requireSource = specifier => {
-      if (specifier === '@opennextjs/cloudflare') return { getCloudflareContext: () => ({ env: { serotine_db: db } }) }
-      if (specifier.startsWith('@/')) return load(path.join(root, specifier.slice(2)))
-      if (specifier.startsWith('.')) return load(path.resolve(path.dirname(filename), specifier))
-      return require(specifier)
-    }
-    new Function('require', 'module', 'exports', source)(requireSource, module, module.exports)
-    return module.exports
-  }
-  return load(path.join(root, 'app/api/relay/route.ts')).POST
+/** Passes a recorded request on to the real server with the browser's own headers. */
+function forward(port, request, body) {
+  return new Promise((resolve, reject) => {
+    const passed = http.request({ host: '127.0.0.1', port, path: request.url, method: request.method, headers: request.headers }, response => {
+      const chunks = []
+      response.on('data', chunk => chunks.push(chunk))
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, text: Buffer.concat(chunks).toString() }))
+    })
+    passed.on('error', reject)
+    passed.end(body)
+  })
 }
 
 async function bundle(beforeFix) {
@@ -64,21 +55,10 @@ async function listen(server) {
 }
 
 async function main() {
-  const sqlite = new DatabaseSync(':memory:')
-  let databaseCalls = 0
-  const db = { prepare(sql) {
-    databaseCalls++
-    let values = []
-    return {
-      bind(...args) { values = args; return this },
-      async run() { return { meta: { changes: Number(sqlite.prepare(sql).run(...values).changes) } } },
-      async first() { return sqlite.prepare(sql).get(...values) ?? null },
-      async all() { return { results: sqlite.prepare(sql).all(...values) } },
-    }
-  } }
-  const POST = loadRoute(db)
+  const artifacts = fs.mkdtempSync('/tmp/serotine-relay-origin-'), log = fs.openSync(path.join(artifacts, 'server.log'), 'w')
+  const count = table => { const db = new DatabaseSync(path.join(artifacts, 'relay.sqlite3'), { readOnly: true }); try { return db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count } finally { db.close() } }
   const wire = [], serverErrors = []
-  let origin, browser, fixedBundle, beforeBundle
+  let origin, browser, fixedBundle, beforeBundle, relay, relayPort
   const document = (_request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html', 'Referrer-Policy': 'no-referrer' })
     response.end('<!doctype html><meta name="viewport" content="width=device-width"><title>Relay origin regression</title><script src="/fixed.js"></script><script src="/before.js"></script>')
@@ -94,16 +74,11 @@ async function main() {
       const chunks = []
       for await (const chunk of request) chunks.push(chunk)
       const body = Buffer.concat(chunks)
-      const headers = new Headers()
-      for (const [name, value] of Object.entries(request.headers)) {
-        for (const entry of Array.isArray(value) ? value : [value]) if (entry !== undefined) headers.append(name, entry)
-      }
-      const result = await POST(new Request(`${origin}/api/relay`, { method: 'POST', headers, body }))
-      const text = await result.text()
-      wire.push({ action: JSON.parse(body).action, origin: headers.get('origin'), referer: headers.get('referer'),
-        fetchSite: headers.get('sec-fetch-site'), status: result.status, result: JSON.parse(text) })
-      response.writeHead(result.status, Object.fromEntries(result.headers))
-      response.end(text)
+      const result = await forward(relayPort, request, body)
+      wire.push({ action: JSON.parse(body).action, origin: request.headers.origin ?? null, referer: request.headers.referer ?? null,
+        fetchSite: request.headers['sec-fetch-site'] ?? null, status: result.status, result: JSON.parse(result.text) })
+      response.writeHead(result.status, result.headers)
+      response.end(result.text)
     } catch (error) {
       serverErrors.push(error.message)
       response.writeHead(500)
@@ -117,6 +92,15 @@ async function main() {
   try {
     origin = await listen(server)
     const foreignOrigin = await listen(foreignServer)
+    const free = http.createServer()
+    relayPort = new URL(await listen(free)).port
+    await new Promise(resolve => free.close(resolve))
+    relay = spawnNativeServer({ root, port: relayPort, origin, artifacts, log })
+    for (const end = Date.now() + 30000; ;) {
+      try { if ((await fetch(`http://127.0.0.1:${relayPort}/healthz`)).ok) break } catch { /* Still starting. */ }
+      if (relay.exitCode !== null || Date.now() > end) throw new Error(`The server did not start: ${artifacts}`)
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
     ;[fixedBundle, beforeBundle] = await Promise.all([bundle(false), bundle(true)])
     browser = browserName === 'webkit'
       ? await webkit.launch({ headless: true })
@@ -151,7 +135,6 @@ async function main() {
     if (wire[0].origin === 'null') {
       assert.equal(wire[0].status, 403)
       assert.deepEqual(oldResult, { success: false, error: originError })
-      assert.equal(databaseCalls, 0)
       console.log('PASS original client reproduces the screenshot: inherited no-referrer sends Origin: null and returns the exact 403')
     } else {
       assert.equal(wire[0].origin, origin)
@@ -195,12 +178,11 @@ async function main() {
       assert.equal(entry.referer, `${origin}/`, 'only the site origin is allowed; the private chat path and query must remain absent')
       assert.equal(entry.status, 200)
     }
-    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM RelayMessage').get().count, 1)
-    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM RelayEvent').get().count, 1)
+    assert.equal(count('RelayMessage'), 1)
+    assert.equal(count('RelayEvent'), 1)
     console.log('PASS fixed browser client sends, lists, syncs and decrypts with same-origin Origin and origin-only Referer; private path/query stay absent and replay stays rejected')
 
     const attemptedBody = await page.evaluate(() => JSON.stringify({ version: 2, action: 'message:send', data: relaySmoke.data, proof: relaySmoke.proof }))
-    const beforeRejections = databaseCalls
     const foreign = await context.newPage()
     await foreign.goto(foreignOrigin)
     await foreign.evaluate(async ({ origin, body }) => {
@@ -224,10 +206,10 @@ async function main() {
     assert.equal(wire.at(-1).origin, 'null')
     assert.equal(wire.at(-1).status, 403)
     assert.deepEqual(wire.at(-1).result, { success: false, error: originError })
-    assert.equal(databaseCalls, beforeRejections)
+    assert.deepEqual([count('RelayMessage'), count('RelayEvent')], [1, 1])
     assert.deepEqual(serverErrors, [])
     assert.deepEqual(pageErrors, [])
-    console.log('PASS real foreign-page and opaque sandbox requests remain rejected before database access')
+    console.log('PASS real foreign-page and opaque sandbox requests remain rejected and store nothing')
     console.log(`Verified in ${browserName} ${browser.version()} with a mobile viewport; physical iPhone/Safari was not available.`)
   } finally {
     await browser?.close()
@@ -235,7 +217,8 @@ async function main() {
       active.closeAllConnections()
       active.close(resolve)
     })))
-    sqlite.close()
+    relay?.kill('SIGTERM')
+    fs.closeSync(log)
   }
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

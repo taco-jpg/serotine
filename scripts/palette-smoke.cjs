@@ -93,8 +93,12 @@ async function main() {
         return root.dataset.palette === id && root.classList.contains(mode) && root.style.colorScheme === mode
           && (!value || getComputedStyle(root).getPropertyValue(token).trim().toLowerCase() === value)
       }, { id, mode, token, value })
-      const chrome = await target.evaluate(() => ({ expected: getComputedStyle(document.documentElement).getPropertyValue('--theme-chrome').trim().toLowerCase(), actual: [...document.querySelectorAll('meta[name="theme-color"]')].map(node => node.content.toLowerCase()) }))
-      assert.ok(chrome.actual.length && chrome.actual.every(color => color === chrome.expected), 'browser chrome follows the applied palette')
+      // The browser's own bars are given their colour with the next frame.
+      await target.waitForFunction(() => {
+        const expected = getComputedStyle(document.documentElement).getPropertyValue('--theme-chrome').trim().toLowerCase()
+        const actual = [...document.querySelectorAll('meta[name="theme-color"]')].map(node => node.content.toLowerCase())
+        return actual.length && actual.every(color => color === expected)
+      }, null, { timeout: 5000 }).catch(() => assert.fail('browser chrome follows the applied palette'))
     }
     async function chooseMode(target, mode) {
       await chooseAppearance(target, mode)

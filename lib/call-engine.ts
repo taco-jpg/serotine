@@ -1,3 +1,4 @@
+import { sendThroughOffer } from "./call-channels"
 import { createCallTransport } from "./call-transport"
 import { callIceConfiguration, observeCallConnection } from "./call-ice"
 import type { CallSession, CallSignal, CallSignalPayload } from "./call-protocol"
@@ -389,6 +390,15 @@ export class CallEngine implements CallController {
         if (!this.live(generation)) return
         for (const candidate of this.pendingIce.splice(0)) await pc.addIceCandidate(candidate)
         if (payload.kind === "offer") {
+          for (const kind of ["audio", "video"] as const) await this.queueMedia(kind, async () => {
+            const prepared = kind === "audio" ? this.audioSender : this.videoSender
+            if (!this.live(generation) || !prepared) return
+            const sender = await sendThroughOffer(pc, kind, prepared, this.snapshot.localStream?.getTracks().find(track => track.kind === kind) ?? null)
+            if (!this.live(generation)) return
+            if (kind === "audio") this.audioSender = sender
+            else this.videoSender = sender
+          })
+          if (!this.live(generation)) return
           await pc.setLocalDescription(await pc.createAnswer())
           if (this.live(generation)) await this.send({ kind: "answer", description: { type: "answer", sdp: pc.localDescription!.sdp } })
         }

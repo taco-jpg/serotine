@@ -3,26 +3,27 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
-const { spawn } = require('node:child_process')
+const { spawnNativeServer } = require('./native-server-support.cjs')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
 const { chooseFromAccount } = require('./inbox-smoke-support.cjs')
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3102'
 assert.match(port, /^\d+$/)
-const origin = `http://localhost:${port}`
+const origin = `http://127.0.0.1:${port}`
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 async function identity() {
   const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits', 'deriveKey'])
-  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex'), privateKey: await crypto.subtle.exportKey('jwk', pair.privateKey) }
+  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex'), privateKey: { ...await crypto.subtle.exportKey('jwk', pair.privateKey), serotinePQ: Buffer.from(crypto.getRandomValues(new Uint8Array(64))).toString('base64') } }
 }
 
 async function main() {
   const bundle = (await esbuild.build({ stdin: { contents: 'export * from "./lib/identity"; export * from "./lib/full-backup"; export * from "./lib/messaging"; export * from "./lib/messaging-store"; export * from "./lib/attachments"; export * from "./lib/relay-client"; export * from "./lib/request-auth";', resolveDir: root }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'SerotineRecovery', tsconfig: path.join(root, 'tsconfig.json') })).outputFiles[0].text
   const logPath = `/tmp/serotine-recovery-${port}.log`
   const log = fs.openSync(logPath, 'w')
-  const server = spawn(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), 'dev', '--webpack', '--port', port, '--hostname', '127.0.0.1'], { cwd: root, stdio: ['ignore', log, log] })
+  const artifacts = fs.mkdtempSync('/tmp/serotine-recovery-')
+  const server = spawnNativeServer({ root, port, artifacts, log })
   let browser
   try {
     let ready = false

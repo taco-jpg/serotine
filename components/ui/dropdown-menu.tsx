@@ -38,13 +38,14 @@ function DropdownMenuContent({
   sideOffset = 6,
   collisionPadding = 8,
   onCloseAutoFocus,
+  container,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) {
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & { container?: HTMLElement }) {
   return (
     <>
     {/* Takes the click that closes the menu, so it never also lands on what is underneath. */}
-    <DropdownMenuPrimitive.Portal><div aria-hidden="true" className="pointer-events-auto fixed inset-0 z-50" onMouseDown={event => event.preventDefault()} /></DropdownMenuPrimitive.Portal>
-    <DropdownMenuPrimitive.Portal>
+    <DropdownMenuPrimitive.Portal container={container}><div aria-hidden="true" className="pointer-events-auto fixed inset-0 z-50" onMouseDown={event => event.preventDefault()} /></DropdownMenuPrimitive.Portal>
+    <DropdownMenuPrimitive.Portal container={container}>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         onCloseAutoFocus={event => {

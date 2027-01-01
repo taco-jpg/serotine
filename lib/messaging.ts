@@ -599,11 +599,19 @@ export class MessagingEngine {
     this.pluginRegistry.reload()
     await this.sendEvent(cid, "plugin-capabilities", { capabilities: this.pluginNegotiation.advertise(this.pluginRegistry.advertised(), extra) })
   }
+  /** A new question for a contact, unless one is still on its way. A question that could not be
+   * delivered, such as to a contact who had not set up yet, will never be answered. */
+  private askCapabilities(cid: string) {
+    const asked = this.pluginNegotiation.question(cid)
+    if (asked && this.records.some(({ event, local, error, delivered }) => local && error && !delivered.includes(cid)
+      && event.conversationId === cid && event.payload.capabilities?.request === asked)) this.pluginNegotiation.revoke(cid)
+    return this.pluginNegotiation.challenge(cid)
+  }
   refreshPeerCapabilities = async (cid: string) => {
     this.assertActive()
     await this.refresh()
     if (!this.trustedPluginPeer(cid)) throw new Error("Add or accept this contact before checking plugin compatibility.")
-    const request = this.pluginNegotiation.challenge(cid)
+    const request = this.askCapabilities(cid)
     if (request) { this.emit(); await this.advertiseCapabilities(cid, { request }) }
     await this.sync()
   }
@@ -613,7 +621,7 @@ export class MessagingEngine {
     const peers = [...new Set([...this.contacts.map(contact => contact.pub), ...this.preferences.accepted])].filter(cid => this.trustedPluginPeer(cid))
     for (const cid of peers) {
       this.assertActive()
-      const request = this.pluginRegistry.enabled(PRIVATE_CHAT_PLUGIN_ID) ? this.pluginNegotiation.challenge(cid) : undefined
+      const request = this.pluginRegistry.enabled(PRIVATE_CHAT_PLUGIN_ID) ? this.askCapabilities(cid) : undefined
       await this.advertiseCapabilities(cid, request ? { request } : {})
     }
   }
@@ -651,7 +659,7 @@ export class MessagingEngine {
       await this.advertiseCapabilities(event.author, { responseTo: capabilities.request })
       // The requester and responder each need their own fresh challenge.
       if (this.pluginRegistry.enabled(PRIVATE_CHAT_PLUGIN_ID) && !this.getPluginAvailability(PRIVATE_CHAT_PLUGIN_ID, event.author).available) {
-        const request = this.pluginNegotiation.challenge(event.author)
+        const request = this.askCapabilities(event.author)
         if (request) await this.advertiseCapabilities(event.author, { request })
       }
     }
@@ -739,8 +747,9 @@ export class MessagingEngine {
     this.assertActive()
     const generation = ++this.refreshGeneration
     const completion = (async () => {
-      const [records, preferences] = await Promise.all([this.storedEvents.read(), getMessagingPreferences(this.identity.publicKey)])
+      const [records, saved] = await Promise.all([this.storedEvents.read(), getMessagingPreferences(this.identity.publicKey)])
       this.assertActive()
+      const preferences = this.withBlocks(saved)
       // Permission-sensitive callers must wait for the newer snapshot, not
       // continue with old state when overlapping reads supersede their own.
       if (generation !== this.refreshGeneration) { await this.refreshCompletion; return }
@@ -932,7 +941,12 @@ export class MessagingEngine {
   private async sendReceipts(targets: Array<{ cid: string; targetId: string }>, receipt: "read" | "delivered") {
     if (!targets.length) return
     try {
-      for (const { cid, targetId } of targets) await this.sendEvent(cid, "receipt", { targetId, receipt }, undefined, true)
+      for (const { cid, targetId } of targets) {
+        // Somebody blocked while these go out simply gets no more of them.
+        if (this.preferences.blocked.includes(cid)) continue
+        try { await this.sendEvent(cid, "receipt", { targetId, receipt }, undefined, true) }
+        catch (cause) { if (!this.preferences.blocked.includes(cid)) throw cause }
+      }
     } finally { if (!this.disposed) await this.finishGroup() }
   }
   private async queue(event: MessagingEvent, grouped = false) {
@@ -1202,7 +1216,37 @@ export class MessagingEngine {
     await this.updatePreferences(p => ({ ...p, accepted: p.accepted.filter(peer => peer !== pub) }))
     await this.profiles.revoke(pub)
   }
-  blockContact = async (pub: string, blocked = true) => { this.assertActive(); await validateAddress(pub); if (pub === this.identity.publicKey) throw new Error("You cannot block yourself."); this.pluginNegotiation.revoke(pub); if (blocked) this.disconnectDirect(pub); await this.updatePreferences(p => ({ ...p, blocked: blocked ? [...new Set([...p.blocked, pub])] : p.blocked.filter(x => x !== pub) })); if (blocked) await this.profiles.revoke(pub) }
+  // A block shows at once and is saved right behind. The last press for each person wins.
+  private blocking = new Map<string, boolean>()
+  private withBlocks(preferences: MessagingPreferences): MessagingPreferences {
+    if (!this.blocking.size) return preferences
+    const blocked = new Set(preferences.blocked)
+    for (const [pub, wanted] of this.blocking) if (wanted) blocked.add(pub); else blocked.delete(pub)
+    return { ...preferences, blocked: [...blocked] }
+  }
+  blockContact = async (pub: string, blocked = true) => {
+    this.assertActive()
+    if (pub === this.identity.publicKey) throw new Error("You cannot block yourself.")
+    await validateAddress(pub)
+    this.assertActive()
+    this.pluginNegotiation.revoke(pub)
+    this.blocking.set(pub, blocked)
+    this.preferences = this.withBlocks(this.preferences)
+    const admins = new Map(this.model.groups.map(group => [group.id, group.admin]))
+    this.model = { ...this.model, conversations: this.model.conversations.map(item => item.id === pub || admins.get(item.id) === pub ? { ...item, blocked } : item) }
+    this.emit()
+    if (blocked) this.disconnectDirect(pub)
+    try { await this.updatePreferences(p => this.withBlocks(p)) }
+    catch (cause) {
+      // Not saved, so it must not look blocked or unblocked either.
+      this.blocking.delete(pub); this.preferencesText = ""
+      if (!this.disposed) await this.refresh().catch(() => undefined)
+      throw cause
+    }
+    if (this.blocking.get(pub) !== blocked) return
+    this.blocking.delete(pub)
+    if (blocked) await this.profiles.revoke(pub)
+  }
   setNotificationMode = async (cid: string, mode: NotificationMode) => { await this.updatePreferences(p => ({ ...p, notifications: { ...p.notifications, [cid]: mode } })) }
   setReadReceipts = async (enabled: boolean) => { await this.updatePreferences(p => ({ ...p, readReceipts: enabled })) }
   requestNotifications = () => { this.assertActive(); return requestMessagingNotifications() }

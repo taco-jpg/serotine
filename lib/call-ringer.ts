@@ -16,6 +16,7 @@ export class CallRinger {
   private active: { id: string; mode: RingMode; expiresAt: number } | null = null
   private selectedCall: string | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
+  private preparing: ReturnType<typeof setTimeout> | null = null
   private tones = new Map<OscillatorNode, GainNode>()
   private status: CallSoundStatus = "blocked"
   private disposed = false
@@ -45,6 +46,17 @@ export class CallRinger {
       void context.resume().then(() => this.refresh()).catch(() => this.report("blocked"))
     }
     this.refresh()
+  }
+
+  /**
+   * For ordinary presses. Opening the audio device takes long enough to hold back whatever the first
+   * press was for, so that happens once the result is on screen. The delay stays well inside the
+   * second for which a browser still counts a timer as part of the gesture.
+   */
+  unlockSoon = () => {
+    if (this.context) { this.unlock(); return }
+    if (this.disposed || this.preparing) return
+    this.preparing = setTimeout(() => { this.preparing = null; this.unlock() }, 300)
   }
 
   setCall(snapshot: RingState | null) {
@@ -124,6 +136,8 @@ export class CallRinger {
     if (this.disposed) return
     this.stop()
     this.disposed = true
+    if (this.preparing) clearTimeout(this.preparing)
+    this.preparing = null
     if (this.context) {
       this.context.onstatechange = null
       void this.context.close().catch(() => undefined)

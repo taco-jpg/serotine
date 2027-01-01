@@ -18,12 +18,12 @@ const signalingOnly = process.env.SEROTINE_CALL_SMOKE_SIGNALING_ONLY === '1'
 
 async function identity() {
   const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits', 'deriveKey'])
-  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString('hex'), privateKey: await crypto.subtle.exportKey('jwk', keys.privateKey) }
+  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString('hex'), privateKey: { ...await crypto.subtle.exportKey('jwk', keys.privateKey), serotinePQ: Buffer.from(crypto.getRandomValues(new Uint8Array(64))).toString('base64') } }
 }
 
 async function main() {
   const bundle = (await esbuild.build({ stdin: {
-    contents: 'export * from "./lib/identity"; export * from "./lib/call-room-engine"; export * from "./lib/messaging"; export * from "./lib/messaging-store"; export * from "./lib/community-protocol";', resolveDir: root,
+    contents: 'export * from "./lib/identity"; export * from "./lib/call-room-engine"; export { enrollDevice } from "./lib/pq-peer"; export { importKey } from "./lib/crypto"; export * from "./lib/messaging"; export * from "./lib/messaging-store"; export * from "./lib/community-protocol";', resolveDir: root,
   }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'SerotineRooms', tsconfig: path.join(root, 'tsconfig.json') })).outputFiles[0].text
   const artifacts = process.env.SEROTINE_BROWSER_ARTIFACTS || fs.mkdtempSync('/tmp/serotine-call-rooms-')
   fs.mkdirSync(artifacts, { recursive: true })
@@ -49,7 +49,8 @@ async function main() {
       pages.push(page); observe(page)
       await callingFixture(page, origin, 'Call room smoke fixture')
       await page.addScriptTag({ content: bundle })
-      await page.evaluate(({ owner, contacts }) => {
+      await page.evaluate(async ({ owner, contacts }) => {
+        await SerotineRooms.enrollDevice(await SerotineRooms.importKey(owner.privateKey, 'encryption', 'private'))
         localStorage.setItem('serotine_identity_v2', JSON.stringify(owner))
         localStorage.setItem(`serotine_call_settings:${owner.publicKey}`, JSON.stringify({ relayOnly: true })) // Legacy preferences must not re-enable TURN.
         SerotineRooms.saveContacts(owner.publicKey, contacts)

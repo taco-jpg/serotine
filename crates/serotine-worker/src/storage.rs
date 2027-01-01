@@ -8,7 +8,13 @@ use serotine_core::{
 use wasm_bindgen::JsValue;
 use worker::{Bucket, D1Database, Env, Headers, Method, Request, RequestInit};
 
-pub fn unavailable(_: impl std::fmt::Display) -> Error {
+/// Callers only learn that storage is unavailable; the platform's own reason
+/// goes to the server log, without anything that could be a value or a key.
+pub fn unavailable(reason: impl std::fmt::Display) -> Error {
+    worker::console_error!(
+        "Relay storage failed: {}",
+        serotine_core::storage::loggable(&reason.to_string())
+    );
     Error::unavailable("Relay storage is temporarily unavailable.")
 }
 #[derive(Clone, Serialize, Deserialize)]

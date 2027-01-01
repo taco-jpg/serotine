@@ -51,3 +51,51 @@ pub trait ObjectStore {
     async fn delete(&self, keys: Vec<String>) -> Result<()>;
     async fn list(&self, prefix: &str, cursor: Option<String>, limit: u32) -> Result<ObjectPage>;
 }
+
+/// Keeps the plain words of a storage error and drops quoted text, numbers of
+/// five digits or more, and anything long enough to be a key, token or payload.
+pub fn loggable(reason: &str) -> String {
+    let plain: String = reason
+        .split(['"', '\'', '`'])
+        .enumerate()
+        .map(|(index, part)| if index % 2 == 0 { part } else { "…" })
+        .collect();
+    plain
+        .split_whitespace()
+        .map(|word| {
+            let digits = word.chars().filter(char::is_ascii_digit).count();
+            if word.len() > 40 || digits > 4 {
+                "…"
+            } else {
+                word
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(300)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loggable;
+
+    #[test]
+    fn storage_errors_are_logged_without_values() {
+        assert_eq!(
+            loggable("D1_ERROR: database is locked: SQLITE_BUSY"),
+            "D1_ERROR: database is locked: SQLITE_BUSY"
+        );
+        let key = format!("04{}", "ab".repeat(64));
+        let logged = loggable(&format!(
+            "invalid type: string \"private words\", key {key} at 1798799224119"
+        ));
+        assert!(
+            !logged.contains("private")
+                && !logged.contains(&key)
+                && !logged.contains("1798799224119")
+        );
+        assert!(logged.starts_with("invalid type: string"));
+    }
+}

@@ -3,14 +3,14 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
-const { spawn } = require('node:child_process')
+const { spawnNativeServer } = require('./native-server-support.cjs')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
 const { chooseFromRow } = require('./inbox-smoke-support.cjs')
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3107'
 assert.match(port, /^\d+$/)
-const origin = `http://localhost:${port}`
+const origin = `http://127.0.0.1:${port}`
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function identity() {
   const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits', 'deriveKey'])
@@ -21,7 +21,7 @@ async function main() {
   const artifacts = process.env.SEROTINE_BROWSER_ARTIFACTS || fs.mkdtempSync('/tmp/serotine-chat-cleanup-')
   fs.mkdirSync(artifacts, { recursive: true })
   const logPath = path.join(artifacts, 'server.log'), log = fs.openSync(logPath, 'w')
-  const server = spawn(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), 'dev', '--webpack', '--port', port, '--hostname', '127.0.0.1'], { cwd: root, stdio: ['ignore', log, log] })
+  const server = spawnNativeServer({ root, port, artifacts, log })
   let browser
   try {
     let ready = false

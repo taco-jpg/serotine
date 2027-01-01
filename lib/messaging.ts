@@ -7,7 +7,7 @@ import { rustClient } from "./rust-client"
 import { enrollDevice, KeyStorageError, MISSING_PEER_KEYS, MissingPeerKeyError, PeerKeyError, recipientKeys } from "./pq-peer"
 import { ProfileService } from "./profile-service"
 import { validProfileWire } from "./profiles"
-import { GROUP_INVITATION_MS, signGroupInvitation, signGroupAcceptance, validateGroupInvitation, validateGroupAcceptance, type GroupInvitationPreview, type GroupAdmissionStatus } from "./group-admission"
+import { GROUP_INVITATION_MS, signGroupInvitation, signGroupAcceptance, validateGroupInvitation, validateGroupAcceptance, type GroupInvitationPreview, type GroupAdmissionStatus, GroupInvitesError } from "./group-admission"
 import { groupAdmissionRequest } from "./group-admission-client"
 import { retentionDescriptor, retentionScopeId } from "./retention-protocol"
 import { requestRetention } from "./retention-client"
@@ -337,6 +337,8 @@ export function buildMessagingModel(records: StoredEvent[], owner: string, conta
     const current = conversations.find(item => item.id === invitation.groupId)
     if (current?.group?.members.includes(owner) && current.group.admissions?.some(a => a.invitation.id === id)) continue
     if (current?.group && !current.request && current.members.includes(owner)) continue
+    // Already used to join: someone who was removed since is a former member, not still waiting to get in.
+    if (current?.group?.consumedInvitations?.includes(id)) continue
     const pending: ConversationRecord = { id: invitation.groupId, kind: "group", name: preview.name, members: [], unreadCount: 0,
       updatedAt: invitation.createdAt, activityAt: invitation.createdAt, notificationMode: "all", blocked: false, request: true, archived: false, invitation: preview, invitationStatus: state === "joining" ? "joining" : "pending" }
     const index = conversations.findIndex(item => item.id === pending.id)
@@ -1046,7 +1048,9 @@ export class MessagingEngine {
     await groupAdmissionRequest(this.identity, "create", { groupId: group.id, admin: owner })
     this.assertActive()
     await this.queueGroup(group, [owner])
-    for (const peer of invited) await this.inviteGroupMember(group.id, peer)
+    let missing = 0
+    for (const peer of invited) try { await this.inviteGroupMember(group.id, peer) } catch { this.assertActive(); missing++ }
+    if (missing) throw new GroupInvitesError(group.id, missing)
     return group.id
   }
   private async queueGroup(group: GroupState, members: string[], dissolve = false) {

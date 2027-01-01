@@ -80,7 +80,7 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
   const failed = !!conversation.sendError || !!conversation.heldForKeys?.length || (outgoing && last?.delivery === "failed")
   const author = !last || notice || conversation.kind === "self" ? "" : outgoing ? "You" : conversation.kind === "group" && !last.private ? (displayName?.(last.senderPubKey) || "").split(" ")[0] : ""
   const prefix = place ? `${author ? `${author} in ` : ""}${place}: ` : author ? `${author}: ` : ""
-  const empty = conversation.kind === "self" ? "Notes, links and files for yourself" : conversation.kind === "group" ? `${conversation.members.length} members` : "No messages yet"
+  const empty = conversation.kind === "self" ? "Notes, links and files for yourself" : conversation.kind === "group" ? `${conversation.members.length} member${conversation.members.length === 1 ? "" : "s"}` : "No messages yet"
   return <div className="chat-row" data-selected={selected || undefined} data-unread={conversation.unreadCount > 0 || undefined}>
     <Link href={href || conversationHref(conversation.id)} aria-current={selected ? "page" : undefined} className="chat-row-link">
       {avatar}

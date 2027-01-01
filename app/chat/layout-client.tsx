@@ -33,6 +33,7 @@ import { QrCodeCard } from "@/components/qr-code"
 import { QrScanner } from "@/components/qr-scanner"
 import { loadContacts, saveContacts, shortAddress, type Contact } from "@/lib/identity"
 import { parseContactCode } from "@/lib/contact-code"
+import { GroupInvitesError } from "@/lib/group-admission"
 import type { ConversationRecord } from "@/lib/messaging-types"
 import type { CommunityRecord } from "@/lib/community-types"
 import { requestMessagingNotifications } from "@/lib/message-notifications"
@@ -266,7 +267,11 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
     try {
       const id = await messaging.createGroup(groupName.trim(), groupMembers)
       setGroupOpen(false); setGroupName(""); setGroupMembers([]); setQuery(""); setConversationView("inbox"); router.push(conversationHref(id))
-    } catch (cause) { setGroupError(errorMessage(cause)) }
+    } catch (cause) {
+      if (!(cause instanceof GroupInvitesError)) { setGroupError(errorMessage(cause)); return }
+      // It exists already: open it instead of offering to make a second one.
+      setGroupOpen(false); setGroupName(""); setGroupMembers([]); setError(cause.message); router.push(conversationHref(cause.groupId))
+    }
     finally { setCreating(false) }
   }
   const requestNotifications = async () => {

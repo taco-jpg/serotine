@@ -44,6 +44,8 @@ npm run build
 npm run deploy:check
 ```
 
+Cloudflare Workers Builds has no Rust. There, `scripts/rust-tools.mjs` installs the toolchain from `rust-toolchain.toml` and a prebuilt wasm-bindgen, both pinned and checked by SHA-256. When you update wasm-bindgen in `Cargo.lock`, update its version and checksum in that file too; `tests/cloudflare-build.test.cjs` fails if they differ.
+
 `dist/worker/index.js` is the generated ABI entry. `dist/worker/serotine_worker_bg.wasm` contains the Rust application. `dist/client` contains browser assets. `wrangler.rust.toml` binds both to the same Worker. Production uses Worker-first routing with `dist/client`. The isolated asset-first experiment was rejected by actual missing-asset parity; see [local resource and parity gates](rust-migration-release-gates.md).
 
 The release profile intentionally retains Wasm custom sections required by wasm-bindgen. A native-only strip setting must not be applied to the Wasm build.
@@ -62,7 +64,7 @@ The deployment command is:
 npm run deploy
 ```
 
-It builds the client and Rust Worker, then deploys `wrangler.rust.toml`. A source change or pull request alone does not switch production. Validate the Worker locally and review the diff before using that command on the live service. Rollback uses the previous Worker version with storage v2 still enabled; do not restore storage v1 after the established D1 writer fences have been installed.
+It builds the client and Rust Worker, then deploys `wrangler.rust.toml`. A pull request alone does not switch production, but where Workers Builds is connected, a successful build of `main` does. Validate the Worker locally and review the diff before using that command on the live service. Rollback uses the previous Worker version with storage v2 still enabled; do not restore storage v1 after the established D1 writer fences have been installed.
 
 ## Optional services
 

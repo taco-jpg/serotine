@@ -60,3 +60,29 @@ test('historical nominated pairs and malformed selected statistics cannot establ
     assert.equal(protocol.verifiedDirectPair(r), false)
   }
 })
+
+test('signed pairing codes preserve the browser encoding and bind sender, recipient and discovery policy', async () => {
+  const pairing = load(path.join(root, 'lib/peer-pairing.ts'))
+  const keys = await cryptoTools.generateEncryptionKeyPair()
+  const alice = { publicKey: await cryptoTools.exportPublicKeyToHex(keys.publicKey), privateKey: await cryptoTools.exportKey(keys.privateKey) }
+  const bob = await cryptoTools.exportPublicKeyToHex((await cryptoTools.generateEncryptionKeyPair()).publicKey)
+  const codeFor = value => 'serotine-link-1.' + btoa(JSON.stringify(value)).replaceAll('+', '-').replaceAll('/', '_')
+  for (const kind of ['offer', 'answer']) {
+    const timestamp = Date.now()
+    const offer = await protocol.signDirectSignal({ version: 1, policy: 'direct-only', sender: alice.publicKey, recipient: bob, session: crypto.randomUUID(),
+      timestamp, expiresAt: timestamp + 60_000, kind, sdp }, alice)
+    const code = pairing.pairingCode(offer)
+    assert.equal(code, codeFor(offer))
+    assert.deepEqual(await pairing.parsePairingCode(' \n' + code + '\r', alice.publicKey, bob), offer)
+    await assert.rejects(pairing.parsePairingCode(code, bob, alice.publicKey), /Invalid/)
+    for (const bad of [code + '=', codeFor({ ...offer, kind: 'close' }), codeFor({ ...offer, sdp: sdp.replace('3000', '3001') }),
+      code.slice(0, 28) + ' ' + code.slice(28), code + ' '.repeat(pairing.MAX_CODE)]) {
+      await assert.rejects(pairing.parsePairingCode(bad, alice.publicKey, bob), /Invalid/)
+    }
+  }
+  assert.deepEqual(pairing.discoveryServer(''), [])
+  assert.deepEqual(pairing.discoveryServer('example.test:65535'), [{ urls: 'stun:example.test:65535' }])
+  for (const v of ['turns:example.test:443', 'user@x.y:34', 'x.y:65536', 'x.y:01', 'x.y:0', 'x:34', 'a..b:9', 'a.b-c.:10']) {
+    assert.throws(() => pairing.discoveryServer(v), /STUN/)
+  }
+})

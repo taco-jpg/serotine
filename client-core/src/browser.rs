@@ -236,3 +236,35 @@ pub fn backup_preference_error(value: &str, owner: &str, now: f64) -> Option<Str
         Err(_) => Some("The saved chat preferences are invalid.".into()),
     }
 }
+
+#[wasm_bindgen(js_name=pairingCode)]
+pub fn pairing_code(json: &str) -> Result<String, JsValue> {
+    crate::pairing::encode(&parse(json)?).map_err(|e| js_sys::Error::new(e).into())
+}
+#[wasm_bindgen(js_name=readPairingCode)]
+pub fn read_pairing_code(code: &str, peer: &str, owner: &str, now: f64) -> Result<String, JsValue> {
+    crate::pairing::decode(code, peer, owner, now as i64).map_err(|e| js_sys::Error::new(e).into())
+}
+#[wasm_bindgen(js_name=discoveryServer)]
+pub fn discovery_server(value: &str) -> Result<String, JsValue> {
+    crate::pairing::discovery(value).map_err(|e| js_sys::Error::new(e).into())
+}
+#[wasm_bindgen(js_name=directFrames)]
+pub fn direct_frames(id: &str, encrypted: &str, limit: usize) -> Result<Vec<String>, JsValue> {
+    crate::pairing::split(id, encrypted, limit).map_err(|e| js_sys::Error::new(e).into())
+}
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct DirectAssembly(crate::pairing::Assembly);
+#[wasm_bindgen]
+impl DirectAssembly {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn append(&mut self, wire: &str) -> Result<Option<String>, JsValue> {
+        self.0
+            .append(wire)
+            .map_err(|e| js_sys::Error::new(e).into())
+    }
+}

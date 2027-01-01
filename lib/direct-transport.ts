@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { bindDirectPeer, deviceFor } from "./pq-peer"
 import { discoveryServer, pairingCode, parsePairingCode } from "./peer-pairing"
 import { PEER_ONLY } from "./peer-mode"
@@ -21,6 +22,7 @@ interface Connection {
   peer: string; session: string; pc: RTCPeerConnection; channel?: RTCDataChannel; status: DirectStatus; stopped: boolean
   timer?: ReturnType<typeof setTimeout>; monitor?: ReturnType<typeof setInterval>; receiving: Promise<void>; wire: Promise<void>; queuedBytes: number; sending: boolean
   manual?: boolean; keySent?: boolean; keyReceived?: boolean
+  receiver?: { append(wire: string): string | undefined; free(): void }
   assembly?: { id: string; count: number; pieces: string[]; bytes: number }
   pending?: { id: string; resolve: () => void; reject: (error: Error) => void }
 }
@@ -45,6 +47,7 @@ export class DirectTransport {
     c.stopped = true
     clearTimeout(c.timer); clearInterval(c.monitor)
     c.pending?.reject(fail(reason)); c.pending = undefined; c.assembly = undefined
+    c.receiver?.free(); c.receiver = undefined
     c.channel?.close(); c.pc.close(); this.state(c, state, reason)
   }
   private async route(c: Connection) {
@@ -186,8 +189,8 @@ export class DirectTransport {
       await this.answer(c, signal)
     } catch (error) { this.stop(c, error instanceof Error ? error.message : "Invalid direct setup.") }
   }
-  private async frame(c: Connection, frame: object) {
-    const wire = JSON.stringify(frame), limit = Math.min(16384, c.pc.sctp?.maxMessageSize || 16384)
+  private async frame(c: Connection, wire: string) {
+    const limit = Math.min(16384, c.pc.sctp?.maxMessageSize || 16384)
     if (new TextEncoder().encode(wire).byteLength > limit) throw fail("The peer's data-channel message limit is too small.")
     const deadline = Date.now() + 10_000
     while (c.channel && c.channel.bufferedAmount > 64 * 1024) {
@@ -200,11 +203,28 @@ export class DirectTransport {
   private async encrypted(c: Connection, id: string, value: object) {
     const key = await this.deviceKey()
     const encrypted = await encryptForPeer(JSON.stringify({ session: c.session, ...value }), key, c.peer)
-    const size = Math.min(8000, Math.floor((c.pc.sctp?.maxMessageSize || 16384) / 2))
+    const limit = Math.min(16384, c.pc.sctp?.maxMessageSize || 16384)
+    const frames = rustClient ? rustClient.directFrames(id, encrypted, limit) : this.legacyFrames(id, encrypted, limit)
+    const send = c.wire.then(async () => { for (const wire of frames) await this.frame(c, wire) })
+    c.wire = send.catch(() => {}); await send
+  }
+  private legacyFrames(id: string, encrypted: string, limit: number) {
+    const size = Math.min(8000, Math.floor(limit / 2))
     if (size < 512 || encrypted.length > MAX_DIRECT_PACKET) throw fail("This direct event exceeds the supported bound.")
     const count = Math.ceil(encrypted.length / size)
-    const send = c.wire.then(async () => { for (let index = 0; index < count; index++) await this.frame(c, { id, index, count, data: encrypted.slice(index * size, (index + 1) * size) }) })
-    c.wire = send.catch(() => {}); await send
+    return Array.from({ length: count }, (_, index) => JSON.stringify({ id, index, count, data: encrypted.slice(index * size, (index + 1) * size) }))
+  }
+  private legacyAppend(c: Connection, raw: string) {
+    const frame = JSON.parse(raw) as { id: string; index: number; count: number; data: string }
+    if (typeof frame.id !== "string" || frame.id.length > 100 || !Number.isInteger(frame.count) || frame.count < 1 || frame.count > Math.ceil(MAX_DIRECT_PACKET / 512)
+      || !Number.isInteger(frame.index) || frame.index < 0 || frame.index >= frame.count || typeof frame.data !== "string" || frame.data.length > 8000 || Object.keys(frame).length !== 4) throw fail("Invalid direct frame.")
+    if (!c.assembly) c.assembly = { id: frame.id, count: frame.count, pieces: [], bytes: 0 }
+    const a = c.assembly
+    if (a.id !== frame.id || a.count !== frame.count || frame.index !== a.pieces.length || a.bytes + frame.data.length > MAX_DIRECT_PACKET) throw fail("Interleaved or oversized direct event rejected.")
+    a.pieces.push(frame.data); a.bytes += frame.data.length
+    if (a.pieces.length !== a.count) return
+    c.assembly = undefined
+    return a.pieces.join("")
   }
   private async receive(c: Connection, raw: string) {
     await this.route(c)
@@ -217,17 +237,12 @@ export class DirectTransport {
       this.connected(c)
       return
     }
-    const frame = JSON.parse(raw) as { id: string; index: number; count: number; data: string }
-    if (typeof frame.id !== "string" || frame.id.length > 100 || !Number.isInteger(frame.count) || frame.count < 1 || frame.count > Math.ceil(MAX_DIRECT_PACKET / 512)
-      || !Number.isInteger(frame.index) || frame.index < 0 || frame.index >= frame.count || typeof frame.data !== "string" || frame.data.length > 8000 || Object.keys(frame).length !== 4) throw fail("Invalid direct frame.")
-    if (!c.assembly) c.assembly = { id: frame.id, count: frame.count, pieces: [], bytes: 0 }
-    const a = c.assembly
-    if (a.id !== frame.id || a.count !== frame.count || frame.index !== a.pieces.length || a.bytes + frame.data.length > MAX_DIRECT_PACKET) throw fail("Interleaved or oversized direct event rejected.")
-    a.pieces.push(frame.data); a.bytes += frame.data.length
-    if (a.pieces.length !== a.count) return
-    c.assembly = undefined
+    const packet = rustClient
+      ? (c.receiver ??= new rustClient.DirectAssembly()).append(raw)
+      : this.legacyAppend(c, raw)
+    if (packet === undefined) return
     const key = await this.deviceKey()
-    const value = JSON.parse(await decryptFromPeer(a.pieces.join(""), key, c.peer, "incoming")) as { session: string; event?: MessagingEvent; ack?: string }
+    const value = JSON.parse(await decryptFromPeer(packet, key, c.peer, "incoming")) as { session: string; event?: MessagingEvent; ack?: string }
     if (value.session !== c.session || !this.active(c)) throw fail("The direct event belongs to another session.")
     // Recheck after asynchronous decryption before trusting an ACK or event.
     await this.route(c)

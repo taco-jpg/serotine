@@ -26,6 +26,11 @@ interface RustClient {
   fileCipher(key: CryptoKey, body: Uint8Array, descriptor: string, encrypt: boolean): Promise<ArrayBuffer>
   validSignal(kind: string, value: string, now: number): boolean
   directSignalText(data: string): string
+  pairingCode(signal: string): string
+  readPairingCode(code: string, peer: string, owner: string, now: number): string
+  discoveryServer(value: string): string
+  directFrames(id: string, ciphertext: string, limit: number): string[]
+  DirectAssembly: new () => { append(wire: string): string | undefined; free(): void }
   renderWelcome(components: object, actions: object | null, href: string): React.ReactElement
   renderRow(components: object, props: object): React.ReactElement
   nativeRequest(path: string, method: string, headers: string, body?: Uint8Array): string | undefined

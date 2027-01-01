@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { validDirectSignal, type DirectSignal } from "./direct-protocol"
 
 // Never put an SDP in a URL. The signed, short-lived offer and answer are
@@ -6,6 +7,7 @@ const PREFIX = "serotine-link-1."
 export const MAX_CODE = 32_768
 
 export function pairingCode(signal: DirectSignal) {
+  if (rustClient) return rustClient.pairingCode(JSON.stringify(signal))
   if (signal.kind === "close") throw new Error("Closing a link needs no setup code.")
   // The validated SDP and protocol fields are ASCII.
   const text = PREFIX + btoa(JSON.stringify(signal)).replaceAll("+", "-").replaceAll("/", "_")
@@ -14,6 +16,7 @@ export function pairingCode(signal: DirectSignal) {
 }
 
 export async function parsePairingCode(text: string, peer: string, owner: string) {
+  if (rustClient) return JSON.parse(rustClient.readPairingCode(text, peer, owner, Date.now())) as DirectSignal
   const invalid = new Error("Invalid or expired code. Check the contact and ask for a fresh code.")
   if (text.length > MAX_CODE) throw invalid
   const code = text.trim()
@@ -31,6 +34,10 @@ export async function parsePairingCode(text: string, peer: string, owner: string
 
 // Optional IP discovery only. A code can never select a STUN or TURN host.
 export function discoveryServer(value: string): RTCIceServer[] {
+  if (rustClient) {
+    const urls = rustClient.discoveryServer(value)
+    return urls ? [{ urls }] : []
+  }
   if (!value) return []
   const [host, port, extra] = value.split(":")
   if (extra !== undefined || !host.includes(".") || host.length > 253

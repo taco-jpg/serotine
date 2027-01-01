@@ -235,4 +235,5 @@ mod vault;
 
 pub mod profile;
 
+pub mod pairing;
 pub mod preferences;

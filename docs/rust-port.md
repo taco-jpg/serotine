@@ -13,10 +13,10 @@ The default build runs the v4 protocol. The [v5 migration rehearsal](v5-migratio
 | Communities | `community.rs` and the relay's shared room code check invitations, ownership chains, handoffs and signed state | Community synchronization, moderation and UI |
 | Interface | `browser/rust-ui/route.rs` dispatches routes. `ui.rs` creates the welcome state and conversation rows | React lifecycle, other screens, navigation adapters, browser APIs and styles |
 | Installed apps | `native/rust-host/policy.rs` is compiled into the renderer for transport checks | Electron, mobile wrappers, OS storage and platform-specific permission checks |
-| Hosted assistant | `assistant.rs` checks disclosure grants, effective membership, message eligibility and rate windows | Browser service host, connector, owner controls and storage |
+| Hosted assistant | `assistant.rs` checks disclosure grants, effective membership, message eligibility and rate windows. `crates/serotine-hosted` runs the loopback HTTP server, OAuth introspection, tool schemas, owner routes, authorization recheck, polling and browser supervisor | Playwright browser host, owner dashboard, client storage and the separate managed Worker |
 | Build | `crates/serotine-build` drives locked compilation, binding generation, asset verification, template substitution, installed client packaging, relay and release checks, the Worker entry point and test selection | Node bootstrap, esbuild and PostCSS plugins, tests and packaging scripts |
 
-The hosted bot, legacy endpoints, native shells, remaining TypeScript and JavaScript, and separate experiments have not all moved to Rust. A Rust build command still invokes the tools needed for those components.
+The browser part of the hosted bot, legacy endpoints, native shells, remaining TypeScript and JavaScript, and separate experiments still have non-Rust code. A Rust build command still invokes the tools needed for those components.
 
 ## Local checks
 
@@ -30,6 +30,9 @@ cargo run --locked -p serotine-build -- web
 SEROTINE_PROFILE_WASM=1 node --require ./client-core/tests/activate.cjs --test tests/profile-media.test.cjs
 cargo build --locked -p serotine-server
 npm run test:rust-browser
+cargo build --locked -p serotine-hosted
+node --test tests/hosted-bot.test.cjs
+node scripts/hosted-bot-smoke.cjs
 cargo run --locked -p serotine-build -- worker
 npm run test:rust-worker
 SEROTINE_RELAY_ORIGIN=https://relay.example.com npm run native:build

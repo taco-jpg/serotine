@@ -1684,6 +1684,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "serotine-hosted"
+version = "2.0.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "hyper",
+ "hyper-util",
+ "reqwest",
+ "serde_json",
+ "subtle",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "serotine-server"
 version = "2.0.0"
 dependencies = [

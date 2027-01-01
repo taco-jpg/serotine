@@ -1,23 +1,28 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { once } = require('node:events')
 const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
-const { makeServer, authorizeClaims } = require('../hosted-bot/connector.cjs')
+const { startEndpoint } = require('./support/hosted-rust.cjs')
 const compiled = { exports: {} }
 new Function('module', 'exports', ts.transpileModule(fs.readFileSync(path.join(__dirname, '../hosted-bot/policy.ts'), 'utf8'), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText)(compiled, compiled.exports)
 const { eligibleText, conversationVersion, reserveRate } = compiled.exports
 
-const config = { resource: 'https://bot.example.invalid/mcp', issuer: 'https://auth.example.invalid', ownerSubject: 'verified-owner' }
-test('OAuth claim boundary rejects inactive, wrong owner, issuer, audience, expiry and combined role', () => {
-  const claims = { active: true, sub: config.ownerSubject, iss: config.issuer, aud: config.resource, exp: 2000, scope: 'serotine.agent' }
-  assert.equal(authorizeClaims(claims, config, 1000), 'agent')
-  assert.equal(authorizeClaims({ ...claims, scope: 'serotine.owner' }, config, 1000), 'owner')
-  for (const patch of [{ active: false }, { sub: 'other' }, { iss: 'other' }, { aud: 'other' }, { exp: 0 },
-    { scope: 'serotine.agent serotine.owner' }, { scope: 'other' }, { nbf: 9000 }]) assert.equal(authorizeClaims({ ...claims, ...patch }, config, 1000), null)
+// Claim checks now run against Resource::authorize in the Rust crate.
+test('native service refuses accidental provisioning or unconfigured startup', () => {
+  const { spawnSync } = require('node:child_process')
+  const target = process.env.HOSTED_TARGET || process.env.CARGO_TARGET_DIR || 'target'
+  const build = spawnSync('cargo', ['build', '--locked', '--target-dir', target, '-p', 'serotine-hosted'])
+  assert.equal(build.status, 0, build.stderr.toString())
+  const executable = path.resolve(target, 'debug', 'serotine-hosted' + (process.platform === 'win32' ? '.exe' : ''))
+  for (const args of [[], ['provision'], ['serve'], ['serve', 'extra']]) {
+    const result = spawnSync(executable, args, { env: { PATH: process.env.PATH }, timeout: 5000 })
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout.toString(), '')
+    assert.match(result.stderr.toString(), /Review private service configuration/)
+  }
 })
 
 test('MCP scope isolation, strict arguments, no unauthorized invocation, generic polling and redacted failure', async t => {
@@ -27,10 +32,9 @@ test('MCP scope isolation, strict arguments, no unauthorized invocation, generic
     if (name === 'read') throw Error('SENSITIVE PRIVATE TEXT')
     return { pending: true }
   } }
-  const server = makeServer(config, controller, async token => ['agent', 'owner'].includes(token) ? token : null)
-  server.listen(0, '127.0.0.1'); await once(server, 'listening')
-  t.after(() => { server.closeAllConnections(); server.close() })
-  const url = 'http://127.0.0.1:' + server.address().port + '/mcp'
+  const server = await startEndpoint(controller, async token => ['agent', 'owner'].includes(token) ? token : null)
+  t.after(server.close)
+  const url = server.url + '/mcp'
   const call = async (token, method, params, extra = {}) => {
     const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...extra },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })
@@ -39,6 +43,20 @@ test('MCP scope isolation, strict arguments, no unauthorized invocation, generic
   assert.equal((await call('', 'tools/list')).status, 401)
   assert.equal((await call('other', 'tools/list')).status, 401)
   assert.equal((await call('owner', 'tools/list', {}, { Origin: 'https://evil.example' })).status, 403)
+  const meta = await fetch(server.url + '/.well-known/oauth-protected-resource/mcp')
+  assert.equal(meta.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await meta.json(), { resource: 'https://bot.example.invalid/mcp',
+    authorization_servers: ['https://auth.example.invalid'], scopes_supported: ['serotine.agent', 'serotine.owner'],
+    bearer_methods_supported: ['header'] })
+  assert.equal((await call('agent', 'initialize', { protocolVersion: '2025-03-26' })).body.result.protocolVersion, '2025-03-26')
+  assert.equal((await call('agent', 'initialize', { protocolVersion: 'unsupported' })).body.result.protocolVersion, '2025-11-25')
+  assert.equal((await call('agent', 'unknown')).body.error.code, -32601)
+  assert.equal((await call('agent', 'ping', {}, { 'Content-Type': 'text/plain' })).status, 415)
+  assert.equal((await call('agent', 'ping', { large: 'x'.repeat(32768) })).status, 400)
+  const notification = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer agent', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) })
+  assert.equal(notification.status, 202)
+  assert.equal(await notification.text(), '')
   const agent = (await call('agent', 'tools/list')).body.result.tools.map(t => t.name)
   const owner = await call('owner', 'tools/list')
   assert.deepEqual(agent, ['identity', 'pending', 'list', 'read', 'reply', 'dismiss'])

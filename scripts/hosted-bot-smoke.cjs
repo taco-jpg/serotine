@@ -11,14 +11,12 @@ const { once } = require('node:events')
 const { spawn } = require('node:child_process')
 const { chromium } = require('playwright')
 const { bundle, isolatedPage, pageController } = require('../hosted-bot/runtime.cjs')
-const { makeServer } = require('../hosted-bot/connector.cjs')
+const { startEndpoint } = require('../tests/support/hosted-rust.cjs')
 const { chooseFromStart } = require('./inbox-smoke-support.cjs')
 const root = path.resolve(__dirname, '..')
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const notice = 'Moshenic is Bowen’s managed assistant; messages are end-to-end encrypted and the owner may review DMs.'
 const marker = 'SYNTHETIC-MANAGED-BOT-TEXT-' + Date.now()
-const resources = { resource: 'https://bot.example.invalid/mcp', issuer: 'https://auth.example.invalid', ownerSubject: 'synthetic-owner' }
-
 async function until(fn, label, timeout = 60_000) {
   const end = Date.now() + timeout
   while (Date.now() < end) {
@@ -119,9 +117,8 @@ async function main() {
       catch (error) { lastControllerFailure = error.message; throw error }
     }
     const activeTokens = new Set(['agent', 'owner'])
-    connector = makeServer(resources, controller, async token => activeTokens.has(token) ? token : null)
-    connector.listen(0, '127.0.0.1'); await once(connector, 'listening')
-    const url = 'http://127.0.0.1:' + connector.address().port
+    connector = await startEndpoint(controller, async token => activeTokens.has(token) ? token : null)
+    const url = connector.url
     let id = 0
     async function agent(name, args = {}, token = 'agent', failure = false) {
       const response = await fetch(url + '/mcp', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -232,7 +229,7 @@ async function main() {
     console.log('PASS group removal, direct revocation, OAuth revocation, unrelated DM isolation and ciphertext-only relay')
   } finally {
     clearInterval(timer)
-    if (connector) { connector.closeAllConnections(); connector.close() }
+    connector?.close()
     await controller?.close()
     await browser?.close()
     if (server.exitCode === null) { server.kill('SIGINT'); await Promise.race([once(server, 'exit'), pause(5000)]); if (server.exitCode === null) server.kill('SIGKILL') }

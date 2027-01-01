@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { attachmentFileLimit, attachmentPreviewKind, formatFileSize } from "@/lib/attachments"
 import { bankCapacityBytes, BANK_MAX_FILES, deleteBankFile, estimateBankStorage, getBankFile, listBankFiles, renameBankFile, saveBankFiles, subscribeToFileBank, type BankFile } from "@/lib/file-bank"
+import { focusAfterPicker } from "./tool-menu"
 
 interface FileBankPickerProps {
   owner: string
@@ -68,6 +69,7 @@ function ScopedFileBankPicker({ owner, disabled = false, onSelectFile }: FileBan
   const [editing, setEditing] = useState<BankFile | null>(null)
   const [name, setName] = useState("")
   const upload = useRef<HTMLInputElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
   const mounted = useRef(false)
   const openRef = useRef(false)
   const disabledRef = useRef(disabled)
@@ -147,8 +149,8 @@ function ScopedFileBankPicker({ owner, disabled = false, onSelectFile }: FileBan
   const filtered = entries.filter(entry => entry.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const bytes = entries.reduce((total, entry) => total + entry.size, 0)
   return <Dialog open={open} onOpenChange={changeOpen}>
-    <DialogTrigger asChild><button type="button" className="tool" disabled={unavailable || !owner} aria-label="Open Backpack"><Backpack aria-hidden="true" /><span>Backpack</span></button></DialogTrigger>
-    <DialogContent className="max-w-2xl">
+    <DialogTrigger asChild><button ref={trigger} type="button" className="tool" disabled={unavailable || !owner} aria-label="Open Backpack"><Backpack aria-hidden="true" /><span>Backpack</span></button></DialogTrigger>
+    <DialogContent className="max-w-2xl" onCloseAutoFocus={event => focusAfterPicker(event, trigger.current)}>
       <DialogHeader>
         <DialogTitle>Backpack</DialogTitle>
         <DialogDescription>Keep favorite GIFs and files ready to reuse. Saved in this browser for this identity; not included in backups. Choose a file to attach.</DialogDescription>

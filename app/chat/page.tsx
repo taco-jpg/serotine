@@ -24,7 +24,7 @@ export default function ChatIndexPage() {
       <ul>
         <li><button type="button" onClick={addContact}><UserRoundPlus />Add contact</button></li>
         <li><button type="button" onClick={search}><Search />Search{shortcut && <kbd>{shortcut}</kbd>}</button></li>
-        <li><button type="button" onClick={invite}><QrCode />Share my QR code</button></li>
+        <li><button type="button" onClick={invite}><QrCode />Invite a friend</button></li>
         <li><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></li>
       </ul>
     </div>
@@ -34,10 +34,10 @@ export default function ChatIndexPage() {
     <div className="welcome">
       <AppLogo compact />
       <h1>Start a conversation</h1>
-      <p>Add a friend with their address or QR code, or share yours so they can find you.</p>
+      <p>Add someone with their address or QR code, or invite a friend with yours.</p>
       <div className="welcome-actions">
-        <Button onClick={addContact}><UserRoundPlus />Add a friend</Button>
-        <Button className={quiet} onClick={invite}><QrCode />Share my QR code</Button>
+        <Button onClick={addContact}><UserRoundPlus />Add contact</Button>
+        <Button className={quiet} onClick={invite}><QrCode />Invite a friend</Button>
         <Button asChild className={quiet}><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></Button>
       </div>
     </div>

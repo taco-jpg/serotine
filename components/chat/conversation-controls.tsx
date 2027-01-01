@@ -71,7 +71,7 @@ export function PollCard({ question, options, votes, myPub, disabled, onVote }: 
         <span aria-hidden="true" className="poll-mark">{selected && <CheckSmall />}</span>
         <span className="poll-text" dir="auto">{option.text}</span>
         <span className="poll-count">{count}<span className="sr-only"> {count === 1 ? "vote" : "votes"}</span></span>
-        <span aria-hidden="true" className="poll-bar"><span style={{ transform: `scaleX(${total ? count / total : 0})` }} /></span>
+        <span aria-hidden="true" className="poll-bar"><span style={{ transform: `translateX(${total ? (count / total - 1) * 100 : -100}%)` }} /></span>
       </button>
     })}</div>
     <p className="poll-total">{busy ? "Saving vote…" : `${total} vote${total === 1 ? "" : "s"}`}</p>

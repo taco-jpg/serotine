@@ -12,12 +12,10 @@ function Grove({ tree, count, height }: { tree: string; count: number; height: n
 export function Lake() {
   const id = useId()
   const tree = `#${id}-fir`
-  const bat = `#${id}-bat`
   return (
     <svg viewBox="0 0 1440 300" fill="currentColor" aria-hidden="true" focusable="false">
       <defs>
         <path id={`${id}-fir`} d="M0-100 4-78 2-79 8-62 4-64 11-47 6-50 15-30 8-33 17-14 11-16 19-5 3-8 2 0H-2L-3-8-19-4-11-16-17-14-8-34-14-31-6-50-11-47-4-65-8-62-2-80-4-78Z" />
-        <path id={`${id}-bat`} d="M-18-5Q-6-5 0 1 7-6 18-5 12-2 11 3 5 1 0 8-5 1-11 3-12-2-18-5" />
         <linearGradient id={`${id}-water`} x2="0" y2="1">
           <stop stopColor="currentColor" stopOpacity=".11" />
           <stop offset="1" stopColor="currentColor" stopOpacity=".41" />
@@ -35,9 +33,6 @@ export function Lake() {
       <g opacity=".15">
         <path d="m162 72 74-3 33 1 78-11-35 9 85 2-51 3Zm911 18 87-8-25 6 134 3-79 2ZM844 131l42-3 18-4 68 3-57 4Z" />
       </g>
-      <use href={bat} transform="translate(425 96) rotate(-16) scale(.93)" />
-      <use href={bat} transform="translate(472 70) rotate(9) scale(.6)" />
-      <use href={bat} transform="translate(497 100) rotate(-6) scale(.39)" />
       <path opacity=".16" d="M0 100 127 87 153 93 194 75 240 98 269 94 334 131 390 157 420 154 447 163 500 155 528 166 575 175 603 170 649 188 683 185 702 192 753 170 779 172 822 149 855 160 872 156 914 164 983 138 1009 148 1127 101 1199 124 1289 74 1357 91 1440 41V222H0Z" />
       <path opacity=".33" d="M0 89 44 68 62 72 79 54 113 74 128 72 166 97 189 109 212 107 253 126 288 129 341 165 387 175 429 167 492 183 531 180 563 191 602 192 668 211 770 202 821 191 846 193 917 171 953 176 1016 138 1047 143 1084 117 1105 113 1163 69 1181 83 1192 83 1231 101 1297 90 1367 95 1440 67V222H0Z" />
       <path fill="var(--lake-light)" opacity=".72" d="m1163 69-24 38-1-9-21 15 14-16-26 16Zm-79 48-19 26-5-2-21 18 8-16ZM79 54l21 34-13-9 7 14-32-21Zm49 18 14 17-12-5-12 8 2-9-8-9Z" />

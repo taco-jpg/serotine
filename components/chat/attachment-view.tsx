@@ -43,7 +43,7 @@ function remember(metadata: AttachmentMeta, width: number, height: number) {
 }
 
 /** The viewer fills the window, so the dark around a photo has to close it. */
-function closeFromBackdrop(event: React.MouseEvent<HTMLElement>) {
+export function closeFromBackdrop(event: React.MouseEvent<HTMLElement>) {
   if (event.target === event.currentTarget) event.currentTarget.querySelector<HTMLElement>('[data-slot="dialog-close"]')?.click()
 }
 

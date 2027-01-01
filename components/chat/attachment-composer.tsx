@@ -2,13 +2,15 @@
 
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from "react"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { FileTile } from "@/components/ui/file-tile"
-import { FolderPlus, Mic, Paperclip, RotateCw, Settings2, Square, X } from "@/components/ui/icons"
+import { Check, FolderPlus, Loader2, Mic, Paperclip, Play, RotateCw, Settings2, Square, X } from "@/components/ui/icons"
 import { AudioPlayer } from "./audio-player"
 import { MAX_FILE_BYTES, attachmentFileLimit, attachmentPreviewKind, formatFileSize, safeFilename, validateAttachmentFile, type AttachmentCaption, type AttachmentKind, type AttachmentProgress, type PreparedAttachment } from "@/lib/attachments"
 import { bindFileInputEvents } from "./file-input-events"
 import { compactAttachment } from "@/lib/compact-attachment"
 import { AutoCompactFilesSetting, useAutoCompactFiles } from "./use-auto-compact-files"
+import { closeFromBackdrop } from "./attachment-view"
 import { FileBankPicker } from "./file-bank-picker"
 import { GifPicker } from "./gif-picker"
 import { ToolMenu } from "./tool-menu"
@@ -50,9 +52,14 @@ function AttachmentPreview({ item }: { item: PendingFile }) {
   }, [item.file, previewKind])
 
   const name = safeFilename(item.file.name)
-  if (url && previewKind === "image") return <img src={url} alt={name} className="tray-image" />
-  if (url && previewKind === "video") return <video muted playsInline preload="metadata" src={url} aria-label={`Preview ${name}`} className="tray-image" />
-  if (url && item.kind === "voice") return <AudioPlayer blob={item.file} cacheKey={`draft:${item.file.name}:${item.file.size}`} voice><audio preload="metadata" src={url} aria-label="Preview voice message" /></AudioPlayer>
+  if (url && previewKind === "audio") return <AudioPlayer blob={item.file} cacheKey={`draft:${item.file.name}:${item.file.size}`} voice={item.kind === "voice"}><audio preload="metadata" src={url} aria-label={item.kind === "voice" ? "Preview voice message" : `Preview ${name}`} /></AudioPlayer>
+  if (url && previewKind) return <Dialog>
+    <DialogTrigger asChild><button type="button" className="tray-open" aria-label={`Preview ${name}`}>{previewKind === "image" ? <img src={url} alt="" className="tray-image" /> : <><video muted playsInline preload="metadata" src={url} aria-hidden="true" className="tray-image" /><Play aria-hidden="true" /></>}</button></DialogTrigger>
+    <DialogContent className="lightbox" onClick={closeFromBackdrop}>
+      <DialogHeader><DialogTitle>{name}</DialogTitle><DialogDescription>{formatFileSize(item.file.size)}</DialogDescription></DialogHeader>
+      {previewKind === "image" ? <img src={url} alt={name} /> : <video controls autoPlay playsInline src={url} aria-label={`Play ${name}`} />}
+    </DialogContent>
+  </Dialog>
   return <FileTile name={name} mime={item.file.type} />
 }
 
@@ -100,7 +107,6 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
   const discardRecording = useRef(false)
   const requestId = useRef(0)
   const [queue, setQueue] = useState<PendingFile[]>([])
-  const selected = queue[0]
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
@@ -110,8 +116,8 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
   const [dragging, setDragging] = useState(false)
   const [preparing, setPreparing] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [savingToBank, setSavingToBank] = useState(false)
-  const [savedToBank, setSavedToBank] = useState<File | null>(null)
+  const [savingToBank, setSavingToBank] = useState<File | null>(null)
+  const [savedToBank, setSavedToBank] = useState<readonly File[]>([])
   const [autoCompact, setAutoCompact] = useAutoCompactFiles()
 
   const refreshQueue = useCallback(() => { if (mounted.current) setQueue([...queueRef.current]) }, [])
@@ -341,7 +347,6 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
         const file = new File(pieces, `voice-${new Date().toISOString().replace(/[:.]/g, "-")}.${extension}`, { type })
         replaceQueue([addStage({ id: nextFileId.current++, file, kind: "voice" })])
         pumpStages()
-        pasteRef?.current?.focus()
       }
       instance.start(500)
       setSeconds(0)
@@ -418,20 +423,27 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
     }
   }, [getState, maxFileBytes, onSend, onPublish, refreshQueue, discardStage])
 
+  // The message field is hidden while recording, so it gets the focus back once it is there again.
+  const wasRecording = useRef(false)
+  useEffect(() => {
+    if (wasRecording.current && !recording) pasteRef?.current?.focus()
+    wasRecording.current = recording
+  }, [recording, pasteRef])
+
   // The button that starts a recording can sit outside this component.
   const record = useRef(startRecording)
   record.current = startRecording
   useImperativeHandle(composerRef, () => ({ getState, sendAll, record: () => { void record.current() } }), [getState, sendAll])
 
-  async function saveSelectedToBank() {
-    if (!owner || !selected || savingToBank) return
-    setSavingToBank(true); setError("")
+  async function saveToBank(file: File) {
+    if (!owner || savingToBank) return
+    setSavingToBank(file); setError("")
     try {
-      await saveBankFiles(owner, [selected.file])
-      if (mounted.current) setSavedToBank(selected.file)
+      await saveBankFiles(owner, [file])
+      if (mounted.current) setSavedToBank(saved => [...saved, file])
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : "Unable to save this file to your Backpack.")
-    } finally { if (mounted.current) setSavingToBank(false) }
+    } finally { if (mounted.current) setSavingToBank(null) }
   }
 
   const unavailable = disabled || busy || preparing || recording || requesting
@@ -441,18 +453,19 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
     {!!queue.length && <div className="tray">
       <ul aria-label="Pending attachments">
         {queue.map(item => {
-          const name = safeFilename(item.file.name), stage = item.stage
+          const name = safeFilename(item.file.name), stage = item.stage, kept = savedToBank.includes(item.file)
           return <li key={item.id} data-voice={item.kind === "voice" || undefined}>
             <AttachmentPreview item={item} />
             <div className="tray-text">
-              <p title={name}>{item.kind === "voice" ? "Voice message" : name}</p>
+              <p title={name}><span>{item.kind === "voice" ? "Voice message" : name}</span>{stage && <small>{formatFileSize(item.file.size)}</small>}</p>
               {stage
-                ? <p role="status" className={stage.status === "failed" ? "text-destructive" : ""}>{item.publishing ? "Sending…" : stage.status === "waiting" ? "Waiting to upload…" : stage.status === "uploading" ? `Preparing / uploading · ${stage.percent}%` : stage.status === "ready" ? stage.prepared?.storage === "remote" ? "Uploaded · ready to send" : "Prepared · uploads when sent" : stage.error}</p>
+                ? <p role="status" className={stage.status === "failed" ? "text-destructive" : ""}>{item.publishing ? "Sending…" : stage.status === "waiting" ? "Waiting to upload…" : stage.status === "uploading" ? `Uploading · ${stage.percent}%` : stage.status === "ready" ? stage.prepared?.storage === "remote" ? "Uploaded · ready to send" : "Prepared · uploads when sent" : stage.error}</p>
                 : <p>{formatFileSize(item.file.size)}</p>}
               {item.originalBytes !== undefined && <p>Compacted from {formatFileSize(item.originalBytes)} · extract .gz to open</p>}
               {stage?.status === "uploading" && <progress value={stage.percent} max={100} aria-label={`Upload ${name}`} />}
             </div>
             {stage?.status === "failed" && <button type="button" className="tray-action" disabled={busy || disabled} aria-label={`Retry ${name}`} title="Retry upload" onClick={() => { if (item.stage) discardStage(item.stage); addStage(item); refreshQueue(); pumpStages(); setError("") }}><RotateCw aria-hidden="true" /><span className="sr-only">Retry upload</span></button>}
+            {owner && <button type="button" className="tray-action" disabled={!!savingToBank || kept} aria-label={kept ? `${name} is in your Backpack` : `Save ${name} to Backpack`} title={kept ? "Saved to Backpack" : "Save to Backpack"} onClick={() => void saveToBank(item.file)}>{savingToBank === item.file ? <Loader2 aria-hidden="true" className="animate-spin" /> : kept ? <Check aria-hidden="true" /> : <FolderPlus aria-hidden="true" />}</button>}
             <button type="button" className="tray-action" disabled={item.publishing || preparing || recording || requesting || (busy && !stage)} aria-label={`Remove ${name}`} title="Remove" onClick={() => {
               if (item.publishing) return
               if (item.stage) discardStage(item.stage)
@@ -461,11 +474,9 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
           </li>
         })}
       </ul>
-      <div className="tray-note">
-        {busy ? <p role="status">{queue.some(item => item.stage) ? "Sending when uploads finish. Your submitted text is attached." : <>Sending attachments · {progress}% <progress value={progress} max={100} aria-label="File prepared for sending" /></>}</p>
-          : <p role="status">{queue.some(item => item.stage) ? "Keep typing while files prepare and upload. Send shares the files and your text." : `${queue.length} ${queue.length === 1 ? "attachment" : "attachments"} ready · add text or send as is`}</p>}
-        {owner && selected && <Button type="button" size="sm" variant="ghost" disabled={savingToBank || savedToBank === selected.file} onClick={() => void saveSelectedToBank()}><FolderPlus aria-hidden="true" />{savingToBank ? "Saving…" : savedToBank === selected.file ? "Saved to Backpack" : "Save to Backpack"}</Button>}
-      </div>
+      <p role="status" className={busy ? "tray-note" : "sr-only"}>{!busy ? `${queue.length} ${queue.length === 1 ? "attachment" : "attachments"} ready · add text or send as is`
+        : queue.some(item => item.stage) ? "Sending when uploads finish. Your submitted text is attached."
+        : <>Sending attachments · {progress}% <progress value={progress} max={100} aria-label="File prepared for sending" /></>}</p>
     </div>}
     {preparing && <p role="status" className="attachments-note">Preparing attachments…</p>}
     {error && <p role="alert" className="attachments-note text-destructive">{error}</p>}

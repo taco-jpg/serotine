@@ -7,12 +7,14 @@ import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { fetchGiphyPage, giphyPageUrl, type GiphyGif } from "@/lib/giphy"
 import { GiphyAttribution } from "./giphy-attribution"
+import { focusAfterPicker } from "./tool-menu"
 
 export function GifPicker({ disabled = false, onSelectGif }: { disabled?: boolean; onSelectGif: (url: string) => void }) {
   const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
   return <Dialog open={open} onOpenChange={setOpen}>
-    <DialogTrigger asChild><button type="button" className="tool" disabled={disabled} aria-label="Search GIFs"><Gif aria-hidden="true" /><span>GIFs</span></button></DialogTrigger>
-    <DialogContent className="max-w-xl">
+    <DialogTrigger asChild><button ref={trigger} type="button" className="tool" disabled={disabled} aria-label="Search GIFs"><Gif aria-hidden="true" /><span>GIFs</span></button></DialogTrigger>
+    <DialogContent className="max-w-xl" onCloseAutoFocus={event => focusAfterPicker(event, trigger.current)}>
       <DialogHeader>
         <DialogTitle>Find a GIF</DialogTitle>
         <DialogDescription>Choose a GIF to add to your message, then press Send.</DialogDescription>

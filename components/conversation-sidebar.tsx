@@ -9,6 +9,7 @@ import { IdentityIcon } from "@/components/ui/identity-icon"
 import { useCommunities } from "@/components/messaging-provider"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { usePressMenu } from "@/hooks/use-press-menu"
+import { useToday } from "@/hooks/use-today"
 import type { ConversationRecord, MessageRecord, NotificationMode } from "@/lib/messaging-types"
 import type { CommunityRecord } from "@/lib/community-types"
 import { formatMentionText } from "@/lib/mention-display"
@@ -41,6 +42,7 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
   conversation: ConversationRecord; selected: boolean; owner: string; actions?: React.ReactNode; displayName?: (pub: string) => string; collapsed?: boolean
   href?: string; avatar?: React.ReactNode; place?: string; notice?: string
 }) {
+  useToday()
   const last = conversation.lastMessage
   const outgoing = last?.senderPubKey === owner
   const groupStatus = conversation.kind === "group" && conversation.group && !conversation.members.includes(owner)

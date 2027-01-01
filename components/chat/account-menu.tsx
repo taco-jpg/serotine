@@ -45,7 +45,7 @@ export function AccountMenu({ identity, name, status, copied, onCopy, onInvite, 
           <p><span>{name || "Your identity"}</span><span>{STATUS[status].short}</span></p>
         </div>
         <DropdownMenuItem onSelect={later(onProfile)}><UserRound />Edit profile</DropdownMenuItem>
-        <DropdownMenuItem onSelect={later(onInvite)}><QrCode />Show my QR code</DropdownMenuItem>
+        <DropdownMenuItem onSelect={later(onInvite)}><QrCode />Invite a friend</DropdownMenuItem>
         <DropdownMenuItem onSelect={event => { event.preventDefault(); onCopy() }}>{copied ? <Check /> : <Copy />}<span className="min-w-0 flex-1 whitespace-nowrap">{copied ? "Address copied" : "Copy my address"}</span><span className="menu-hint">{shortAddress(identity.publicKey)}</span></DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={later(onSettings)}><Bell />Notifications and privacy</DropdownMenuItem>

@@ -72,7 +72,7 @@ export function ConversationActions({ conversation, disabled = false, header = f
   return <>
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild><button ref={trigger} type="button" className={header ? "thread-action" : "chat-row-menu"} aria-label={`Options for ${conversation.name}`} title={header ? "More options" : "Chat options"} aria-busy={busy} disabled={disabled || busy || !messaging.ready}>{busy ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}</button></DropdownMenuTrigger>
-      <DropdownMenuContent align="end" onCloseAutoFocus={event => {
+      <DropdownMenuContent align="end" sideOffset={header ? 16 : 6} onCloseAutoFocus={event => {
         if (!openDeleteAfterMenu.current) return
         event.preventDefault()
         openDeleteAfterMenu.current = false

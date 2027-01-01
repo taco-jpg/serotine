@@ -21,7 +21,7 @@ export function RoomCallActions({ group, disabled }: { group: GroupState; disabl
   const unavailable = disabled || !roomEngine || !roomSnapshot?.supported || occupied
   return <DropdownMenu>
     <DropdownMenuTrigger asChild><button type="button" className="thread-action" aria-label="Group voice and video call options" title="Group call"><Phone /></button></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
+    <DropdownMenuContent align="end" sideOffset={16} className="max-w-[calc(100vw-2rem)]">
       {here ? <DropdownMenuItem onSelect={() => { if (roomEngine) void run(() => roomEngine.leave()) }}><PhoneOff />Leave group call</DropdownMenuItem> : <>
         <DropdownMenuItem disabled={unavailable} onSelect={() => { if (roomEngine) void run(() => roomEngine.prepare({ kind: "group", group }, "audio")) }}><Phone />Join group voice call</DropdownMenuItem>
         <DropdownMenuItem disabled={unavailable} onSelect={() => { if (roomEngine) void run(() => roomEngine.prepare({ kind: "group", group }, "video")) }}><Video />Join group video call</DropdownMenuItem>

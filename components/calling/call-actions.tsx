@@ -22,7 +22,7 @@ export function CallActions({ conversationId, disabled }: { conversationId: stri
   const unavailable = disabled || !engine || !snapshot?.supported || occupied || availability !== "available"
   return <DropdownMenu open={open} onOpenChange={setOpen}>
     <DropdownMenuTrigger asChild><button type="button" className="thread-action" aria-label="Voice and video call options" title="Call"><Phone /></button></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
+    <DropdownMenuContent align="end" sideOffset={16} className="max-w-[calc(100vw-2rem)]">
       <DropdownMenuItem disabled={unavailable} onSelect={() => { if (engine) void run(() => engine.prepareOutgoing(conversationId, "audio")) }}><Phone />Voice call</DropdownMenuItem>
       <DropdownMenuItem disabled={unavailable} onSelect={() => { if (engine) void run(() => engine.prepareOutgoing(conversationId, "video")) }}><Video />Video call</DropdownMenuItem>
       <p role="status" className="max-w-64 px-2.5 py-1.5 text-[13px] leading-[1.45] text-muted-foreground">{!snapshot?.supported ? "This browser does not support calling." : occupied ? "Finish your current call before starting another." : availability === "checking" ? <span className="flex items-center gap-2"><Loader2 className="size-3 animate-spin" />Checking calling support…</span> : availability === "unavailable" ? "Calling is unavailable or unconfirmed. Both people need an updated Serotine open." : "Review your microphone and camera before ringing."}</p>

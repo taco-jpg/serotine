@@ -5,6 +5,23 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/compon
 import { MoreHorizontal, Reply } from "@/components/ui/icons"
 import { usePressMenu } from "@/hooks/use-press-menu"
 
+/** On a touch screen, holding a message opens its menu, so its words can only be selected once
+ * someone asks for it. Until that selection is gone, holding the text selects as usual. */
+export function selectMessageText(row?: HTMLElement | null) {
+  const text = row?.querySelector<HTMLElement>(".rich-text, [data-private-message] > p")
+  if (!text) return
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const check = () => {
+    clearTimeout(timer)
+    const selection = window.getSelection()
+    if (selection?.toString() && text.contains(selection.anchorNode)) return
+    timer = setTimeout(() => { delete text.dataset.ownMenu; document.removeEventListener("selectionchange", check) }, 800)
+  }
+  text.dataset.ownMenu = ""
+  window.getSelection()?.selectAllChildren(text)
+  document.addEventListener("selectionchange", check)
+}
+
 /** What you can do with one message. Beside the bubble on hover and focus; a right-click or a
  * long press anywhere on the message opens the same menu. */
 export function MessageActions({ align, onReply, onCloseAutoFocus, children }: {

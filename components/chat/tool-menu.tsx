@@ -2,6 +2,17 @@
 
 import { useEffect, useRef, type ReactNode } from "react"
 
+const toggleFor = (menu?: Element | null) => menu?.id ? document.querySelector<HTMLElement>(`[aria-controls="${menu.id}"]`) : null
+
+/** By the time a picker closes, the menu that lists its button is closed as well, so the focus
+ * goes to the button that opens the menu, unless the choice already moved it to the message. */
+export function focusAfterPicker(event: Event, trigger: HTMLElement | null) {
+  const toggle = trigger && !trigger.offsetParent ? toggleFor(trigger.closest(".tool-menu")) : null
+  if (!toggle) return
+  event.preventDefault()
+  if (!document.activeElement || document.activeElement === document.body) toggle.focus()
+}
+
 /** Everything the message field can add, listed by name above the "+" that opens it. It stays
  * mounted while closed, because the pickers opened from it keep their own state. */
 export function ToolMenu({ id, open, onClose, children }: { id?: string; open: boolean; onClose?: () => void; children: ReactNode }) {
@@ -10,7 +21,7 @@ export function ToolMenu({ id, open, onClose, children }: { id?: string; open: b
   close.current = onClose
   useEffect(() => {
     if (!open) return
-    const toggle = () => id ? document.querySelector<HTMLElement>(`[aria-controls="${id}"]`) : null
+    const toggle = () => toggleFor(menu.current)
     const outside = (event: Event) => {
       if (event.target instanceof Node && !menu.current?.contains(event.target) && !toggle()?.contains(event.target)) close.current?.()
     }
@@ -27,6 +38,8 @@ export function ToolMenu({ id, open, onClose, children }: { id?: string; open: b
     return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", key) }
   }, [open, id])
   return <div ref={menu} id={id} className={`tool-menu ${open ? "" : "hidden"}`} onClick={event => {
-    if (event.target instanceof Element && menu.current?.contains(event.target) && event.target.closest("button.tool:not([data-keep-open])")) onClose?.()
+    if (!(event.target instanceof Element) || !menu.current?.contains(event.target) || !event.target.closest("button.tool:not([data-keep-open])")) return
+    if (menu.current.contains(document.activeElement)) toggleFor(menu.current)?.focus()
+    onClose?.()
   }}>{children}</div>
 }

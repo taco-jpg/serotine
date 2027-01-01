@@ -30,7 +30,7 @@ export function SecretMessage({ content, expiresAt, secret = false }: { content:
   }, [expiresAt])
   if (expired) return <p className="text-sm opacity-70">{secret ? "Access key expired" : "Private message expired"}</p>
   return <div className="secret" data-private-message={secret ? "secret" : "text"}>
-    {secret ? <><p className="flex items-center gap-2 font-semibold"><KeyRound className="size-4.5" />Access key</p>{revealed ? <p className="max-h-52 overflow-y-auto whitespace-pre-wrap break-all rounded-lg bg-current/10 px-2.5 py-2 font-mono text-[13px]" data-secret-value>{content}</p> : <p className="font-mono tracking-widest opacity-70" aria-label="Access key hidden">••••••••••••</p>}<div className="-mx-2 flex flex-wrap items-center"><Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-inherit hover:bg-current/10 hover:text-inherit" onClick={() => {
+    {secret ? <><p className="flex items-center gap-2 font-semibold"><KeyRound className="size-4.5" />Access key</p>{revealed ? <p className="max-h-52 overflow-y-auto whitespace-pre-wrap break-all rounded-lg bg-current/10 px-2.5 py-2 font-mono text-[13px]" data-secret-value data-own-menu="">{content}</p> : <p className="font-mono tracking-widest opacity-70" aria-label="Access key hidden">••••••••••••</p>}<div className="-mx-2 flex flex-wrap items-center"><Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-inherit hover:bg-current/10 hover:text-inherit" onClick={() => {
       if (Date.now() >= expiresAt) { setNow(Date.now()); return }
       clearTimeout(revealTimer.current); setRevealed(value => !value)
       revealTimer.current = setTimeout(() => setRevealed(false), 30000)

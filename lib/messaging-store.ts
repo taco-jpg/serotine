@@ -440,11 +440,10 @@ function validMessageKey(key: string, cid: string, owner: string, legacy: boolea
       && key === legacyMessageKey(value[0], value[1])
   } catch { return false }
 }
-export async function validateMessagingSnapshot(value: unknown, owner: string): Promise<MessagingSnapshot> {
-  if (!value || typeof value !== "object") throw new Error("The messaging backup is invalid.")
-  const snapshot = value as MessagingSnapshot
-  if (snapshot.version !== 3 || snapshot.owner !== owner || !Array.isArray(snapshot.events) || snapshot.events.length > 250000) throw new Error("The messaging backup belongs to a different identity or is invalid.")
-  const p = snapshot.preferences
+declare const __SEROTINE_CLIENT__: typeof import("./rust-client").rustClient
+const preferenceEngine = typeof __SEROTINE_CLIENT__ === "undefined" ? undefined : __SEROTINE_CLIENT__
+
+async function checkLegacyPreferences(p: MessagingPreferences, owner: string) {
   if (p?.closedRetention !== undefined && (!stringArray(p.closedRetention) || !p.closedRetention.every(id => isCommunityId(id) || (id.startsWith("group:") && ID_PATTERN.test(id.slice(6)))))) throw new Error("The saved terminal conversation state is invalid.")
   if (p?.relationshipBoundaries !== undefined && (!p.relationshipBoundaries || typeof p.relationshipBoundaries !== "object" || Array.isArray(p.relationshipBoundaries)
     || !Object.entries(p.relationshipBoundaries).every(([peer, time]) => PUBLIC_KEY_PATTERN.test(peer) && Number.isSafeInteger(time) && time > 0))) throw new Error("The saved relationship boundaries are invalid.")
@@ -459,7 +458,7 @@ export async function validateMessagingSnapshot(value: unknown, owner: string): 
   }
   if (p.deleted !== undefined && (!p.deleted || typeof p.deleted !== "object" || Array.isArray(p.deleted))) throw new Error("The saved deleted chats are invalid.")
   if (p.deletedMessages !== undefined && (!p.deletedMessages || typeof p.deletedMessages !== "object" || Array.isArray(p.deletedMessages))) throw new Error("The saved deleted messages are invalid.")
-  const { validateMessagingEvent, validLegacyMessagingEvent, validateGroup } = await import("./messaging")
+  const { validateGroup } = await import("./messaging")
   for (const [cid, deletion] of [...Object.entries(p.deleted ?? {}), ...Object.entries(p.deletedMessages ?? {})]) {
     if (!validConversation(cid) || !deletion || !Number.isSafeInteger(deletion.deletedAt) || deletion.deletedAt < 0 || !stringArray(deletion.eventKeys) || deletion.eventKeys.length > 250000 || !deletion.eventKeys.every(key => validEventKey(key, cid, owner)) || (deletion.attachmentIds !== undefined && (!stringArray(deletion.attachmentIds) || deletion.attachmentIds.length > 250000 || !deletion.attachmentIds.every(id => ID_PATTERN.test(id)))) || (deletion.group !== undefined && (deletion.group.id !== cid || !await validateGroup(deletion.group))) || (deletion.leftMembers !== undefined && (!deletion.group || !stringArray(deletion.leftMembers) || !deletion.leftMembers.every(member => deletion.group!.members.includes(member))))) throw new Error("The saved deleted chats are invalid.")
   }
@@ -477,6 +476,20 @@ export async function validateMessagingSnapshot(value: unknown, owner: string): 
       seenCheckpoints.add(checkpoint.key)
     }
   }
+}
+
+export async function validateMessagingSnapshot(value: unknown, owner: string): Promise<MessagingSnapshot> {
+  if (!value || typeof value !== "object") throw new Error("The messaging backup is invalid.")
+  const snapshot = value as MessagingSnapshot
+  if (snapshot.version !== 3 || snapshot.owner !== owner || !Array.isArray(snapshot.events) || snapshot.events.length > 250000) throw new Error("The messaging backup belongs to a different identity or is invalid.")
+  const p = snapshot.preferences
+  if (preferenceEngine) {
+    const error = preferenceEngine.backupPreferenceError(JSON.stringify(p ?? null), owner, Date.now())
+    if (error !== undefined) throw new Error(error)
+  } else {
+    await checkLegacyPreferences(p, owner)
+  }
+  const { validateMessagingEvent, validLegacyMessagingEvent } = await import("./messaging")
   snapshot.preferences = withDefaults(p)
   if (snapshot.callHistory !== undefined) snapshot.callHistory = validateCallHistory(snapshot.callHistory, owner)
   const seen = new Set<string>()

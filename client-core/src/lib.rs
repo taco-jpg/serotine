@@ -234,3 +234,5 @@ pub mod directory;
 mod vault;
 
 pub mod profile;
+
+pub mod preferences;

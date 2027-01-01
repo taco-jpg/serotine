@@ -226,3 +226,13 @@ pub fn assistant_policy(operation: &str, data: &str, cid: &str, now: f64) -> Opt
         _ => None,
     }
 }
+
+#[wasm_bindgen(js_name=backupPreferenceError)]
+pub fn backup_preference_error(value: &str, owner: &str, now: f64) -> Option<String> {
+    match parse(value) {
+        Ok(p) => crate::preferences::validate(&p, owner, now as i64)
+            .err()
+            .map(str::to_owned),
+        Err(_) => Some("The saved chat preferences are invalid.".into()),
+    }
+}

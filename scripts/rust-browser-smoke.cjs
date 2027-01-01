@@ -378,10 +378,19 @@ async function exerciseMigration() {
   await a.getByText(/^(Delivered|Read)$/).last().waitFor()
   await b.goto('about:blank')
   const retained = prior + ' while away'
-  const accepted = a.waitForResponse(response => response.url().endsWith('/api/relay')
-    && response.request().postDataJSON()?.action === 'event:send')
+  // Receipts and profile updates can complete while the chat event is still
+  // queued. Restart only after the relay accepted the exact displayed UUID.
+  const row = a.locator('div[id^="message-"]').filter({ has: a.getByText(retained, { exact: true }) })
+  const accepted = a.waitForResponse(async response => {
+    if (!response.url().endsWith('/api/relay')) return false
+    const body = response.request().postDataJSON()
+    return body?.action === 'event:send' && body.data.recipientPubKey === bob
+      && await row.getAttribute('id') === 'message-' + body.data.id
+  })
   await send(a, retained)
-  assert.equal((await (await accepted).json()).success, true)
+  const reply = await accepted
+  assert.ok(reply.ok())
+  assert.equal((await reply.json()).success, true)
   await a.goto('about:blank')
   passed('Two real v4 browser identities, saved history and a retained delivery')
   const exited = once(server, 'exit')

@@ -36,6 +36,7 @@ interface RustClient {
     kemSecret: Uint8Array<ArrayBuffer>; dsaSecret: Uint8Array<ArrayBuffer>
   }>
   backupCipher(password: Uint8Array, salt: Uint8Array, iv: Uint8Array, input: Uint8Array, full: boolean, encrypt: boolean): Promise<ArrayBuffer>
+  backupPreferenceError(value: string, owner: string, now: number): string | undefined
   validSignedEvent(event: string, transport: string, now: number): boolean
   validSignedGroup(group: string, now: number): boolean
   validRelayResult(action: string, result: string, request: string, owner: string): boolean

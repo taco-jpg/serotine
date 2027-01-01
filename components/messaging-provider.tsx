@@ -24,6 +24,7 @@ const MessagingContext = createContext<MessagingContextValue | null>(null)
 const unavailable = async (): Promise<never> => { throw new Error("Your identity is still loading. Try again in a moment.") }
 const empty = {
   profile: { revision: 1, device: "", values: {}, valuesVersion: { revision: 1, device: "" }, grants: {}, grantVersions: {} }, getProfile: () => ({}), getProfileSharing: () => [], saveProfile: unavailable, setProfileSharing: unavailable, removeFriend: unavailable,
+  canPairByCode: false, usesPairingCodes: () => false,
   getDeliveryMode: () => "relay" as const, setDeliveryMode: unavailable, connectDirect: unavailable, pairDirect: unavailable, disconnectDirect: unavailable, sendDirectFile: unavailable,
   getDirectStatus: () => ({ state: "idle" as const, reason: "Your identity is loading." }),
   plugins: FIRST_PARTY_PLUGINS.map(manifest => ({ manifest, installed: false, enabled: false })),
@@ -94,6 +95,7 @@ export function MessagingProvider({ children }: { children: ReactNode }) {
   }, [])
   const value = useMemo<MessagingContextValue>(() => engine ? {
     profile: engine.profiles.state, getProfile: engine.profiles.getProfile, getProfileSharing: engine.profiles.getSharing, saveProfile: engine.profiles.saveProfile, setProfileSharing: engine.profiles.setSharing, removeFriend: engine.removeFriend,
+    canPairByCode: engine.canPairByCode, usesPairingCodes: engine.usesPairingCodes,
     getDeliveryMode: engine.getDeliveryMode, setDeliveryMode: engine.setDeliveryMode, getDirectStatus: engine.getDirectStatus, connectDirect: engine.connectDirect, pairDirect: engine.pairDirect, disconnectDirect: engine.disconnectDirect, sendDirectFile: engine.sendDirectFile,
     plugins: engine.plugins, setPluginEnabled: engine.setPluginEnabled, removePlugin: engine.removePlugin,
     getPluginAvailability: engine.getPluginAvailability, refreshPeerCapabilities: engine.refreshPeerCapabilities,

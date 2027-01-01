@@ -1,5 +1,17 @@
 # Direct messaging without a relay
 
+## In the regular inbox
+
+1. Both people open the existing one-to-one chat. Choose **More options → Delivery settings → Pair devices**. For a new contact, select **Pair by code** in **Add contact**, then use **Pair devices** in the chat.
+2. Check the contact's public address. Agree to share network information, then exchange the offer and reply codes privately as described below. The pairing dialog can use the same optional STUN setting as the standalone app.
+3. After pairing, use the usual message field or **Send direct file**. Compare saved fingerprints in Security. Both people must stay online. A reload retains history and the delivery choice. Use fresh codes to reconnect.
+
+This option keeps the current identity, contacts and local history. It stops server signaling for that contact. Public key bundles travel over the direct channel. A failure never releases a direct message to the relay. **Delivery settings → Use encrypted relay for new messages** explicitly restores regular delivery. Earlier direct messages remain direct-only. Previously queued relay traffic can resume.
+
+The rest of the regular app still uses its server for account sync, other conversations and calls. Choosing code pairing does not revoke earlier server activity. Identities requiring the v5 directory cannot use this v4 mode. For a client with no background server connections, use the standalone or static edition.
+
+## Standalone and static editions
+
 The peer edition connects two browsers. Open the portable file on each device or serve the static build from any HTTPS origin. Neither person needs to run a server. The two copies can come from different places. A website serves the app files only.
 
 Regular release builds offer **Download the peer edition** on the login page. The link fetches a static copy of Serotine.html before sign-in. Open the saved file in a desktop browser. The download contains no accounts, existing history or site API keys. The link is absent from v5 preview builds and clients built without the download.
@@ -33,11 +45,15 @@ npm run build:portable
 npx playwright install chromium
 npm run test:peer
 npm run test:peer -- --portable
+npm run build:client
+npm run test:peer -- --inbox
 ```
 
 To test the regular site download, run `npm run build:client -- --with-peer-download` followed by `npm run test:peer -- --portable --download`. The test downloads the file from the login page, compares its bytes to the standalone build and uses that copy for the peer session.
 
 The static site lives in `dist/peer/`. Serve it at the root of a dedicated HTTPS origin with a fallback to `index.html` for app routes. No Worker, API, D1, R2, Durable Object, or account credential is needed. Disable analytics, script injection and access logging where possible. The host can see requests for the app. Internal chat navigation keeps contact addresses in local browser history state, out of request URLs. The standalone file is `dist/Serotine.html` and opens directly without a web host.
+
+The inbox test serves the regular app while rejecting every backend request. It exercises adding a direct contact, switching an existing chat to codes, exchanging messages and a file, reloading, and explicitly returning to regular delivery. It distinguishes expected background account and call requests from forbidden signaling, directory lookups and message uploads.
 
 The default smoke test requires an actual WebRTC route. It checks bidirectional messages, file delivery, disconnect and absence of API traffic. On an isolated machine with no ICE candidates, `npm run test:peer -- --no-ice` checks rejection and absence of fallback instead. That check alone cannot verify delivery.
 

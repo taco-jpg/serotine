@@ -572,7 +572,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       </div>
     </header>
     {PEER_ONLY && (isGroup || isSelf) && <div className="thread-bar"><p role="status">{PEER_LIMITS} This history is read-only.</p></div>}
-    {canCall && <DirectDelivery messaging={messaging} conversationId={conversationId} privateMode={privateMode} open={deliveryOpen} onOpenChange={setDeliveryOpen} />}
+    {canCall && <DirectDelivery key={conversationId} messaging={messaging} conversationId={conversationId} privateMode={privateMode} open={deliveryOpen} onOpenChange={setDeliveryOpen} />}
     {privateMode && <div className="thread-bar"><Timer aria-hidden="true" /><p>{privateSendingPaused ? "Private sending is paused until both people have compatible Private Chat enabled. Existing timers continue." : `New text messages disappear ${privateDurationLabel(privateTtlSeconds)} after sending. Copies may remain with the recipient.`}</p><Button variant="ghost" size="sm" disabled={!usable || sending} onClick={() => setPrivateOpen(true)}>Change</Button></div>}
     {selectedMessages !== null && <MessageSelectionToolbar source={{ conversationId }} messages={messages} selected={selectedMessages} onCancel={() => setSelectedMessages(null)} />}
     {searchOpen && <div role="search" aria-label="Search saved messages" className="thread-search">

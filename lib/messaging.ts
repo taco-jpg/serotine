@@ -1,3 +1,4 @@
+import { codePairingKey, hasCodePairing } from "./direct-policy"
 import { PEER_ONLY, PEER_LIMITS } from "./peer-mode"
 import { maintainV5, releaseV5, v5Required } from "./v5/vault"
 import { sendId, receiveId } from "./v5/packets"
@@ -385,9 +386,9 @@ export class MessagingEngine {
     this.pluginRegistry = new PluginRegistry(identity.publicKey)
     this.profiles = new ProfileService({ relationshipBoundary: peer => this.preferences.relationshipBoundaries?.[peer] ?? 0, canSend: peer => this.getDeliveryMode(peer) !== "direct-only", owner: identity.publicKey, trusted: peer => this.trustedPluginPeer(peer), peers: () => [...new Set([...this.contacts.map(contact => contact.pub), ...this.preferences.accepted])].filter(peer => this.trustedPluginPeer(peer)), send: (peer, wire) => this.sendEvent(peer, "profile", { profile: wire }, undefined, true), sent: () => this.finishGroup(), changed: () => this.emit(), assertActive: () => this.assertActive() })
     this.direct = new DirectTransport(identity, {
-      signal: async signal => { await directSignaling(identity, "direct:signal", { signal }) },
+      signal: async signal => { await directSignaling(identity, "direct:signal", { signal }, () => this.directAllowed(signal.recipient, false)) },
       event: event => this.receiveDirectEvent(event),
-      allowed: peer => !this.disposed && this.getDeliveryMode(peer) === "direct-only" && this.trustedPluginPeer(peer),
+      allowed: this.directAllowed,
       changed: () => this.emit(),
     })
     this.storedEvents = createStoredEventReader(identity.publicKey)
@@ -417,20 +418,36 @@ export class MessagingEngine {
       },
     })
   }
+  get canPairByCode() {
+    try { return !v5Required(this.identity.publicKey) } catch { return false }
+  }
+  usesPairingCodes = (cid: string) => PEER_ONLY || hasCodePairing(this.identity.publicKey, cid) || !!this.preferences.pairByCode?.includes(cid)
   getDeliveryMode = (cid: string): DeliveryMode => {
-    if (PEER_ONLY) return "direct-only"
+    if (this.usesPairingCodes(cid)) return "direct-only"
     try { if (typeof localStorage !== "undefined" && localStorage.getItem(`serotine.direct.v1:${this.identity.publicKey}:${cid}`) === "1") return "direct-only" } catch { return "direct-only" }
     return this.preferences.directOnly?.includes(cid) ? "direct-only" : "relay"
   }
-  setDeliveryMode = async (cid: string, mode: DeliveryMode) => {
+  private directAllowed = (peer: string, manual: boolean) => !this.disposed && this.getDeliveryMode(peer) === "direct-only"
+    && this.usesPairingCodes(peer) === manual && (!manual || this.canPairByCode) && this.trustedPluginPeer(peer)
+  setDeliveryMode = async (cid: string, mode: DeliveryMode, setup: "code" | "assisted" = "assisted") => {
     this.assertActive()
     if (PEER_ONLY && mode !== "direct-only") throw new Error(PEER_LIMITS)
-    if (!["relay", "direct-only"].includes(mode) || !this.trustedPluginPeer(cid)) throw new Error("Choose an accepted, unblocked direct contact.")
+    if (!["relay", "direct-only"].includes(mode) || !["code", "assisted"].includes(setup) || !this.trustedPluginPeer(cid)) throw new Error("Choose an accepted, unblocked direct contact.")
+    const codes = mode === "direct-only" && (PEER_ONLY || setup === "code")
+    if (codes && !this.canPairByCode) throw new Error("This identity requires v5. Code pairing is unavailable.")
     const key = `serotine.direct.v1:${this.identity.publicKey}:${cid}`
-    // The synchronous fence stops a relay send already preparing in another tab.
+    const codeKey = codePairingKey(this.identity.publicKey, cid)
+    const switchSetup = codes !== this.usesPairingCodes(cid)
+    // Fence both signaling and messages before yielding, including work in other tabs.
+    if (codes) localStorage.setItem(codeKey, "1")
     if (mode === "direct-only") localStorage.setItem(key, "1")
-    else this.direct.disconnect(cid)
-    await this.updatePreferences(p => ({ ...p, directOnly: mode === "direct-only" ? [...new Set([...(p.directOnly ?? []), cid])] : (p.directOnly ?? []).filter(peer => peer !== cid) }))
+    if (mode === "relay" || switchSetup) this.disconnectDirect(cid)
+    await this.updatePreferences(p => ({
+      ...p,
+      directOnly: mode === "direct-only" ? [...new Set([...(p.directOnly ?? []), cid])] : (p.directOnly ?? []).filter(peer => peer !== cid),
+      pairByCode: codes ? [...new Set([...(p.pairByCode ?? []), cid])] : (p.pairByCode ?? []).filter(peer => peer !== cid),
+    }))
+    if (!codes) localStorage.removeItem(codeKey)
     if (mode === "relay") localStorage.removeItem(key)
     this.emit()
   }
@@ -440,20 +457,20 @@ export class MessagingEngine {
     this.assertActive()
     await this.refresh()
     this.assertActive()
-    if (!PEER_ONLY || !this.trustedPluginPeer(peer)) throw new Error("Select a trusted contact in the peer edition.")
-    if (v5Required(this.identity.publicKey)) throw new Error("This identity requires the v5 directory. Use the v5 app to keep that identity on v5.")
+    if (!this.usesPairingCodes(peer) || !this.trustedPluginPeer(peer)) throw new Error("Choose code pairing for an accepted contact first.")
+    if (!this.canPairByCode) throw new Error("This identity requires v5. Code pairing is unavailable.")
     return this.direct.pair(peer, code, discovery)
   }
   disconnectDirect = (peer: string) => { this.direct.disconnect(peer); this.directFiles.delete(peer) }
   private pollDirect = async () => {
     if (PEER_ONLY) return
     if (this.disposed || this.directPolling) return
-    const peers = [...new Set([...(this.preferences.directOnly ?? []), ...this.contacts.map(contact => contact.pub), ...this.preferences.accepted])].filter(peer => this.getDeliveryMode(peer) === "direct-only" && this.trustedPluginPeer(peer)).slice(0, 100)
+    const peers = [...new Set([...(this.preferences.directOnly ?? []), ...this.contacts.map(contact => contact.pub), ...this.preferences.accepted])].filter(peer => this.directAllowed(peer, false)).slice(0, 100)
     if (!peers.length) return
     this.directPolling = true
     try {
       for (const [peer, file] of this.directFiles) if (file.until < Date.now()) this.directFiles.delete(peer)
-      for (const signal of await directSignaling(this.identity, "direct:poll", { peers })) await this.direct.receiveSignal(signal)
+      for (const signal of await directSignaling(this.identity, "direct:poll", { peers }, () => peers.every(peer => this.directAllowed(peer, false)))) await this.direct.receiveSignal(signal)
     } catch { /* Connection deadlines surface setup failure without changing relay status. */ }
     finally { this.directPolling = false }
   }
@@ -700,6 +717,7 @@ export class MessagingEngine {
       if (this.contactsText !== contactsText) this.contacts = contacts
       this.preferencesText = preferencesText; this.contactsText = contactsText
       for (const cid of this.preferences.directOnly ?? []) if (typeof localStorage !== "undefined") localStorage.setItem(`serotine.direct.v1:${this.identity.publicKey}:${cid}`, "1")
+      for (const peer of this.preferences.pairByCode ?? []) if (typeof localStorage !== "undefined") localStorage.setItem(codePairingKey(this.identity.publicKey, peer), "1")
       for (const peer of this.preferences.blocked) this.pluginNegotiation.revoke(peer)
       await this.observePluginCapabilities()
       await this.profiles.observe(this.records)

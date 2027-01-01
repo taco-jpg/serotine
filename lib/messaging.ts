@@ -599,11 +599,19 @@ export class MessagingEngine {
     this.pluginRegistry.reload()
     await this.sendEvent(cid, "plugin-capabilities", { capabilities: this.pluginNegotiation.advertise(this.pluginRegistry.advertised(), extra) })
   }
+  /** A new question for a contact, unless one is still on its way. A question that could not be
+   * delivered, such as to a contact who had not set up yet, will never be answered. */
+  private askCapabilities(cid: string) {
+    const asked = this.pluginNegotiation.question(cid)
+    if (asked && this.records.some(({ event, local, error, delivered }) => local && error && !delivered.includes(cid)
+      && event.conversationId === cid && event.payload.capabilities?.request === asked)) this.pluginNegotiation.revoke(cid)
+    return this.pluginNegotiation.challenge(cid)
+  }
   refreshPeerCapabilities = async (cid: string) => {
     this.assertActive()
     await this.refresh()
     if (!this.trustedPluginPeer(cid)) throw new Error("Add or accept this contact before checking plugin compatibility.")
-    const request = this.pluginNegotiation.challenge(cid)
+    const request = this.askCapabilities(cid)
     if (request) { this.emit(); await this.advertiseCapabilities(cid, { request }) }
     await this.sync()
   }
@@ -613,7 +621,7 @@ export class MessagingEngine {
     const peers = [...new Set([...this.contacts.map(contact => contact.pub), ...this.preferences.accepted])].filter(cid => this.trustedPluginPeer(cid))
     for (const cid of peers) {
       this.assertActive()
-      const request = this.pluginRegistry.enabled(PRIVATE_CHAT_PLUGIN_ID) ? this.pluginNegotiation.challenge(cid) : undefined
+      const request = this.pluginRegistry.enabled(PRIVATE_CHAT_PLUGIN_ID) ? this.askCapabilities(cid) : undefined
       await this.advertiseCapabilities(cid, request ? { request } : {})
     }
   }
@@ -651,7 +659,7 @@ export class MessagingEngine {
       await this.advertiseCapabilities(event.author, { responseTo: capabilities.request })
       // The requester and responder each need their own fresh challenge.
       if (this.pluginRegistry.enabled(PRIVATE_CHAT_PLUGIN_ID) && !this.getPluginAvailability(PRIVATE_CHAT_PLUGIN_ID, event.author).available) {
-        const request = this.pluginNegotiation.challenge(event.author)
+        const request = this.askCapabilities(event.author)
         if (request) await this.advertiseCapabilities(event.author, { request })
       }
     }

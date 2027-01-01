@@ -43,7 +43,7 @@ function DropdownMenuContent({
   return (
     <>
     {/* Takes the click that closes the menu, so it never also lands on what is underneath. */}
-    <DropdownMenuPrimitive.Portal><div aria-hidden="true" className="fixed inset-0 z-50" /></DropdownMenuPrimitive.Portal>
+    <DropdownMenuPrimitive.Portal><div aria-hidden="true" className="pointer-events-auto fixed inset-0 z-50" /></DropdownMenuPrimitive.Portal>
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"

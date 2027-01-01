@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { QrScanner } from "@/components/qr-scanner"
+import { focusMessageField } from "@/lib/focus"
 import { MAX_MESSAGE_LENGTH } from "@/lib/protocol"
 import { MessageFormattingPreview, MessageFormattingTools } from "@/components/chat/message-formatting"
 
@@ -35,7 +36,7 @@ export function PollCreator({ open, onOpenChange, onCreate }: {
     } catch (cause) { setError(errorText(cause)) }
     finally { setBusy(false) }
   }
-  return <Dialog open={open} onOpenChange={value => { if (!busy) onOpenChange(value) }}><DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Create a poll</DialogTitle><DialogDescription>Everyone in this conversation can choose one answer and change their vote.</DialogDescription></DialogHeader>
+  return <Dialog open={open} onOpenChange={value => { if (!busy) onOpenChange(value) }}><DialogContent className="max-h-[90dvh] overflow-y-auto" onCloseAutoFocus={event => { event.preventDefault(); focusMessageField() }}><DialogHeader><DialogTitle>Create a poll</DialogTitle><DialogDescription>Everyone in this conversation can choose one answer and change their vote.</DialogDescription></DialogHeader>
     <form className="stack" onSubmit={event => void submit(event)}>
       <div className="field"><Label htmlFor="poll-question">Question</Label><Input id="poll-question" required maxLength={240} value={question} disabled={busy} onChange={event => setQuestion(event.target.value)} placeholder="When should we meet?" /></div>
       <fieldset disabled={busy} className="min-w-0"><legend className="mb-1.5 !text-[length:var(--t2)] !font-medium">Answers</legend><div className="grid gap-2">{options.map((option, index) => <div key={index} className="relative"><Input aria-label={`Answer ${index + 1}`} required maxLength={120} value={option} placeholder={`Answer ${index + 1}`} className={options.length > 2 ? "!pr-12" : undefined} onChange={event => setOptions(current => current.map((item, i) => i === index ? event.target.value : item))} />{options.length > 2 && <button type="button" className="round absolute inset-y-0 right-1 my-auto !mx-0" aria-label={`Remove answer ${index + 1}`} title="Remove answer" onClick={() => setOptions(current => current.filter((_, i) => i !== index))}><X /></button>}</div>)}
@@ -55,27 +56,35 @@ export function PollCard({ question, options, votes, myPub, disabled, onVote }: 
   disabled?: boolean
   onVote: (option: string) => Promise<void>
 }) {
-  const [busy, setBusy] = useState(false)
+  // The choice shows at once; while one is being saved, the last tap is the one that counts.
+  const [choice, setChoice] = useState<string | null>(null)
+  const wanted = useRef<string | null>(null)
   const [error, setError] = useState("")
-  const validVotes = Object.values(votes).filter(id => options.some(option => option.id === id))
+  const vote = async (option: string) => {
+    const saving = wanted.current !== null
+    wanted.current = option; setChoice(option); setError("")
+    if (saving) return
+    try {
+      for (let saved = votes[myPub]; wanted.current !== saved;) { saved = wanted.current!; await onVote(saved) }
+    } catch (cause) { setError(errorText(cause)) }
+    finally { wanted.current = null; setChoice(null) }
+  }
+  const shown = choice === null ? votes : { ...votes, [myPub]: choice }
+  const validVotes = Object.values(shown).filter(id => options.some(option => option.id === id))
   const total = validVotes.length
   return <div className="poll">
     <p className="poll-question" dir="auto">{question}</p>
     <div role="group" aria-label={question}>{options.map(option => {
       const count = validVotes.filter(id => id === option.id).length
-      const selected = votes[myPub] === option.id
-      return <button key={option.id} type="button" className="poll-option" disabled={disabled || busy} aria-pressed={selected} onClick={async () => {
-        if (selected) return
-        setBusy(true); setError("")
-        try { await onVote(option.id) } catch (cause) { setError(errorText(cause)) } finally { setBusy(false) }
-      }}>
+      const selected = shown[myPub] === option.id
+      return <button key={option.id} type="button" className="poll-option" disabled={disabled} aria-pressed={selected} onClick={() => { if (!selected) void vote(option.id) }}>
         <span aria-hidden="true" className="poll-mark">{selected && <CheckSmall />}</span>
         <span className="poll-text" dir="auto">{option.text}</span>
         <span className="poll-count">{count}<span className="sr-only"> {count === 1 ? "vote" : "votes"}</span></span>
         <span aria-hidden="true" className="poll-bar"><span style={{ transform: `translateX(${total ? (count / total - 1) * 100 : -100}%)` }} /></span>
       </button>
     })}</div>
-    <p className="poll-total">{busy ? "Saving vote…" : `${total} vote${total === 1 ? "" : "s"}`}</p>
+    <p className="poll-total">{`${total} vote${total === 1 ? "" : "s"}`}</p>
     {error && <p role="alert">{error}</p>}
   </div>
 }

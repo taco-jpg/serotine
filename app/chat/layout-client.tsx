@@ -171,6 +171,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
       } catch { /* Direct invitations also work when session storage is unavailable. */ }
       if (!address) return
       setNewPub(address.slice(0, 150)); setNewAlias(""); setAddError(""); setAddOpen(true)
+      void parseContactCode(address).catch(() => setAddError("This invite link is damaged. Ask your friend to send it again."))
       // An invitation only opens the form; adding a contact always requires a click.
       if (hashAddress) window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}`)
     }
@@ -244,14 +245,16 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
     setAdding(true); setAddError("")
     try {
       const pub = await parseContactCode(newPub)
-      if (pub !== identity.publicKey) {
-        const current = loadContacts(identity.publicKey)
-        if (!current.some(contact => contact.pub === pub)) saveContacts(identity.publicKey, [...current, { pub, alias: newAlias.trim().slice(0, 60) }])
-        // Install the direct-only policy before acceptance can register the relationship.
-        if (pairOnAdd) await messaging.setDeliveryMode(pub, "direct-only", "code")
-        await messaging.acceptRequest(pub)
-        if (messaging.getDeliveryMode(pub) === "relay") await messaging.setProfileSharing(pub, addSharing)
-      }
+      if (pub === identity.publicKey) throw new Error("This is your own address. To keep notes for yourself, choose Message yourself.")
+      if (conversations.some(item => item.id === pub && item.blocked)) throw new Error("You blocked this person. Unblock them in Notifications and privacy first.")
+      const current = loadContacts(identity.publicKey), alias = newAlias.trim().slice(0, 60)
+      if (!current.some(contact => contact.pub === pub)) saveContacts(identity.publicKey, [...current, { pub, alias }])
+      else if (alias) saveContacts(identity.publicKey, current.map(contact => contact.pub === pub ? { ...contact, alias } : contact))
+      // Install the direct-only policy before acceptance can register the relationship.
+      if (pairOnAdd) await messaging.setDeliveryMode(pub, "direct-only", "code")
+      await messaging.acceptRequest(pub)
+      // Adding someone again never takes back what they could already see.
+      if (messaging.getDeliveryMode(pub) === "relay") await messaging.setProfileSharing(pub, [...new Set([...messaging.getProfileSharing(pub), ...addSharing])])
       setNewPub(""); setNewAlias(""); setAddOpen(false); setQuery(""); setConversationView("inbox"); router.push(conversationHref(pub))
     } catch (cause) { setAddError(errorMessage(cause)) }
     finally { setAdding(false) }
@@ -407,7 +410,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
 
     <Dialog open={addOpen} onOpenChange={setAddOpen}><DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Add a contact</DialogTitle><DialogDescription>Scan your friend's QR code or paste their public address or invite link. Review it, then choose Add contact.</DialogDescription></DialogHeader><form onSubmit={event => void addContact(event)} className="space-y-4">
       <QrScanner disabled={adding || !addOpen} onScan={address => { setNewPub(address); setAddError("") }} />
-      <div className="space-y-2"><Label htmlFor="contact-address">Address or invite link</Label><Input id="contact-address" placeholder="Scan a QR code or paste their address" value={newPub} onChange={event => setNewPub(event.target.value)} required maxLength={2048} spellCheck={false} autoComplete="off" /></div><div className="space-y-2"><Label htmlFor="contact-name">Name <span className="text-muted-foreground">(optional)</span></Label><Input id="contact-name" placeholder="How you know them" value={newAlias} onChange={event => setNewAlias(event.target.value)} maxLength={60} /></div>
+      <div className="space-y-2"><Label htmlFor="contact-address">Address or invite link</Label><Input id="contact-address" placeholder="Scan a QR code or paste their address" value={newPub} onChange={event => { setNewPub(event.target.value); setAddError("") }} required maxLength={2048} spellCheck={false} autoComplete="off" /></div><div className="space-y-2"><Label htmlFor="contact-name">Name <span className="text-muted-foreground">(optional)</span></Label><Input id="contact-name" placeholder="How you know them" value={newAlias} onChange={event => setNewAlias(event.target.value)} maxLength={60} /></div>
       {!PEER_ONLY && messaging.canPairByCode && <label className="check">
         <input type="checkbox" disabled={adding} checked={pairOnAdd} onChange={event => setPairOnAdd(event.target.checked)} />
         Pair by code. Send directly when both devices are online.

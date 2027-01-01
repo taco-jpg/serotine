@@ -10,7 +10,7 @@ export function QrCodeCard({ value, title = "Contact QR code", caption = "This Q
   const [failure, setFailure] = useState<string | null>(null)
   useEffect(() => {
     let active = true
-    void import("qrcode").then(qr => qr.toDataURL(value, {
+    void import("qrcode").then(({ default: qr }) => qr.toDataURL(value, {
       errorCorrectionLevel: "M", margin: 4, width: 600,
       color: { dark: "#000000ff", light: "#ffffffff" },
     })).then(url => { if (active) { setResult({ value, url }); setFailure(null) } })

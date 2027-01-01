@@ -23,7 +23,13 @@ export function WakeBridgeSettings() {
       if (peer === undefined) await revokeWakeConsent(owner)
       else await setWakeConsent(owner, peer, status.generation, value === true)
       setRevision(n => n + 1)
-    } catch { setError("Wake preferences could not be updated. Stop the local companion if you need to revoke delivery.") }
+    } catch {
+      // A companion that restarted counts as a new one; read it again so the next try can work.
+      const current = await wakeStatus().catch(() => null)
+      const restarted = !!current && current.generation !== status.generation
+      if (current) setStatus(current)
+      setError(restarted ? "The local companion restarted, so nothing was changed. Try again." : "Wake preferences could not be updated. Stop the local companion if you need to revoke delivery.")
+    }
     finally { setBusy(false) }
   }
   return <section className="set" aria-label="Local wake bridge" data-revision={revision}>

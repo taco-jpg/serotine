@@ -6,11 +6,11 @@ import { Pause, Play } from "@/components/ui/icons"
 const BARS = 44
 // Voice notes are at most five minutes of low-bitrate speech. Longer audio gets a plain line.
 const MAX_WAVEFORM_BYTES = 4 * 1024 * 1024
-const cache = new Map<string, number[]>()
+const cache = new Map<string, { levels: number[]; seconds: number }>()
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`
 
-/** The loudness of the recording itself, never a decorative pattern. */
-async function measure(blob: Blob): Promise<number[]> {
+/** The length and loudness of the recording itself, never a decorative pattern. */
+async function measure(blob: Blob) {
   // Decoding does not play anything, and 8 kHz is ample to measure loudness.
   const audio = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(await blob.arrayBuffer())
   const samples = audio.getChannelData(0), width = Math.max(1, Math.floor(samples.length / BARS))
@@ -20,7 +20,7 @@ async function measure(blob: Blob): Promise<number[]> {
     return Math.sqrt(sum / width)
   })
   const loudest = Math.max(...levels, .001)
-  return levels.map(level => Math.max(.08, Math.min(1, (level / loudest) ** .7)))
+  return { levels: levels.map(level => Math.max(.08, Math.min(1, (level / loudest) ** .7))), seconds: audio.duration }
 }
 
 /** Compact playback for voice notes and audio files, around the element that really plays. */
@@ -30,15 +30,15 @@ export function AudioPlayer({ blob, cacheKey, duration = 0, voice, children }: {
   const root = useRef<HTMLDivElement>(null)
   const [playing, setPlaying] = useState(false)
   const [position, setPosition] = useState(0)
-  const [length, setLength] = useState(duration)
+  const [length, setLength] = useState(() => duration || cache.get(cacheKey)?.seconds || 0)
   const [speed, setSpeed] = useState(1)
-  const [levels, setLevels] = useState(() => cache.get(cacheKey))
+  const [levels, setLevels] = useState(() => cache.get(cacheKey)?.levels)
   const audio = () => root.current?.querySelector("audio")
 
   useEffect(() => {
     if (!voice || !blob || blob.size > MAX_WAVEFORM_BYTES || cache.has(cacheKey) || typeof OfflineAudioContext === "undefined") return
     let disposed = false
-    measure(blob).then(result => { cache.set(cacheKey, result); if (!disposed) setLevels(result) }).catch(() => { /* The line below still shows progress. */ })
+    measure(blob).then(result => { cache.set(cacheKey, result); if (!disposed) { setLevels(result.levels); setLength(current => current || result.seconds) } }).catch(() => { /* The line below still shows progress. */ })
     return () => { disposed = true }
   }, [blob, cacheKey, voice])
 

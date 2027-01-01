@@ -17,3 +17,10 @@ export function ignoreThisClick() {
   // Whatever is pressed next counts again.
   setTimeout(() => { window.addEventListener("pointerdown", done, true); window.addEventListener("keydown", done, true) })
 }
+
+/** Drops clicks for a moment after the button under the pointer has been replaced by another one. */
+export function ignoreClicksFor(milliseconds: number) {
+  const stop = (event: Event) => { event.preventDefault(); event.stopPropagation() }
+  window.addEventListener("click", stop, true)
+  setTimeout(() => window.removeEventListener("click", stop, true), milliseconds)
+}

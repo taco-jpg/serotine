@@ -5,10 +5,13 @@ const midnight = (value: number) => { const date = new Date(value); date.setHour
 const daysBefore = (timestamp: number, now: number) => Math.round((midnight(now) - midnight(timestamp)) / DAY)
 const capitalise = (text: string) => text.charAt(0).toLocaleUpperCase() + text.slice(1)
 
-let clock: Intl.DateTimeFormat | undefined
+let clock: Intl.DateTimeFormat | undefined, clockZone: number | undefined
 /** 09:52 where the day has 24 hours, 9:52 AM where it has twice twelve. */
 export function clockTime(timestamp: number): string {
-  if (!clock) {
+  // A formatter keeps the time zone it was made in, even after the device has travelled.
+  const zone = new Date().getTimezoneOffset()
+  if (!clock || zone !== clockZone) {
+    clockZone = zone
     const twelve = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12
     clock = new Intl.DateTimeFormat(undefined, { hour: twelve ? "numeric" : "2-digit", minute: "2-digit" })
   }

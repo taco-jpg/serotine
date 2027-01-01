@@ -16,6 +16,14 @@ import { formatMentionText } from "@/lib/mention-display"
 import { communityHref, conversationHref } from "@/lib/conversation-route"
 import { clockTime, dayLabel, listTime } from "@/lib/message-dates"
 
+/** A preview for places without the small icon that tells a photo, file or poll from plain words. */
+export function spokenPreview(message?: MessageRecord, displayName?: (pub: string) => string): string {
+  const text = messagePreview(message, displayName)
+  if (!message || message.private) return text
+  if (message.poll) return `Poll: ${text}`
+  return message.attachment && message.content ? `${message.attachment.kind === "voice" ? "Voice message" : message.attachment.name}: ${text}` : text
+}
+
 export function messagePreview(message?: MessageRecord, displayName?: (pub: string) => string): string {
   if (!message) return "Start a conversation"
   if (message.private) return message.expiresAt && message.expiresAt <= Date.now() ? "Private message expired" : message.secret ? "Private access key" : "Private message"
@@ -36,13 +44,18 @@ export function PreviewIcon({ message }: { message: MessageRecord }) {
   return null
 }
 
+/** A time today, otherwise the day. It follows midnight by itself. */
+function ListTime({ timestamp }: { timestamp: number }) {
+  useToday()
+  return <time dateTime={new Date(timestamp).toISOString()} title={`${dayLabel(timestamp)}, ${clockTime(timestamp)}`}>{listTime(timestamp)}</time>
+}
+
 const countLabel = (count: number) => count > 99 ? "99+" : String(count)
 
 export function ConversationRow({ conversation, selected, owner, actions, displayName, collapsed = false, href, avatar: customAvatar, place, notice }: {
   conversation: ConversationRecord; selected: boolean; owner: string; actions?: React.ReactNode; displayName?: (pub: string) => string; collapsed?: boolean
   href?: string; avatar?: React.ReactNode; place?: string; notice?: string
 }) {
-  useToday()
   const last = conversation.lastMessage
   const outgoing = last?.senderPubKey === owner
   const groupStatus = conversation.kind === "group" && conversation.group && !conversation.members.includes(owner)
@@ -79,7 +92,7 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
           {last && <span className="chat-row-time">
             {failed ? <CircleAlertSmall className="text-destructive" aria-label="Delivery issue in this conversation" />
               : outgoing && conversation.kind !== "self" && last.delivery !== "received" && (last.delivery === "pending" ? <ClockSmall aria-label="Queued" /> : <Ticks double={last.delivery !== "sent"} aria-label={last.delivery} data-read={last.delivery === "read" || undefined} />)}
-            <time dateTime={new Date(last.timestamp).toISOString()} title={`${dayLabel(last.timestamp)}, ${clockTime(last.timestamp)}`}>{listTime(last.timestamp)}</time>
+            <ListTime timestamp={last.timestamp} />
           </span>}
         </span>
         <span className="chat-row-line">

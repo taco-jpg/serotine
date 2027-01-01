@@ -4,6 +4,7 @@ import * as React from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from '@/components/ui/icons'
 
+import { focusMessageField } from '@/lib/focus'
 import { cn } from '@/lib/utils'
 
 function Dialog({
@@ -46,14 +47,34 @@ function DialogOverlay({
   )
 }
 
+/** Notes what had the focus while the dialog was being opened, before anything inside takes it. */
+function RememberFocus({ target }: { target: React.RefObject<Element | null> }) {
+  const [from] = React.useState(() => typeof document === 'undefined' ? null : document.activeElement)
+  React.useLayoutEffect(() => { target.current = from }, [from, target])
+  return null
+}
+
 function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
 }) {
+  const openedFrom = React.useRef<Element | null>(null)
+  // Most dialogs open from a menu or a row and have no trigger of their own to go back to.
+  const returnFocus = (event: Event) => {
+    onCloseAutoFocus?.(event)
+    if (event.defaultPrevented) return
+    const from = openedFrom.current
+    if (from instanceof HTMLElement && from !== document.body && from.isConnected) {
+      from.focus({ preventScroll: true })
+      if (document.activeElement === from) { event.preventDefault(); return }
+    }
+    requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) focusMessageField() })
+  }
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
@@ -63,8 +84,10 @@ function DialogContent({
           'serotine-dialog bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed left-[50%] z-50 grid w-[calc(100%-2rem)] max-w-lg min-w-0 translate-x-[-50%] translate-y-[-50%] gap-5 rounded-2xl p-5 shadow-[var(--surface-shadow)] duration-200 sm:p-6',
           className,
         )}
+        onCloseAutoFocus={returnFocus}
         {...props}
       >
+        <RememberFocus target={openedFrom} />
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
@@ -110,7 +133,7 @@ function DialogTitle({
   return (
     <DialogPrimitive.Title
       data-slot="dialog-title"
-      className={cn('text-[19px] leading-6 font-[660] tracking-[-0.014em]', className)}
+      className={cn('text-[1.1875rem] leading-6 font-[660] tracking-[-0.014em]', className)}
       {...props}
     />
   )

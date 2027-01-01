@@ -37,7 +37,7 @@ export function ConversationActions({ conversation, disabled = false, header = f
   const cancelDelete = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-  usePressMenu(trigger, ".chat-row", () => setOpen(true))
+  const returnFocus = usePressMenu(trigger, ".chat-row", () => setOpen(true))
   const restoreLabel = conversation.blocked ? "Unarchive chat" : conversation.request ? "Restore to requests" : "Restore to inbox"
 
   async function archive() {
@@ -73,7 +73,7 @@ export function ConversationActions({ conversation, disabled = false, header = f
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild><button ref={trigger} type="button" className={header ? "thread-action" : "chat-row-menu"} aria-label={`Options for ${conversation.name}`} title={header ? "More options" : "Chat options"} aria-busy={busy} disabled={disabled || busy || !messaging.ready}>{busy ? <Loader2 className="animate-spin" /> : <MoreHorizontal />}</button></DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={header ? 16 : 6} onCloseAutoFocus={event => {
-        if (!openDeleteAfterMenu.current) return
+        if (!openDeleteAfterMenu.current) { returnFocus(event); return }
         event.preventDefault()
         openDeleteAfterMenu.current = false
         setDeleteError(""); setDeleteOpen(true)

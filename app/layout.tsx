@@ -1,12 +1,13 @@
 import type React from "react"
 import type { Metadata, Viewport } from "next"
 import "./globals.css"
+import { FIRST_PAINT } from "@/lib/first-paint.mjs"
 import { ThemeProvider } from "@/components/theme-provider"
 import { MobileViewport } from "@/components/mobile-viewport"
 
 export const metadata: Metadata = {
   title: "Serotine | Secure Communication",
-  icons: { icon: { url: "/serotine-icon.svg", type: "image/svg+xml", sizes: "any" } },
+  icons: { icon: { url: "/serotine-icon.svg", type: "image/svg+xml", sizes: "any" }, apple: "/apple-touch-icon.png" },
   description: "Private, end-to-end encrypted chats, groups, and file sharing.",
 }
 
@@ -30,6 +31,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
       <body className="min-h-dvh font-sans antialiased">
+        <script dangerouslySetInnerHTML={{ __html: FIRST_PAINT }} />
         <MobileViewport />
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem enableColorScheme disableTransitionOnChange>
           {children}

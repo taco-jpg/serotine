@@ -32,11 +32,11 @@ export function MessageActions({ align, onReply, onCloseAutoFocus, children }: {
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-  usePressMenu(trigger, ".message-line", () => setOpen(true))
+  const returnFocus = usePressMenu(trigger, ".message-line", () => setOpen(true))
   return <div className="message-actions">
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild><button ref={trigger} type="button" className="message-action" aria-label="Message actions" title="Message actions"><MoreHorizontal /></button></DropdownMenuTrigger>
-      <DropdownMenuContent align={align} onCloseAutoFocus={onCloseAutoFocus}>{children}</DropdownMenuContent>
+      <DropdownMenuContent align={align} onCloseAutoFocus={event => { onCloseAutoFocus?.(event); returnFocus(event) }}>{children}</DropdownMenuContent>
     </DropdownMenu>
     {/* A shortcut for the mouse. Keyboards and screen readers have Reply in the menu. */}
     {onReply && <button type="button" className="message-action" tabIndex={-1} aria-hidden="true" title="Reply" onClick={onReply}><Reply /></button>}

@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, type ReactNode } from "react"
+import { ignoreThisClick } from "@/lib/focus"
 
 const toggleFor = (menu?: Element | null) => menu?.id ? document.querySelector<HTMLElement>(`[aria-controls="${menu.id}"]`) : null
 
@@ -23,7 +24,10 @@ export function ToolMenu({ id, open, onClose, children }: { id?: string; open: b
     if (!open) return
     const toggle = () => toggleFor(menu.current)
     const outside = (event: Event) => {
-      if (event.target instanceof Node && !menu.current?.contains(event.target) && !toggle()?.contains(event.target)) close.current?.()
+      if (!(event.target instanceof Element) || menu.current?.contains(event.target) || toggle()?.contains(event.target)) return
+      close.current?.()
+      // Like every other menu: a click beside it only closes it. The message field stays live.
+      if (!event.target.closest(".composer")) ignoreThisClick()
     }
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape") { close.current?.(); toggle()?.focus(); return }

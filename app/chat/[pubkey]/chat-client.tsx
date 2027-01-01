@@ -1,5 +1,6 @@
 "use client"
 
+import { focusMessageField } from "@/lib/focus"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, AtSign, BarChart3, Ban, Bell, BellOff, Check, ChevronDown, ChevronUp, Copy, KeyRound, ListChecks, Loader2, Mic, MoreHorizontal, Pencil, Pin, PinOff, PinSmall, Plus, Puzzle, Reply, RotateCw, Search, Send, Sparkles, TextFormat, Timer, Trash2, X } from "@/components/ui/icons"
 import { useMessaging } from "@/components/messaging-provider"
@@ -114,7 +115,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const membershipUpdating = isGroup && !!conversation && !!group && !leftGroup && group.members.length !== activeMembers.length
   const usable = ready && !blocked && !request && !membershipUpdating && (!isGroup || (!!conversation && !!group && !leftGroup))
   const canCall = !isSelf && !isGroup && !blocked && !request && (contacts.some(contact => contact.pub === conversationId) || preferences.accepted.includes(conversationId))
-  const title = isSelf ? nickname || "You" : group?.name || conversation?.name || contacts.find(contact => contact.pub === conversationId)?.alias || (isGroup ? "Group conversation" : shortAddress(conversationId))
+  const title = isSelf ? nickname || "You" : group?.name || conversation?.name || contacts.find(contact => contact.pub === conversationId)?.alias || (isGroup ? "Group conversation" : ready ? shortAddress(conversationId) : "")
   const contactNames = useMemo(() => new Map(contacts.map(contact => [contact.pub, contact.alias])), [contacts])
   const displayName = useCallback((pub: string) => pub === myPub ? nickname || "You" : contactNames.get(pub) || messaging.getProfile(pub).displayName || shortAddress(pub), [myPub, nickname, contactNames, messaging])
   const displaySummary = (message: MessageRecord) => formatMentionText(messageSummary(message), message.private ? [] : message.mentions || [], displayName)
@@ -130,6 +131,8 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const sharedLinks = useMemo(() => messages.filter(message => !message.private).flatMap(message => extractLinks(message.content).map(url => ({ url, message }))).reverse(), [messages])
   const { content, setContent, clearSubmittedDraft, retryDraftSave, draftReady, draftSaved, draftIssue } = useChatDraft(myPub, conversationId, !privateMode)
   const [busy, setBusy] = useState(false)
+  // Who had the focus when this conversation opened. Once it is ready the message field takes over.
+  const openedFrom = useRef<Element | null | undefined>(undefined)
   const [actionBusy, setActionBusy] = useState(false)
   const [sendError, setSendError] = useState("")
   const [retrying, setRetrying] = useState<string | null>(null)
@@ -183,6 +186,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   // While a jump to an older message starts from the end, the end must not claim it back.
   const jumpingUntil = useRef(0)
   const input = useRef<HTMLTextAreaElement>(null)
+  const typed = useRef("")
   const sendLock = useRef(false)
   const attachmentComposer = useRef<AttachmentComposerHandle | null>(null)
   const [attachmentState, setAttachmentState] = useState<AttachmentComposerState>({ count: 0, unavailable: false })
@@ -198,6 +202,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     const scope = currentSummaryScope.current
     return scope.owner === myPub && scope.conversationId === conversationId && scope.allowed && messaging.getPluginAvailability(AI_SUMMARY_PLUGIN_ID, conversationId).available && messaging.getPrivateMode(conversationId) === 0 && messaging.getDeliveryMode(conversationId) !== "direct-only"
   }
+  typed.current = content
   const searchTerm = query.trim()
   const matches = useMemo(() => {
     const pattern = literalSearch(searchTerm)
@@ -397,6 +402,24 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     return () => window.removeEventListener("hashchange", visitHash)
   }, [conversationId, ready, messages.length, jumpToMessage])
   useEffect(() => { if (searchOpen) searchInput.current?.focus() }, [searchOpen])
+  const writable = usable && draftReady
+  useEffect(() => { openedFrom.current = document.activeElement }, [conversationId])
+  useEffect(() => {
+    // Opening a chat is for writing in it, unless the focus has moved on or a link leads to a message.
+    if (!writable || openedFrom.current === undefined) return
+    const from = openedFrom.current, now = document.activeElement
+    openedFrom.current = undefined
+    if ((now === from || !now || now === document.body) && !window.location.hash && !document.querySelector('[role="dialog"]')) focusMessageField()
+  }, [writable, conversationId])
+  const selecting = selectedMessages !== null
+  useEffect(() => {
+    if (!selecting) return
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector('[role="dialog"], [role="menu"]')) setSelectedMessages(null)
+    }
+    window.addEventListener("keydown", key)
+    return () => window.removeEventListener("keydown", key)
+  }, [selecting])
   const jumpToLatest = () => {
     setQuery(""); nearBottom.current = true; jumpingUntil.current = 0; setAwayFromBottom(false); setUnseen(0)
     if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search)
@@ -435,7 +458,10 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       if (outgoing.content.trim().length > MAX_MESSAGE_LENGTH) throw new Error("This message is too long after including mention addresses. Shorten it and try again.")
       const caption = { content: outgoing.content.trim(), mentions: outgoing.mentions.filter(pub => mentionMembers.includes(pub)) }
       const clearSentText = () => {
+        // Words typed while the message was being saved belong to the next one.
+        const rest = typed.current !== content && typed.current.startsWith(content) && actionScope.current === scope ? typed.current.slice(content.length) : ""
         clearSubmittedDraft()
+        if (rest) { setContent(rest); saveMentionDraft(rest, []) }
         if (actionScope.current === scope) { setReplyTo(undefined); setMentionOpen(false) }
       }
       if (attachments && pending?.count) {
@@ -484,18 +510,19 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const canRecord = !privateMode && !directOnly && !content.trim() && !hasAttachments
   const messageInput = <div className="composer-row">
     {!directOnly && <button type="button" className="composer-plus" aria-label="More message tools" title="Files, GIFs and more" aria-expanded={toolsOpen} aria-controls="message-tools" onClick={() => setToolsOpen(value => !value)}><Plus /></button>}
-    <Textarea ref={input} aria-label="Message" aria-busy={busy} autoComplete={privateMode ? "off" : undefined} autoCorrect={privateMode ? "off" : undefined} spellCheck={!privateMode} placeholder={blocked ? "Unblock this person to send messages" : request ? "Accept this conversation to reply" : unavailableGroup ? "This group is unavailable on this device" : closedGroup ? "This group is closed" : leftGroup ? "You left this group" : membershipUpdating ? "Updating group membership…" : ready ? privateMode ? "Write a private message…" : isSelf ? "Message yourself…" : "Write a message…" : "Opening conversation…"} value={content} onChange={event => changeMessage(event.target.value, event.target.selectionStart, event.target.selectionEnd)} onSelect={event => { const node = event.currentTarget; if (document.activeElement === node) updateMentionQuery(node.value, node.selectionStart, node.selectionEnd) }} onBlur={() => setMentionOpen(false)} aria-autocomplete="list" aria-controls={mentionOpen ? "message-mention-options" : undefined} aria-activedescendant={mentionOpen && mentionCandidates.length ? `message-mention-${selectedMentionIndex}` : undefined} maxLength={MAX_MESSAGE_LENGTH} disabled={!usable || !draftReady} readOnly={busy} rows={1} className="composer-input max-h-[min(11rem,calc(var(--app-height,100dvh)*.36))] min-h-9 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-2 text-[.9375rem] leading-5 shadow-none focus-visible:border-0 focus-visible:ring-0 max-md:min-h-11 max-md:py-3 max-md:text-base md:text-[.9375rem] pointer-coarse:min-h-11 pointer-coarse:py-3 pointer-coarse:text-base" onKeyDown={event => {
+    <Textarea ref={input} aria-label="Message" aria-busy={busy} autoComplete={privateMode ? "off" : undefined} autoCorrect={privateMode ? "off" : undefined} spellCheck={!privateMode} placeholder={blocked ? "Unblock this person to send messages" : request ? "Accept this conversation to reply" : unavailableGroup ? "This group is unavailable on this device" : closedGroup ? "This group is closed" : leftGroup ? "You left this group" : membershipUpdating ? "Updating group membership…" : ready ? privateMode ? "Write a private message…" : isSelf ? "Message yourself…" : "Write a message…" : "Opening conversation…"} value={content} onChange={event => changeMessage(event.target.value, event.target.selectionStart, event.target.selectionEnd)} onSelect={event => { const node = event.currentTarget; if (document.activeElement === node) updateMentionQuery(node.value, node.selectionStart, node.selectionEnd) }} onBlur={() => setMentionOpen(false)} aria-autocomplete="list" aria-controls={mentionOpen ? "message-mention-options" : undefined} aria-activedescendant={mentionOpen && mentionCandidates.length ? `message-mention-${selectedMentionIndex}` : undefined} maxLength={MAX_MESSAGE_LENGTH} disabled={!usable || !draftReady} readOnly={busy && hasAttachments} rows={1} className="composer-input max-h-[min(11rem,calc(var(--app-height,100dvh)*.36))] min-h-9 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent px-1.5 py-2 text-[.9375rem] leading-5 shadow-none focus-visible:border-0 focus-visible:ring-0 max-md:min-h-11 max-md:py-3 max-md:text-base md:text-[.9375rem] pointer-coarse:min-h-11 pointer-coarse:py-3 pointer-coarse:text-base" onKeyDown={event => {
           if (event.nativeEvent.isComposing) return
           if (mentionOpen) {
             if (event.key === "Escape") { event.preventDefault(); setMentionOpen(false); return }
             if (mentionCandidates.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) { event.preventDefault(); setMentionIndex((selectedMentionIndex + (event.key === "ArrowDown" ? 1 : mentionCandidates.length - 1)) % mentionCandidates.length); return }
             if (mentionCandidates.length && ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab")) { event.preventDefault(); chooseMention(mentionCandidates[selectedMentionIndex]); return }
           }
+          if (event.key === "Escape" && replyTo) { event.preventDefault(); setReplyTo(undefined); return }
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submit() }
         }} />
     <div className="composer-send" data-mode={canRecord ? "voice" : "send"}>
       {canRecord && <button type="button" className="composer-mic" aria-label="Record voice message" title="Record a voice message" disabled={!usable || !draftReady || sending || attachmentState.unavailable} onClick={() => attachmentComposer.current?.record()}><Mic /></button>}
-      <Button type="submit" aria-label="Send message" title="Send" disabled={!usable || !draftReady || (!content.trim() && !hasAttachments) || sending || attachmentsUnavailable || (privateSendingPaused && resolvePluginCommand(content) !== AI_SUMMARY_PLUGIN_ID)} size="icon" className="composer-submit size-full min-h-0 min-w-0 rounded-full shadow-none">{busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}</Button>
+      <Button type="submit" aria-label="Send message" title="Send" onMouseDown={event => event.preventDefault()} disabled={!usable || !draftReady || (!content.trim() && !hasAttachments) || sending || attachmentsUnavailable || (privateSendingPaused && resolvePluginCommand(content) !== AI_SUMMARY_PLUGIN_ID)} size="icon" className="composer-submit size-full min-h-0 min-w-0 rounded-full shadow-none">{busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}</Button>
     </div>
   </div>
   const openInfo = (tab: typeof infoTab) => { setInfoTab(tab); setInfoOpen(true) }
@@ -622,7 +649,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       {(unconfirmed.length > 1 || batchProgress) && <div className="composer-note text-destructive"><span role="status">{batchProgress ? `Retrying ${batchProgress.current} of ${batchProgress.total}…` : `${unconfirmed.length} messages need another attempt.`}</span><Button type="button" size="sm" variant="ghost" disabled={!ready || sending} onClick={() => void retryFailed(unconfirmed, true)}><RotateCw className={batchProgress ? "animate-spin" : ""} />{batchProgress ? "Retrying…" : "Retry failed messages"}</Button></div>}
         <form aria-label="Message composer" onSubmit={event => { event.preventDefault(); if (event.target === event.currentTarget) void submit() }}>
           <div className="composer-field" data-disabled={!usable || undefined}>
-            {!privateMode && replyTo && <div className="composer-reply"><Reply aria-hidden="true" /><p><span>Replying to {!byId.get(replyTo) ? "message" : byId.get(replyTo)!.senderPubKey === myPub ? "yourself" : displayName(byId.get(replyTo)!.senderPubKey)}</span><span>{byId.get(replyTo) ? displaySummary(byId.get(replyTo)!) : "Original message"}</span></p><button type="button" className="tray-action" aria-label="Cancel reply" title="Cancel reply" onClick={() => setReplyTo(undefined)}><X /></button></div>}
+            {!privateMode && replyTo && <div className="composer-reply"><Reply aria-hidden="true" /><p><span>Replying to {!byId.get(replyTo) ? "message" : byId.get(replyTo)!.senderPubKey === myPub ? "yourself" : displayName(byId.get(replyTo)!.senderPubKey)}</span><span>{byId.get(replyTo) ? displaySummary(byId.get(replyTo)!) : "Original message"}</span></p><button type="button" className="tray-action" aria-label="Cancel reply" title="Cancel reply" onClick={() => { setReplyTo(undefined); input.current?.focus() }}><X /></button></div>}
             {directOnly ? <>{messageInput}<p className="composer-hint">Direct text only here. Use Send direct file above for files up to 2 MiB.</p></> : privateMode ? <>{messageInput}<ToolMenu id="message-tools" open={toolsOpen} onClose={() => setToolsOpen(false)}><button type="button" className="tool" aria-label="Share access key" disabled={!usable || sending || !privateAvailability.available} onClick={() => setSecretOpen(true)}><KeyRound /><span>Share access key</span></button><p className="tool-settings">Private messages are plain text only: no files or polls.</p></ToolMenu></> : <AttachmentComposer key={`${myPub}:${conversationId}`} scopeKey={`${myPub}:${conversationId}`} composerRef={attachmentComposer} onStateChange={setAttachmentState} owner={myPub} maxFileBytes={attachmentFileLimit(group)} toolbarVisible={toolsOpen} toolbarId="message-tools" onToolbarClose={() => setToolsOpen(false)} voiceTool={!!content.trim()} extraActions={<>
           <button type="button" className="tool" disabled={!usable} onClick={() => setPollOpen(true)}><BarChart3 /><span>Poll</span></button>
           {!isSelf && <button type="button" className="tool" disabled={!usable} onClick={() => { setMentionQuery(findMentionQuery(content, input.current?.selectionStart ?? content.length, input.current?.selectionEnd ?? content.length)); setMentionIndex(0); setMentionOpen(!mentionOpen); if (!mentionOpen) requestAnimationFrame(() => document.getElementById("message-mention-0")?.focus()); else input.current?.focus() }}><AtSign /><span>Mention</span></button>}

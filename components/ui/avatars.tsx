@@ -15,14 +15,14 @@ export function GroupAvatar({ members, displayName, size = 44 }: { members: stri
     {shown.map((pub, index) => {
       const media = photo(pub)
       return media ? <ProfileImage key={pub} media={media} alt="" className="size-full" />
-        : <span key={pub} className="avatar-tile" style={{ "--tile": tileColor(pub), fontSize: index === 0 ? size * .32 : undefined } as React.CSSProperties}>{initialsOf(displayName?.(pub)).slice(0, 1)}</span>
+        : <span key={pub} className="avatar-tile" style={{ "--tile": tileColor(pub), fontSize: index === 0 ? size * .32 : undefined } as React.CSSProperties}>{Array.from(initialsOf(displayName?.(pub)))[0]}</span>
     })}
   </span>
 }
 
 /** Places are square, people are round. */
 export function CommunityAvatar({ id, name, size = 44 }: { id: string; name: string; size?: number }) {
-  return <span aria-hidden="true" className="avatar-tile" style={{ width: size, height: size, fontSize: size * .38, borderRadius: size * .28, "--tile": tileColor(id) } as React.CSSProperties}>{initialsOf(name) || "#"}</span>
+  return <span role="img" aria-label="Community" className="avatar-tile" style={{ width: size, height: size, fontSize: size * .38, borderRadius: size * .28, "--tile": tileColor(id) } as React.CSSProperties}>{initialsOf(name) || "#"}</span>
 }
 
 export function NoteAvatar({ size = 44 }: { size?: number }) {

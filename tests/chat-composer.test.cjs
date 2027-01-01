@@ -63,6 +63,7 @@ function harness(options = {}) {
         retryDraftSave() {}, draftReady: true, draftSaved: true, draftIssue: null,
       }) }
       if (specifier === '@/hooks/use-local-nickname') return { useLocalNickname: () => '' }
+      if (specifier === '@/lib/focus') return { focusMessageField() {} }
       if (specifier === '@/hooks/use-today') return { useToday: () => new Date().toDateString() }
       if (specifier === '@/hooks/use-mention-draft') return { useMentionDraft: () => ({ mentionSpans: spans, saveMentionDraft(_value, next) { spans = next } }) }
       if (specifier === '@/lib/composer-mentions') return load('lib/composer-mentions.ts')

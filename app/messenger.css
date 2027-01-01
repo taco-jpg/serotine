@@ -118,7 +118,12 @@
 .inbox-brand .app-logo { gap: 12px; height: 32px; vertical-align: middle; }
 .inbox-brand .app-logo-mark { width: 48px; height: 28px; }
 .inbox-brand .app-logo-word { font-size: 1.125rem; line-height: 1.5rem; }
+/* While there is something to say about the connection it stands where the name was. */
+.inbox-brand:has(.inbox-state) .app-logo-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.inbox-brand:has(.inbox-state) .app-logo { gap: 0; }
 .inbox-state { min-width: 0; overflow: hidden; color: var(--muted-foreground); font-size: var(--t2); text-overflow: ellipsis; white-space: nowrap; }
+button.inbox-state { display: inline-flex; flex: none; align-items: center; align-self: center; gap: 5px; height: 28px; min-height: 0; padding: 0 8px 0 10px; border-radius: 14px; background: color-mix(in oklab, var(--destructive) 10%, transparent); color: var(--destructive); font-weight: 560; line-height: 1rem; }
+button.inbox-state svg { width: 15px; height: 15px; }
 .inbox-header { display: flex; flex: none; align-items: center; padding: 0 8px; }
 .inbox-header .search-field { height: 36px; }
 .inbox-action { position: relative; }
@@ -161,10 +166,11 @@
 .chat-row-link:active { background: var(--press); }
 .chat-row[data-selected] { background: var(--sidebar-accent); }
 .chat-row[data-selected] .chat-row-preview, .chat-row[data-selected] .chat-row-time { color: color-mix(in oklab, var(--sidebar-accent-foreground) 76%, var(--sidebar-accent)); }
-.chat-row-menu { position: absolute; right: 8px; bottom: 9px; width: 28px; height: 22px; border-radius: 8px; opacity: 0; }
+/* It stands where the time was, so nothing else in the row has to move for it. */
+.chat-row-menu { position: absolute; top: 9px; right: 8px; width: 28px; height: 24px; border-radius: 8px; opacity: 0; }
 @media (hover: hover) {
-  .chat-row:hover .chat-row-menu, .chat-row:focus-within .chat-row-menu, .chat-row-menu[aria-expanded="true"] { opacity: 1; }
-  .chat-row:hover .chat-row-line + .chat-row-line, .chat-row:focus-within .chat-row-line + .chat-row-line, .chat-row:has(.chat-row-menu[aria-expanded="true"]) .chat-row-line + .chat-row-line { padding-right: 28px; }
+  .chat-row:hover .chat-row-menu, .chat-row:has(:focus-visible) .chat-row-menu, .chat-row-menu[aria-expanded="true"] { opacity: 1; }
+  .chat-row:has(> .chat-row-menu):hover .chat-row-time, .chat-row:has(> .chat-row-menu):has(:focus-visible) .chat-row-time, .chat-row:has(> .chat-row-menu[aria-expanded="true"]) .chat-row-time { visibility: hidden; }
 }
 .message-result { min-height: 60px; }
 .message-result > :first-child { margin-inline: 6px; }
@@ -183,14 +189,13 @@
 .account-button::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--press); opacity: 0; transition: opacity var(--motion-feedback); }
 .account-button > * { position: relative; }
 .account-button:is(:hover, :active, [data-state="open"])::before { opacity: 1; }
-.inbox-account > .inbox-toggle, .inbox-account > .inbox-action:not(.inbox-toggle) { position: absolute; right: 78px; }
-.inbox-account > .inbox-action:not(.inbox-toggle) { color: var(--destructive); }
+.inbox-account > .inbox-toggle { position: absolute; right: 78px; }
 @media (hover: hover) {
   .inbox-toggle { opacity: 0; }
   .inbox:hover .inbox-toggle, .inbox-toggle:focus-visible { opacity: 1; }
   .inbox:hover .inbox-brand, .inbox:has(.inbox-toggle:focus-visible) .inbox-brand { padding-right: 134px; }
 }
-.inbox-account:has(> .inbox-action:not(.inbox-toggle)) > .inbox-toggle { display: none; }
+@media (hover: none) { .inbox-brand { padding-right: 142px; } }
 .account-card { display: flex; align-items: center; gap: 12px; padding: 6px 10px 10px; }
 .account-card p { min-width: 0; }
 .account-card p > span { display: block; overflow: hidden; font-size: var(--t3); font-weight: 600; line-height: 1.25rem; text-overflow: ellipsis; white-space: nowrap; }
@@ -205,6 +210,12 @@
 .dark .segmented > :is([data-state="checked"], [aria-selected="true"]) { background: color-mix(in oklab, var(--foreground) 16%, var(--popover)); }
 
 @media (min-width: 768px) {
+  /* While the panel changes width its contents keep their own, so the edge only covers or uncovers them. */
+  .inbox { --full: clamp(296px, 12.5vw + 176px, 344px); }
+  .inbox:not([data-collapsed="true"]) > :not(.inbox-account, .inbox-title) { min-width: var(--full); }
+  .inbox:not([data-collapsed="true"]) > .inbox-account { right: auto; left: calc(var(--full) - 54px); }
+  .inbox:not([data-collapsed="true"]) > .inbox-header > .inbox-action { right: auto; left: calc(var(--full) - 94px); }
+  .inbox[data-collapsed="true"] > :not(.inbox-title) { width: 64px; }
   .inbox[data-collapsed="true"] { width: 64px; }
   .inbox[data-collapsed="true"] :is(.search-field, .inbox-body, .app-logo-word, .inbox-state) { display: none; }
   .inbox[data-collapsed="true"] .inbox-brand { padding: 0 8px; }
@@ -228,7 +239,7 @@
 .thread-about { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; min-height: var(--bar); padding: 0 14px 0 8px; border-radius: 26px; transition: background-color var(--motion-feedback); }
 .thread-about > div { min-width: 0; }
 .thread-about h1, .thread-about p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.thread-about h1 { font-size: var(--t3); font-weight: 600; line-height: 1.1875rem; letter-spacing: -.006em; }
+.thread-about h1 { min-height: 1.1875rem; font-size: var(--t3); font-weight: 600; line-height: 1.1875rem; letter-spacing: -.006em; }
 .thread-about h1 > span { margin-left: 5px; color: var(--muted-foreground); font-weight: 400; }
 .thread-about p { color: var(--muted-foreground); font-size: var(--t2); line-height: 1.0625rem; }
 .thread-about > button { position: absolute; inset: 8px 4px 8px 4px; min-width: 0; min-height: 0; border-radius: 18px; }
@@ -268,6 +279,11 @@
 /* A note above the field has no panel of its own to hide anything. */
 .thread:has(.composer > .composer-note ~ form) .thread-scroll { margin-bottom: 0; }
 .thread-list { flex: 1; min-width: 0; min-height: 0; outline: none; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; scroll-padding-block: calc(var(--under) + 12px); }
+/* Until the list has found its place at the newest message, its introduction would show at the
+ * bottom and then jump. Show everything at once instead. */
+.thread-list { transition: opacity 90ms; }
+.thread-list:has([data-testid="virtuoso-item-list"][style*="visibility: hidden"]) { opacity: 0; transition: none; }
+.thread-scroll:has([data-testid="virtuoso-item-list"][style*="visibility: hidden"]) .thread-jump { display: none; }
 .thread-pill { position: absolute; z-index: 3; inset: calc(var(--under) + 10px) 0 auto; display: flex; justify-content: center; pointer-events: none; }
 .thread-pill > span { display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 13px 0 10px; border-radius: 15px; background: var(--card); box-shadow: var(--lift); font-size: var(--t2); }
 .thread-pill svg { width: 16px; height: 16px; color: var(--muted-foreground); }
@@ -314,6 +330,8 @@
 .bubble { position: relative; isolation: isolate; min-width: 0; max-width: min(540px, 100% - 80px); padding: 8px 12px; border-radius: 18px; background: var(--message-incoming); color: var(--message-incoming-foreground); filter: var(--bubble-lift); overflow-wrap: anywhere; }
 .message-avatar + .bubble { max-width: min(540px, 100% - 120px); }
 .message[data-mine] .bubble { background: var(--message-outgoing); color: var(--message-outgoing-foreground); filter: none; }
+/* Inside your own bubble, details, links, errors and focus take their colour from its words. */
+.message[data-mine] .bubble, .bg-message-outgoing { --muted-foreground: var(--message-outgoing-muted); --message-incoming-muted: var(--message-outgoing-muted); --signal: var(--message-outgoing-foreground); --ring: var(--message-outgoing-foreground); --destructive: color-mix(in oklab, var(--message-outgoing-foreground) 78%, #ff2020); }
 .bubble[data-joined-top] { border-top-left-radius: 6px; }
 .bubble[data-joined-bottom] { border-bottom-left-radius: 6px; }
 .message[data-mine] .bubble[data-joined-top] { border-top-left-radius: 18px; border-top-right-radius: 6px; }
@@ -373,10 +391,16 @@
 .bubble[data-kind="media"] > .bubble-sender { overflow: hidden; padding: 8px 0 6px; text-overflow: ellipsis; white-space: nowrap; }
 .bubble[data-kind="media"] > .bubble-quote { min-width: calc(100% - 8px); margin: 4px; }
 .bubble[data-kind="media"] > .bubble-text { padding: 8px 0; }
-.media { position: relative; overflow: hidden; border-radius: inherit; }
+.media { position: relative; max-width: 400px; overflow: hidden; border-radius: inherit; }
 .media:not(:last-child):has(~ .bubble-text) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .bubble[data-kind="media"] > :is(.bubble-sender, .bubble-quote):not(.sr-only) ~ .media { border-top-left-radius: 0; border-top-right-radius: 0; }
 .media::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 .5px color-mix(in oklab, var(--foreground) 14%, transparent); pointer-events: none; }
+/* The picture is clipped to its bubble, so the ring goes around the bubble. */
+.bubble:has(.media-open:focus-visible) { outline: 2px solid var(--focus, var(--primary)); outline-offset: 3px; }
+.bubble :focus-visible { outline-offset: -2px; }
+.poll-option:focus-visible, .bubble a:focus-visible { border-radius: 6px; outline-offset: 2px; }
+.media-open:focus-visible { outline: none; }
+.thread-list:focus-visible { outline: 2px solid var(--ring) !important; outline-offset: -3px !important; }
 .media-open { display: block; width: 100%; min-width: 0; min-height: 0; cursor: zoom-in; }
 .media-open img, .media video { display: block; min-width: 100%; max-width: 100%; height: auto; max-height: 416px; object-fit: cover; }
 .media video { background: #000; object-fit: contain; }
@@ -644,7 +668,8 @@
 @media (hover: none) {
   .search-field kbd { display: none; }
   /* A long press opens these. They keep the size of their row so the menu opens beside it. */
-  .chat-row-menu, .message-actions { position: absolute; inset: 0; width: auto; height: auto; margin: 0; border-radius: 14px; opacity: 0; pointer-events: none; }
+  .chat-row-menu, .message-actions { position: absolute; inset: 0; align-self: stretch; width: auto; height: auto; margin: 0; border-radius: 14px; opacity: 0; pointer-events: none; }
+  .message-action:first-child { border-radius: 14px; background: none !important; }
   .message-action:first-child { width: 100%; height: 100%; }
   .message-action + .message-action, .message-action > svg, .chat-row-menu > svg { display: none; }
   .chat-row-menu:focus-visible, .message-actions:has(:focus-visible) { opacity: 1; }
@@ -704,7 +729,6 @@
   .message-result > :first-child { margin-inline: 0; }
   .inbox-account { top: calc(10px + env(safe-area-inset-top)); right: 12px; }
   .account-button > .avatar-photo, .account-button > .avatar-tile { width: 36px !important; height: 36px !important; }
-  .inbox-account > .inbox-action:not(.inbox-toggle) { right: 48px; }
 
   .thread-back { display: flex; align-items: center; gap: 2px; width: auto; min-width: 44px; height: 44px; margin-left: 4px; padding: 0 6px 0 8px; border-radius: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
   .thread-back > svg { flex: none; margin: 0 -4px 0 -2px; }
@@ -732,6 +756,11 @@
   .lightbox > img { max-width: 100%; border-radius: 0; }
 }
 @media (forced-colors: active) {
+  .message-check input { appearance: auto; }
+  .message-check input:checked::before { content: none; }
+  .segmented > :is([data-state="checked"], [aria-selected="true"]) { outline: 2px solid; outline-offset: -2px; }
+  .tool-menu, .mention-list, .composer-card, .thread-search, .thread-select, .thread-bar, .thread-alert, .thread-jump { border: 1px solid; }
+  [data-slot="dialog-content"], [data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"] { border: 1px solid !important; }
   .bubble, .composer-field, .thread-header, .inbox { border: 1px solid; }
   .chat-row[data-selected] { outline: 2px solid; outline-offset: -2px; }
 }

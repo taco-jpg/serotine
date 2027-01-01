@@ -19,6 +19,7 @@ import {
   type ColorTheme,
   type ThemePreferences,
 } from '@/lib/themes'
+import { FIRST_PAINT_KEY } from '@/lib/first-paint.mjs'
 
 type PaletteContextValue = {
   preferences: ThemePreferences
@@ -69,7 +70,8 @@ function PaletteProvider({ children }: { children: React.ReactNode }) {
     const root = document.documentElement
     // Read the actual class as next-themes changes it, including system and
     // cross-tab updates. Only color properties belong to a palette.
-    let appliedKeys: string[] = []
+    // The page may have started with the colours from last time; those count as applied.
+    let appliedKeys = Object.keys(themeVariables(PRESET_THEMES[0].light))
     const apply = () => {
       for (const key of appliedKeys) root.style.removeProperty(key)
       const mode = root.classList.contains('dark') ? 'dark' : 'light'
@@ -79,6 +81,10 @@ function PaletteProvider({ children }: { children: React.ReactNode }) {
       root.dataset.palette = palette.id
     }
     apply()
+    try {
+      if (palette.id === DEFAULT_THEME_ID) window.localStorage.removeItem(FIRST_PAINT_KEY)
+      else window.localStorage.setItem(FIRST_PAINT_KEY, JSON.stringify({ light: themeVariables(palette.light), dark: themeVariables(palette.dark) }))
+    } catch { /* Without storage the page starts in the default palette. */ }
     const observer = new MutationObserver(apply)
     observer.observe(root, { attributes: true, attributeFilter: ['class'] })
     return () => {

@@ -23,9 +23,10 @@ import { ProfileEditor, ProfileSharingFields } from "@/components/profile/profil
 import type { ProfileField } from "@/lib/profiles"
 import { LocalNicknameSetting } from "@/components/local-nickname-setting"
 import { WakeBridgeSettings } from "@/components/wake-bridge-settings"
+import { focusMessageField } from "@/lib/focus"
 import { useLocalNickname } from "@/hooks/use-local-nickname"
 import { PluginSettings } from "@/components/chat/plugin-settings"
-import { CommunityInboxActions, CommunityRow, ConversationRow, messagePreview } from "@/components/conversation-sidebar"
+import { CommunityInboxActions, CommunityRow, ConversationRow, spokenPreview } from "@/components/conversation-sidebar"
 import { ConversationActions } from "@/components/conversation-actions"
 import { QrCodeCard } from "@/components/qr-code"
 import { QrScanner } from "@/components/qr-scanner"
@@ -177,8 +178,9 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
   }, [identity, pathname, router])
   const openSearch = () => {
     focusSearch.current = true
-    changeSidebar(false)
-    if (inConversation && !searchField.current?.offsetParent && !sidebarCollapsed) router.push("/chat")
+    // On a phone the list is a page of its own; beside a conversation it may only be collapsed.
+    if (!window.matchMedia("(max-width: 767px)").matches) changeSidebar(false)
+    else if (inConversation) router.push("/chat")
     searchField.current?.focus()
     if (document.activeElement === searchField.current) { focusSearch.current = false; searchField.current?.select() }
   }
@@ -283,13 +285,21 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
   const invite = () => { setCopied(false); setShareOpen(true) }
   const newGroup = () => { setGroupError(""); setGroupOpen(true) }
   const showRequests = () => { setRequestError(""); setRequestsOpen(true) }
-  const show = (view: "inbox" | "archived") => { setConversationView(view); setNotice("") }
+  const reconnect = () => { void messaging.sync().catch(cause => setError(errorMessage(cause))) }
+  const show = (view: "inbox" | "archived") => {
+    setConversationView(view); setNotice("")
+    // The button that was pressed is gone in the other view; its counterpart takes the focus.
+    requestAnimationFrame(() => {
+      const buttons = document.querySelectorAll<HTMLElement>(view === "archived" ? '#serotine-sidebar button[aria-label="Inbox"]' : "#serotine-sidebar [data-archived]")
+      ;[...buttons].find(button => button.offsetParent)?.focus({ preventScroll: true })
+    })
+  }
   // A menu hands focus back before the dialog it opened takes it.
   const later = (action: () => void) => () => { requestAnimationFrame(action) }
   const entry = (conversation: InboxEntry, collapsed = false) => {
     if (conversation.kind === "community") return <CommunityRow collapsed={collapsed} community={conversation} archived={conversation.archived} selected={selectedCommunity === conversation.id} owner={identity.publicKey} displayName={displayName} actions={collapsed ? undefined : <CommunityInboxActions community={conversation} archived={conversation.archived} selected={selectedCommunity === conversation.id} onError={setError} onNotice={setNotice} />} />
     const contact = contacts.find(item => item.pub === conversation.id)
-    return <ConversationRow collapsed={collapsed} conversation={conversation} selected={selectedConversation === conversation.id} owner={identity.publicKey} displayName={displayName} actions={collapsed ? undefined : <ConversationActions
+    return <ConversationRow collapsed={collapsed} conversation={conversation} selected={selectedConversation === conversation.id} owner={identity.publicKey} displayName={displayName} actions={collapsed || conversation.kind === "self" ? undefined : <ConversationActions
       conversation={conversation} onError={setError} onNotice={setNotice}
       destructive={conversation.kind === "direct" && <>
         <DropdownMenuItem onSelect={() => { void messaging.blockContact(conversation.id).catch(cause => setError(errorMessage(cause))) }}><Ban />Block messages</DropdownMenuItem>
@@ -304,6 +314,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
   const list = (items: InboxEntry[], collapsed = false) => <ActivityList items={items} scope={`${identity.publicKey}:${conversationView}:${collapsed ? "compact" : term}`} className="inbox-list">{conversation => entry(conversation, collapsed)}</ActivityList>
   // Arrow keys walk from the search field through whatever the list shows.
   const walk = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.nativeEvent.isComposing) return
     const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(".chat-row-link, .inbox-line, .rail-chat")].filter(row => row.offsetParent)
     const at = rows.indexOf(document.activeElement as HTMLElement), typing = document.activeElement === searchField.current
     if (event.key === "Enter" && typing && query.trim()) { event.preventDefault(); rows[0]?.click(); return }
@@ -316,13 +327,14 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
     <aside id="serotine-sidebar" aria-label="Inbox" data-view={conversationView} data-collapsed={sidebarCollapsed} className={`inbox ${inConversation ? "max-md:hidden" : ""}`} onKeyDown={walk}>
       <div className="inbox-brand">
         <Link href="/chat" aria-label="Serotine inbox"><AppLogo /></Link>
-        {status !== "online" && <span aria-hidden="true" className="inbox-state">{status === "offline" ? "Offline" : "Connecting…"}</span>}
+        {status === "connecting" && <span aria-hidden="true" className="inbox-state">Connecting…</span>}
+        {status === "offline" && <button type="button" className="inbox-state" aria-label="Reconnect inbox" title="Reconnect inbox" onClick={reconnect}><span>Offline</span><RefreshCw /></button>}
       </div>
       <div className="inbox-header">
         <div className="search-field">
           <Search />
           <input ref={searchField} type="search" aria-label="Search chats and messages" aria-keyshortcuts="Control+K Meta+K" placeholder="Search" value={query} autoComplete="off" spellCheck={false} enterKeyHint="search"
-            onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); if (query) setQuery(""); else event.currentTarget.blur() } }} />
+            onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.stopPropagation(); if (query) setQuery(""); else { event.currentTarget.blur(); focusMessageField() } } }} />
           {query ? <button type="button" aria-label="Clear search" title="Clear search" onClick={() => { setQuery(""); searchField.current?.focus() }}><X /></button> : shortcut && <kbd>{shortcut}</kbd>}
         </div>
         {sidebarCollapsed && <button type="button" className="thread-action inbox-action max-md:hidden" aria-label="Search chats and messages" title={`Search (${shortcut})`} onClick={openSearch}><Search /></button>}
@@ -342,7 +354,8 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
       <div className="inbox-body">
         {(error || messaging.error) && <p role="alert" data-sync={!error || undefined} className="inbox-note text-destructive">{error || messaging.error}</p>}
         {notice && <p role="status" className="inbox-note">{notice}</p>}
-        {term ? <nav aria-label="Search results">
+        <p role="status" className="sr-only">{term && searchFor ? `${foundConversations.length} ${foundConversations.length === 1 ? "chat" : "chats"} and ${foundMessages.length} ${foundMessages.length === 1 ? "message" : "messages"} found` : ""}</p>
+        {term ? <nav aria-label="Search results" onClick={event => { if (!event.metaKey && !event.ctrlKey && !event.shiftKey && event.target instanceof Element && event.target.closest("a")) setQuery("") }}>
           {foundConversations.length > 0 && <><h3 className="inbox-heading">Chats</h3>{list(foundConversations)}</>}
           <h3 className="inbox-heading">Messages</h3>
           <MessageResults query={searchFor} results={foundMessages} owner={identity.publicKey} conversations={conversations} communities={joinedCommunities} displayName={displayName} onOpen={() => setQuery("")} />
@@ -365,19 +378,19 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
             </div>}
             {list(inboxConversations)}
           </nav>
-          {archivedConversations.length > 0 && <button type="button" className="inbox-line" onClick={() => show("archived")}><Archive /><span>Archived</span><ChevronRight /></button>}
+          {archivedConversations.length > 0 && <button type="button" data-archived="" className="inbox-line" onClick={() => show("archived")}><Archive /><span>Archived</span><ChevronRight /></button>}
         </>}
       </div>
       <div className="inbox-rail">
+        {status === "offline" && <button type="button" className="thread-action inbox-action text-destructive" aria-label="Reconnect inbox" title="Offline. Reconnect inbox" onClick={reconnect}><RefreshCw /></button>}
         {requests.length > 0 && <button type="button" className="thread-action inbox-action" aria-label={`${requests.length} message requests`} title="Message requests" onClick={showRequests}><MessageText /><span aria-hidden="true" className="count-badge">{requests.length > 99 ? "99+" : requests.length}</span></button>}
         {conversationView === "archived" && <button type="button" className="thread-action inbox-action" aria-label="Inbox" title="Back to inbox" onClick={() => show("inbox")}><ArrowLeft /></button>}
         <nav aria-label={conversationView === "archived" ? "Archived conversations" : "Conversations"}>{list(visibleConversations, true)}</nav>
-        {conversationView === "inbox" && archivedConversations.length > 0 && <button type="button" className="thread-action inbox-action" aria-label="Archived" title="Archived" onClick={() => show("archived")}><Archive /></button>}
+        {conversationView === "inbox" && archivedConversations.length > 0 && <button type="button" className="thread-action inbox-action" data-archived="" aria-label="Archived" title="Archived" onClick={() => show("archived")}><Archive /></button>}
         {(error || messaging.error) && <button type="button" className="thread-action inbox-action text-destructive" aria-label={`Show inbox error: ${error || messaging.error}`} title={error || messaging.error || undefined} onClick={() => changeSidebar(false)}><CircleAlert /></button>}
       </div>
       <div className="inbox-account">
         <AccountMenu identity={identity} name={nickname || messaging.profile.values.displayName || ""} status={status} copied={copied} onCopy={() => void copy(identity.publicKey)} onInvite={invite} onProfile={() => setProfileOpen(true)} onSettings={() => { setSettingsError(""); setSettingsOpen(true) }} onPlugins={() => setPluginsOpen(true)} />
-        {status === "offline" && <button type="button" className="thread-action inbox-action" aria-label="Reconnect inbox" title="Reconnect inbox" onClick={() => void messaging.sync().catch(cause => setError(errorMessage(cause)))}><RefreshCw /></button>}
         <button type="button" className="thread-action inbox-action inbox-toggle" title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={() => changeSidebar(!sidebarCollapsed)}><PanelLeft /></button>
       </div>
     </aside>
@@ -401,7 +414,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
       const group = request.kind === "group", named = request.name !== shortAddress(request.id)
       return <article key={request.id}>
         <header>{group ? <GroupAvatar members={request.members.filter(pub => pub !== identity.publicKey)} displayName={displayName} size={48} /> : <IdentityIcon pubKey={request.id} name={request.name} size={48} />}<div><h3>{request.name}</h3>{group ? <p>Group invitation · {request.invitation?.memberCount ?? request.members.length} members · From {shortAddress(request.invitation?.invitation.admin ?? request.group?.admin ?? "")}</p> : <p>{named ? shortAddress(request.id) : "Not in your contacts"}</p>}</div></header>
-        <p className="request-words line-clamp-4" dir="auto">{messagePreview(request.lastMessage, displayName)}</p>
+        <p className="request-words line-clamp-4" dir="auto">{spokenPreview(request.lastMessage, displayName)}</p>
         {!group && <details><summary>Choose what this person can see<ChevronDown /></summary><ProfileSharingFields owner={identity.publicKey} values={messaging.profile.values} selected={acceptSharing[request.id] || []} onChange={fields => setAcceptSharing(current => ({ ...current, [request.id]: fields }))} disabled={busyRequest !== null} /></details>}
         <footer><Button variant="secondary" disabled={busyRequest !== null} onClick={() => void requestAction(request, false)}>{request.invitation ? "Decline" : group ? "Block sender" : "Block"}</Button><Button disabled={busyRequest !== null || request.invitationStatus === "joining"} onClick={() => void requestAction(request, true)}>{busyRequest === request.id && <Loader2 className="size-4 animate-spin" />}{request.invitationStatus === "joining" ? "Joining…" : "Accept"}</Button></footer>
       </article>

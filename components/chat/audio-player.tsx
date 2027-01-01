@@ -50,7 +50,8 @@ export function AudioPlayer({ blob, cacheKey, duration = 0, voice, children }: {
     // Recordings made in a browser often carry no length until they have been read to the end.
     const measureLength = () => { if (Number.isFinite(element.duration) && element.duration > 0) setLength(element.duration) }
     const play = () => {
-      for (const other of document.querySelectorAll("audio, video")) if (other !== element) (other as HTMLMediaElement).pause()
+      // One recording at a time. The people in a running call are live streams and stay audible.
+      for (const other of document.querySelectorAll<HTMLMediaElement>("audio, video")) if (other !== element && !other.srcObject) other.pause()
       setPlaying(true); follow()
     }
     const stop = () => { setPlaying(false); cancelAnimationFrame(frame); setPosition(element.ended ? 0 : element.currentTime) }

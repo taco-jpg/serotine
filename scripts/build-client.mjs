@@ -90,7 +90,6 @@ const html = `<!doctype html>
   <title>Serotine | Secure Communication</title>
   <link rel="icon" type="image/svg+xml" sizes="any" href="/serotine-icon.svg" data-serotine-tab-icon>
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <script>try{const t=localStorage.getItem('theme');const d=t==='dark'||((!t||t==='system')&&matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);document.documentElement.style.colorScheme=d?'dark':'light'}catch{}</script>
   <script>${FIRST_PAINT}</script>
   <link rel="stylesheet" href="${css}">
   <script type="module" src="${javascript}"></script>

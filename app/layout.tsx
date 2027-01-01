@@ -30,8 +30,8 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: FIRST_PAINT }} /></head>
       <body className="min-h-dvh font-sans antialiased">
-        <script dangerouslySetInnerHTML={{ __html: FIRST_PAINT }} />
         <MobileViewport />
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem enableColorScheme disableTransitionOnChange>
           {children}

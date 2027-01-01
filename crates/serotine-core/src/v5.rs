@@ -181,10 +181,8 @@ async fn publish(ctx: &Context<'_>, owner: &str, device: &str, d: &Value) -> Res
             vec![json!(owner), json!(device), key["id"].clone()],
         )
         .await?;
-        if prior
-            .as_ref()
-            .is_none_or(|row| s(row, "entry") != key.to_string())
-        {
+        let saved = prior.and_then(|row| serde_json::from_str::<Value>(s(&row, "entry")).ok());
+        if saved.as_ref() != Some(key) {
             return Err(conflict());
         }
     }

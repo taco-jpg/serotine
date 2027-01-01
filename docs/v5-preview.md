@@ -12,10 +12,14 @@ npx playwright install chromium
 npm run test:v5-preview
 npm run test:v5-preview -- --worker
 npm run test:v5-preview -- --installed
+npm run test:v5-preview -- --relay-only
+npm run test:v5-preview -- --worker --relay-only
 node --test tests/v5-preview.test.cjs tests/full-backup.test.cjs
 cargo test --workspace --locked
 cargo test --manifest-path client-core/Cargo.toml --features v5-preview --locked
 ```
+
+The relay-only option exercises the compiled Wasm, WebCrypto and the real server using in-memory IndexedDB. It checks both signatures, a missing witness majority, repeated prekey publication, downgrade refusal, retries, replay rejection and restoration of an obsolete local checkpoint.
 
 The first command in the preview suite uses the native Rust server with SQLite. The Worker variant uses local workerd, D1, R2 and Durable Objects. The installed variant uses the bundled renderer with a simulated native host, a fresh WebView context and the real local Rust relay. It cannot qualify a physical device or the host OS keystore. Rebuild with the preview variables unset before testing the default client. Keep preview output out of release artifacts.
 

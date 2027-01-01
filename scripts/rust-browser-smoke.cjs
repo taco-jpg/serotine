@@ -357,6 +357,7 @@ async function exercisePreview() {
 async function main() {
   origin = await startServer()
   await waitForServer()
+  if (v5 && process.env.SEROTINE_V5_RELAY_ONLY === '1') return require('./v5-relay-check.cjs')(origin)
   if (v5 && process.env.SEROTINE_TEST_INSTALLED === '1') {
     const child = spawn(process.execPath, [path.join(root,'scripts/native-smoke.cjs')], { cwd: root, stdio: 'inherit',
       env: { ...process.env, SEROTINE_NATIVE_TEST_URL: origin } })

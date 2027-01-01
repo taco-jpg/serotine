@@ -15,6 +15,8 @@ try {
     "SEROTINE_RUST_BROWSER_RUNTIME", "SEROTINE_RUST_BROWSER_ARTIFACTS", "SEROTINE_RUST_WORKER_ARTIFACTS"]) delete env[key]
   const run = (program, ...args) => execFileSync(program, args, { env, stdio: "inherit" })
   const worker = process.argv.includes("--worker")
+  env.SEROTINE_V5_RELAY_ONLY = process.argv.includes("--relay-only") ? "1" : "0"
+  env.SEROTINE_TEST_INSTALLED = "0"
   run(process.execPath, "scripts/build-client.mjs")
   if (worker) run(process.execPath, "scripts/build-worker.mjs")
   else run("cargo", "build", "--locked", "-p", "serotine-server")

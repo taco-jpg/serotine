@@ -36,9 +36,7 @@ async function wrappingKey(secret: Uint8Array<ArrayBuffer>, ctx: Context, role: 
   try {
     const material = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"])
     return await crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-512", salt: decode(ctx[6], 12),
-      info: rustClient
-        ? decode(rustClient.wrapInfo(ctx[2], ctx[3], ctx[4], ctx[5], ctx[6], role, encapsulation), 64)
-        : await crypto.subtle.digest("SHA-512", text("key wrap", role, ...ctx, encapsulation)) }, material,
+      info: await crypto.subtle.digest("SHA-512", text("key wrap", role, ...ctx, encapsulation)) }, material,
       { name: "AES-KW", length: 256 }, false, ["wrapKey", "unwrapKey"])
   } finally { secret.fill(0) }
 }
@@ -54,22 +52,22 @@ function signatureText(aad: Uint8Array<ArrayBuffer>, ciphertext: string) {
   return text(SUITE, "signed packet", encode(aad.buffer), ciphertext)
 }
 
+const providers = Object.freeze({ kem, dsa, pinKey,
+  decode: (bytes: Uint8Array) => new TextDecoder("utf-8", { fatal: true }).decode(bytes) })
+
 export async function seal(message: string, key: CryptoKey, peer: string) {
   const device = await deviceFor(key)
   const recipient = await recipientKeys(key, peer)
+  if (rustClient) return rustClient.sealV4(providers, device, peer, recipient, encoder.encode(message))
   const recipientId = await bundleId(recipient)
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const ctx = context(device.bundle.address, peer, device.id, recipientId, encode(iv.buffer))
   const contentKey = await crypto.subtle.generateKey(aes, true, ["encrypt"])
   const header: Header = { version: 4, suite: SUITE, sender: device.bundle, recipient: peer, recipientId, iv: ctx[6],
     to: await wrap(contentKey, recipient, ctx, "to"), sent: await wrap(contentKey, device.bundle, ctx, "sent") }
-  const additionalData = rustClient
-    ? new Uint8Array(base64ToArrayBuffer(rustClient.headerAad(JSON.stringify(header))))
-    : associatedData(ctx, header)
+  const additionalData = associatedData(ctx, header)
   const ciphertext = encode(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData, tagLength: 128 }, contentKey, encoder.encode(message)))
-  const signed = rustClient
-    ? encoder.encode(rustClient.packetSigningText(JSON.stringify(header), ciphertext))
-    : signatureText(additionalData, ciphertext)
+  const signed = signatureText(additionalData, ciphertext)
   const signature = encode(await crypto.subtle.sign(ecSignature, device.signing, signed))
   const pqSignature = encode(dsa.sign(signed, device.dsaSecret).buffer)
   const packed = JSON.stringify({ ...header, ciphertext, signature, pqSignature } satisfies Packet)
@@ -106,23 +104,13 @@ async function inspectLegacy(p: Packet, owner: string, localId: string, peer: st
   return { signed, additionalData, senderId, role: incoming ? "to" as const : "sent" as const, peerId: incoming ? senderId : p.recipientId }
 }
 
-function inspectRust(core: NonNullable<typeof rustClient>, packed: string, owner: string, localId: string, peer: string, direction?: "incoming" | "outgoing") {
-  try {
-    const meta: { signedText: string; aadBase64: string; senderId: string; role: "to" | "sent"; peerId: string } =
-      JSON.parse(core.inspectClassicalPacket(packed, owner, localId, peer, direction))
-    return { ...meta, signed: encoder.encode(meta.signedText), additionalData: new Uint8Array(base64ToArrayBuffer(meta.aadBase64)) }
-  } catch { throw invalid() }
-}
-
 export async function openPacket(packed: string, key: CryptoKey, peer: string, direction?: "incoming" | "outgoing") {
   if (typeof packed !== "string" || packed.length > MAX_PACKET_LENGTH) throw invalid()
   const device = await deviceFor(key)
+  if (rustClient) return rustClient.openV4(providers, device, peer, packed, direction)
   const owner = device.bundle.address
-  const checked = rustClient && inspectRust(rustClient, packed, owner, device.id, peer, direction)
-  const p: Packet = checked ? JSON.parse(packed) : parse(packed)
-  const { signed, additionalData, senderId, role, peerId } = checked ?? await inspectLegacy(p, owner, device.id, peer, direction)
-  // Neither verifier authenticates a packet alone. Never retry an invalid
-  // Rust result through the legacy path or decapsulate before both pass.
+  const p = parse(packed)
+  const { signed, additionalData, senderId, role, peerId } = await inspectLegacy(p, owner, device.id, peer, direction)
   if (!dsa.verify(decode(p.pqSignature, 4627), signed, decode(p.sender.verification, 2592))) throw invalid()
 
   const ctx = context(p.sender.address, p.recipient, senderId, p.recipientId, p.iv)

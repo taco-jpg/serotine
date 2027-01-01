@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { ml_kem1024_p384 as kem } from "@noble/post-quantum/hybrid.js"
 import { ml_dsa87 as dsa } from "@noble/post-quantum/ml-dsa.js"
 import { arrayBufferToBase64, arrayBufferToHex } from "./encoding"
@@ -18,6 +19,7 @@ export function newPrivateSeed() {
 }
 
 async function expand(key: CryptoKey, seed: string) {
+  if (rustClient) return rustClient.expandV4(key, decode(seed, 64), kem, dsa)
   const jwk = await crypto.subtle.exportKey("jwk", key)
   const signing = await crypto.subtle.importKey("jwk", { ...jwk, key_ops: ["sign"] },
     { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])

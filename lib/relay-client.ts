@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { apiFetch } from "../native/shared/transport"
 import type * as Actions from "@/app/actions"
 import { EVENT_FEED_PAGE_SIZE, ID_PATTERN, MAX_EVENT_PACKET_LENGTH, MAX_PACKET_LENGTH, MAX_SIGNAL_PACKET_LENGTH, MESSAGE_PAGE_SIZE, PUBLIC_KEY_PATTERN, type RequestProof, validRetentionScopes } from "./protocol"
@@ -20,6 +21,7 @@ function cursor(value: unknown) {
     && value.createdAt >= 0 && typeof value.id === "string" && ID_PATTERN.test(value.id)
 }
 function validResult(action: RelayAction, value: unknown, data: unknown, proof: RequestProof): boolean {
+  if (rustClient) return rustClient.validRelayResult(action, JSON.stringify(value), JSON.stringify(data ?? null), proof.publicKey ?? "")
   if (!object(value)) return false
   if (value.success === false) {
     return typeof value.error === "string" && value.error.trim().length > 0

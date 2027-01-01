@@ -75,3 +75,33 @@ pub fn invitation(json: &str, now: f64) -> bool {
 pub fn acceptance(json: &str, now: f64) -> bool {
     parse(json).is_ok_and(|a| crate::protocol::valid_group_acceptance(&a, now as i64))
 }
+
+#[wasm_bindgen(js_name = messagingModel)]
+pub fn messaging_model(data: &str, now: f64, include_deleted: bool) -> Result<String, JsValue> {
+    Ok(crate::model::reduce(&parse(data)?, now as i64, include_deleted)?.to_string())
+}
+
+#[wasm_bindgen(js_name = validRelayResult)]
+pub fn valid_relay_result(action: &str, response: &str, request: &str, owner: &str) -> bool {
+    let (Ok(v), Ok(data)) = (parse(response), parse(request)) else {
+        return false;
+    };
+    crate::relay::valid_response(action, &v, &data, owner)
+}
+
+#[wasm_bindgen(js_name = validRetentionDescriptor)]
+pub fn valid_retention_descriptor(json: &str, now: f64) -> bool {
+    parse(json).is_ok_and(|value| crate::protocol::valid_retention_descriptor(&value, now as i64))
+}
+
+#[wasm_bindgen(js_name = validSignedEvent)]
+pub fn valid_signed_event(json: &str, transport: &str, now: f64) -> bool {
+    let (Ok(e), Ok(t)) = (parse(json), parse(transport)) else {
+        return false;
+    };
+    crate::validation::signed_event(&e, &t, now as i64)
+}
+#[wasm_bindgen(js_name = validSignedGroup)]
+pub fn valid_signed_group(json: &str, now: f64) -> bool {
+    parse(json).is_ok_and(|g| crate::validation::group(&g, now as i64))
+}

@@ -20,6 +20,7 @@ const signature = (value: unknown) => typeof value === "string" && /^[0-9a-f]{12
 const inviteText = (i: Omit<GroupInvitation, "signature"> | GroupInvitation) => JSON.stringify(["serotine:group-invitation:v1", i.id, i.groupId, i.admin, i.invitee, i.createdAt, i.expiresAt])
 const acceptanceText = (a: Omit<GroupAcceptance, "signature"> | GroupAcceptance) => JSON.stringify(["serotine:group-acceptance:v1", inviteText(a.invitation), a.invitation.signature, a.acceptedAt])
 async function sign(text: string, identity: Identity) {
+  if (rustClient) return rustClient.signText(identity.privateKey, text)
   const key = await crypto.subtle.importKey("jwk", { ...identity.privateKey, key_ops: ["sign"] }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])
   return arrayBufferToHex(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(text)))
 }

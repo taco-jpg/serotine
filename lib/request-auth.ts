@@ -6,10 +6,11 @@ import { hexToArrayBuffer, arrayBufferToHex } from "./encoding"
 // matching private key. This also authenticates directory reads and enrollment.
 export async function createRequestProof(action: string, payload: unknown, privateJwk: JsonWebKey, publicKey: string, timestamp = Date.now()): Promise<RequestProof> {
   const proof = { publicKey, timestamp, nonce: crypto.randomUUID() }
-  const key = await crypto.subtle.importKey("jwk", { ...privateJwk, key_ops: ["sign"] }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])
   const text = rustClient
     ? rustClient.signingText(action, JSON.stringify(payload ?? null), publicKey, timestamp, proof.nonce)
     : requestText(action, payload, proof)
+  if (rustClient) return { ...proof, signature: await rustClient.signText(privateJwk, text) }
+  const key = await crypto.subtle.importKey("jwk", { ...privateJwk, key_ops: ["sign"] }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])
   const signature = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(text))
   return { ...proof, signature: arrayBufferToHex(signature) }
 }

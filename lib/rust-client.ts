@@ -1,6 +1,17 @@
 /** Only the static bundle injects this module. Legacy clients use the v4
  * WebCrypto path. Failure of any operation after initialization is final. */
 interface RustClient {
+  signText(jwk: JsonWebKey, text: string): Promise<string>
+  expandV4(key: CryptoKey, seed: Uint8Array, kem: object, dsa: object): Promise<{
+    bundle: import("./pq-public").PublicBundle; id: string; signing: CryptoKey
+    kemSecret: Uint8Array<ArrayBuffer>; dsaSecret: Uint8Array<ArrayBuffer>
+  }>
+  backupCipher(password: Uint8Array, salt: Uint8Array, iv: Uint8Array, input: Uint8Array, full: boolean, encrypt: boolean): Promise<ArrayBuffer>
+  validSignedEvent(event: string, transport: string, now: number): boolean
+  validSignedGroup(group: string, now: number): boolean
+  validRelayResult(action: string, result: string, request: string, owner: string): boolean
+  validRetentionDescriptor(data: string, now: number): boolean
+  messagingModel(input: string, now: number, includeDeleted: boolean): string
   eventText(json: string): string
   groupText(json: string): string
   retentionScope(json: string): string
@@ -15,11 +26,54 @@ interface RustClient {
   serializeMentions(text: string, spans: string): string
   signingText(action: string, payload: string, address: string, time: number, nonce: string): string
   authenticatedBundleId(bundle: string, address: string): string
-  wrapInfo(sender: string, recipient: string, senderId: string, recipientId: string, iv: string, role: string, encapsulation: string): string
-  headerAad(header: string): string
-  packetSigningText(header: string, ciphertext: string): string
-  inspectClassicalPacket(packed: string, owner: string, localId: string, peer: string, direction?: string): string
+  sealV4(providers: object, device: object, peer: string, recipient: object, message: Uint8Array): Promise<string>
+  openV4(providers: object, device: object, peer: string, packed: string, direction?: "incoming" | "outgoing"): Promise<string>
 }
 
 declare const __SEROTINE_CLIENT__: RustClient | undefined
 export const rustClient = typeof __SEROTINE_CLIENT__ === "undefined" ? undefined : __SEROTINE_CLIENT__
+
+import type { Contact } from "./identity"
+import type { ConversationRecord, GroupState, MessageRecord, MessagingModel, MessagingPreferences, StoredEvent } from "./messaging-types"
+
+type Projection = {
+  authorized: string[]
+  groups: GroupState[]
+  messages: Array<Omit<MessageRecord, "content"> & { source: number; edit?: number; votes?: Record<string, number> }>
+  conversations: Array<ConversationRecord & { latest?: number; preview?: string }>
+}
+
+// Transfer only projection metadata. Large chunks, private text, content keys,
+// profile images and shared bundles stay on the original immutable records.
+export function projectInbox(core: RustClient, records: StoredEvent[], owner: string, contacts: Contact[],
+  preferences: MessagingPreferences, output: Set<string> | undefined, deleted: boolean, now: number): MessagingModel {
+  const rows = records.map(({ key, local, legacy, receivedAt, sequence, delivered, error, event }) => {
+    const { id, kind, author, conversationId, group, timestamp, route, recipients, payload: p } = event
+    const payload = {
+      expiresAt: p.expiresAt, destroyBefore: p.destroyBefore, secret: p.secret, ttlSeconds: p.ttlSeconds,
+      targetId: p.targetId, replyTo: p.replyTo, receipt: p.receipt, pinned: p.pinned, shared: !!p.shared,
+      option: p.option, optionCount: p.options?.length, attachmentId: p.attachmentId, index: p.index,
+      groupInvitation: p.groupInvitation, groupAcceptance: p.groupAcceptance, invitation: p.invitation,
+      attachment: p.attachment && { id: p.attachment.id, chunks: p.attachment.chunks, remote: !!p.attachment.remote },
+    }
+    return { key, local, legacy, receivedAt, sequence, delivered, error,
+      event: { id, kind, author, conversationId, group, timestamp, route, recipients, payload } }
+  })
+  const model: Projection = JSON.parse(core.messagingModel(JSON.stringify({ owner, contacts, preferences, records: rows }), now, deleted))
+  const messages: MessageRecord[] = model.messages.map(({ source, edit, votes, ...fields }) => {
+    const p = records[source].event.payload
+    const content = edit !== undefined ? records[edit].event.payload.content! : p.content ?? (votes ? p.question! : "")
+    return { ...fields, content, attachment: p.attachment, shared: p.shared, mentions: p.mentions,
+      poll: votes && { question: p.question!, options: [...p.options!], votes } }
+  })
+  const conversations = model.conversations.map(({ latest, preview, ...fields }) => {
+    if (latest === undefined) return fields
+    const m = messages[latest]
+    return { ...fields, lastMessage: preview ? { ...m, content: preview } : m }
+  })
+  if (output) {
+    output.clear()
+    for (const key of model.authorized) output.add(key)
+  }
+  return { groups: model.groups, messages, conversations, requests: conversations.filter(c => c.request && !c.archived) }
+}

@@ -1,4 +1,4 @@
-import { rustClient } from "./rust-client"
+import { projectInbox, rustClient } from "./rust-client"
 import { enrollDevice, KeyStorageError, PeerKeyError } from "./pq-peer"
 import { ProfileService } from "./profile-service"
 import { validProfileWire } from "./profiles"
@@ -46,6 +46,7 @@ function groupText(g: Omit<GroupState, "signature"> | GroupState) {
   if (rustClient) return rustClient.groupText(JSON.stringify(g))
   return JSON.stringify(g.protocol === 2 ? ["serotine:group:v4", g.id, g.name, g.admin, g.members, g.epoch, g.updatedAt, g.admissions ?? [], g.legacyMembers ?? [], g.consumedInvitations ?? [], g.deleted ?? false] : ["serotine:group:v3", g.id, g.name, g.admin, g.members, g.epoch, g.updatedAt]) }
 async function signText(text: string, identity: Identity) {
+  if (rustClient) return rustClient.signText(identity.privateKey, text)
   const key = await crypto.subtle.importKey("jwk", { ...identity.privateKey, key_ops: ["sign"] }, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"])
   return arrayBufferToHex(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, new TextEncoder().encode(text)))
 }
@@ -53,6 +54,7 @@ export async function signGroup(group: Omit<GroupState, "signature">, identity: 
 export async function signMessagingEvent(event: Omit<MessagingEvent, "signature">, identity: Identity): Promise<MessagingEvent> { return { ...event, signature: await signText(eventText(event), identity) } }
 const verifiedGroups = new Map<string, string>()
 export async function validateGroup(group: GroupState) {
+  if (rustClient) return rustClient.validSignedGroup(JSON.stringify(group ?? null), Date.now())
   if (!group || !validGroupId(group.id) || !validText(group.name, 80) || !PUBLIC_KEY_PATTERN.test(group.admin) || !Array.isArray(group.members) || group.members.length < 1 || group.members.length > MAX_MEMBERS || !group.members.every(x => typeof x === "string" && PUBLIC_KEY_PATTERN.test(x)) || new Set(group.members).size !== group.members.length || !group.members.includes(group.admin) || !Number.isSafeInteger(group.epoch) || group.epoch < 1 || !validTime(group.updatedAt) || typeof group.signature !== "string" || !/^[0-9a-f]{128}$/.test(group.signature)) return false
   if (group.protocol !== undefined && group.protocol !== 2) return false
   if (group.protocol === 2) {
@@ -114,6 +116,14 @@ export function validLegacyMessagingEvent(e: MessagingEvent): boolean {
 export async function validateMessagingEvent(value: unknown, transport?: { senderPubKey: string; recipientPubKey: string; id: string }): Promise<boolean> {
   try {
     const e = value as MessagingEvent
+    if (rustClient) {
+      if (!e || !validPayload(e.kind, e.payload)) return false
+      // Transport rows can also carry a full encrypted packet. Only the
+      // authenticated routing fields are relevant to the event verifier.
+      const route = transport && { id: transport.id, senderPubKey: transport.senderPubKey, recipientPubKey: transport.recipientPubKey }
+      if (!rustClient.validSignedEvent(JSON.stringify(e), JSON.stringify(route ?? null), Date.now())) return false
+      return e.kind !== "community" || await validateCommunityEvent(e)
+    }
     if (!e || e.version !== 3 || !validId(e.id) || !PUBLIC_KEY_PATTERN.test(e.author) || !Array.isArray(e.recipients) || e.recipients.length < 1 || e.recipients.length > MAX_MEMBERS * 2 || !e.recipients.every(x => typeof x === "string" && PUBLIC_KEY_PATTERN.test(x)) || new Set(e.recipients).size !== e.recipients.length || !validTime(e.timestamp) || !EVENT_KINDS.has(e.kind) || !validPayload(e.kind, e.payload) || !/^[0-9a-f]{128}$/.test(e.signature) || JSON.stringify(e).length > 60000) return false
     if (transport && (e.author !== transport.senderPubKey || e.id !== transport.id || !e.recipients.includes(transport.recipientPubKey))) return false
     if (e.route !== undefined && (e.route !== "direct-only" || e.group || !PUBLIC_KEY_PATTERN.test(e.conversationId) || e.author === e.conversationId
@@ -176,6 +186,7 @@ function compareOutbox(left: StoredEvent, right: StoredEvent) {
 /** Only validated immutable events may enter this reducer. Authority is checked again for controls. */
 export function buildMessagingModel(records: StoredEvent[], owner: string, contacts: Contact[], preferences: MessagingPreferences, authorizedOutput?: Set<string>, includeDeletedConversations = false): MessagingModel {
   const now = Date.now()
+  if (rustClient) return projectInbox(rustClient, records, owner, contacts, preferences, authorizedOutput, includeDeletedConversations, now)
   const destroyCutoffs = privateDestroyCutoffs(records, owner)
   const privateSettings = new Map<string, MessagingEvent>()
   const invitations = new Map<string, GroupInvitationPreview>()

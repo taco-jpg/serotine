@@ -186,3 +186,11 @@ pub mod history;
 pub mod mentions;
 #[cfg(target_arch = "wasm32")]
 mod browser;
+
+#[cfg(target_arch = "wasm32")]
+mod envelope;
+pub mod model;
+pub mod relay;
+pub mod validation;
+#[cfg(target_arch = "wasm32")]
+mod keys;

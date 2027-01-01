@@ -22,6 +22,7 @@ export async function retentionScopeId(descriptor: RetentionDescriptor): Promise
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("")
 }
 export async function validRetentionDescriptor(value: unknown): Promise<boolean> {
+  if (rustClient) return rustClient.validRetentionDescriptor(JSON.stringify(value ?? null), Date.now())
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
   const item = value as RetentionDescriptor
   if (!Number.isSafeInteger(item.timestamp) || item.timestamp <= 0 || item.timestamp > Date.now() + 60_000) return false

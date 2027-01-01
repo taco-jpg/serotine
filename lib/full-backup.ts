@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { base64ToArrayBuffer } from "./crypto"
 import { type Contact, type Identity, type RestoreIdentityOptions, loadContacts, restoreIdentityBackup, restoreValidatedIdentity, saveContacts, validateAddress, validateIdentity } from "./identity"
 import { deleteConversationHistoryFromStorage, deleteMessageHistoryFromStorage, exportAllMessagesFromStorage, importMessagesToStorage, migrateLegacyHistory, type StoredMessage, validateStoredMessages } from "./storage"
@@ -89,8 +90,10 @@ export async function exportFullBackup(identity: Identity, password: string): Pr
   const plain = new TextEncoder().encode(JSON.stringify(snapshot))
   if (plain.byteLength > Math.floor((backupFileLimit() - 1024) * 3 / 4)) throw new Error("This history is too large for a 100 MiB backup. Your data has not been changed.")
   const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12))
-  const key = await deriveBackupKey(password, salt.buffer)
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: AAD }, key, plain)
+  if (password.length > 1024) throw new Error("The backup password is too long.")
+  const ciphertext = rustClient
+    ? await rustClient.backupCipher(new TextEncoder().encode(password), salt, iv, plain, true, true)
+    : await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: AAD }, await deriveBackupKey(password, salt.buffer), plain)
   return JSON.stringify({ format: FORMAT, version: 1, salt: encodeBase64(salt.buffer), iv: encodeBase64(iv.buffer), ciphertext: encodeBase64(ciphertext) })
 }
 
@@ -112,8 +115,11 @@ export async function restoreBackup(text: string, password: string, options: Res
   try {
     const salt = base64ToArrayBuffer(envelope.salt), iv = base64ToArrayBuffer(envelope.iv)
     if (salt.byteLength !== 16 || iv.byteLength !== 12) throw new Error("Invalid encryption parameters")
-    const key = await deriveBackupKey(password, salt)
-    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: AAD }, key, base64ToArrayBuffer(envelope.ciphertext))
+    if (password.length > 1024) throw new Error("The backup password is too long.")
+    const body = base64ToArrayBuffer(envelope.ciphertext)
+    const plain = rustClient
+      ? await rustClient.backupCipher(new TextEncoder().encode(password), new Uint8Array(salt), new Uint8Array(iv), new Uint8Array(body), true, false)
+      : await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: AAD }, await deriveBackupKey(password, salt), body)
     if (plain.byteLength > Math.floor((limit - 1024) * 3 / 4)) throw new Error("Backup exceeds limit")
     decrypted = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain))
   } catch { throw new Error("The backup password is incorrect, or the file is damaged.") }

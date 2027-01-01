@@ -1,3 +1,4 @@
+import { rustClient } from "./rust-client"
 import { exportKey, exportPublicKeyToHex, generateEncryptionKeyPair, importKey, importPublicKeyFromHex, arrayBufferToBase64, base64ToArrayBuffer } from "./crypto"
 import { checkLocalIdentity, newPrivateSeed, type DeviceJwk } from "./pq-peer"
 import { PUBLIC_KEY_PATTERN } from "./protocol"
@@ -216,8 +217,10 @@ export async function exportIdentityBackup(identity: Identity, password: string)
   if (password.length < 12) throw new Error("Use a backup password with at least 12 characters.")
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const iv = crypto.getRandomValues(new Uint8Array(12))
-  const key = await backupKey(password, salt.buffer)
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(identity)))
+  const plain = new TextEncoder().encode(JSON.stringify(identity))
+  const ciphertext = rustClient
+    ? await rustClient.backupCipher(new TextEncoder().encode(password), salt, iv, plain, false, true)
+    : await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await backupKey(password, salt.buffer), plain)
   return JSON.stringify({ format: "serotine-backup", version: 2, salt: arrayBufferToBase64(salt.buffer), iv: arrayBufferToBase64(iv.buffer), ciphertext: arrayBufferToBase64(ciphertext) }, null, 2)
 }
 
@@ -227,8 +230,10 @@ export async function restoreIdentityBackup(text: string, password: string, opti
   try { value = JSON.parse(text) } catch { throw new Error("Choose a valid Serotine JSON backup.") }
   if (value?.format === "serotine-backup" && value.version === 2) {
     try {
-      const key = await backupKey(password, base64ToArrayBuffer(value.salt))
-      const decrypted = await crypto.subtle.decrypt({ name: "AES-GCM", iv: base64ToArrayBuffer(value.iv) }, key, base64ToArrayBuffer(value.ciphertext))
+      const salt = base64ToArrayBuffer(value.salt), iv = base64ToArrayBuffer(value.iv), body = base64ToArrayBuffer(value.ciphertext)
+      const decrypted = rustClient
+        ? await rustClient.backupCipher(new TextEncoder().encode(password), new Uint8Array(salt), new Uint8Array(iv), new Uint8Array(body), false, false)
+        : await crypto.subtle.decrypt({ name: "AES-GCM", iv }, await backupKey(password, salt), body)
       value = JSON.parse(new TextDecoder().decode(decrypted))
     } catch { throw new Error("The backup password is incorrect, or the file is damaged.") }
   } else if (value?.kty === "EC" && value.d) {

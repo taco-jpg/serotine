@@ -9,6 +9,7 @@ The default build runs the v4 protocol. The [v5 preview](v5-preview.md) is opt-i
 | Messaging | `packet.rs` and `envelope.rs` implement the public transcripts, key wrapping, validation, authentication and pin checks. `model.rs` applies membership, deletion rules, controls and private-message cutoffs to authenticated records | TypeScript synchronization, queues, account lifecycle and IndexedDB adapters |
 | V5 preview | `directory.rs` checks the signed history against stored pins, verifies prekeys and counts independent fresh witnesses. `dispatch.rs`, `roster.rs` and `v5.rs` select recipients, bind the routing data, drive packet encryption, enforce journal matches and advance per-device sessions. `vault.rs` seals local records, hashes checkpoints, recovers interrupted writes and manages prekey batches | Directory HTTP, observer process, OS key storage, IndexedDB transactions, storage locks and recovery worker bootstrap |
 | Files and calls | `media.rs` checks attachment descriptions, upload receipts, sizes, file names, previews and chunk context. `signaling.rs` validates call state, room participation and selected ICE routes | File streams, HTTP, WebRTC, media capture and device permissions |
+| Avatars and banners | `profile.rs` checks PNG, JPEG, WebP and GIF bytes, removes embedded metadata, limits dimensions and GIF expansion and extracts the first frame | Browser image decoding and resizing, legacy parser on hosts without WebAssembly |
 | Communities | `community.rs` and the relay's shared room code check invitations, ownership chains, handoffs and signed state | Community synchronization, moderation and UI |
 | Interface | `browser/rust-ui/route.rs` dispatches routes. `ui.rs` creates the welcome state and conversation rows | React lifecycle, other screens, navigation adapters, browser APIs and styles |
 | Installed apps | `native/rust-host/policy.rs` is compiled into the renderer for transport checks | Electron, mobile wrappers, OS storage and platform-specific permission checks |
@@ -26,6 +27,7 @@ cargo test --locked --workspace
 cargo test --locked --manifest-path client-core/Cargo.toml
 cargo run --locked -p serotine-build -- test-client
 cargo run --locked -p serotine-build -- web
+SEROTINE_PROFILE_WASM=1 node --require ./client-core/tests/activate.cjs --test tests/profile-media.test.cjs
 cargo build --locked -p serotine-server
 npm run test:rust-browser
 cargo run --locked -p serotine-build -- worker

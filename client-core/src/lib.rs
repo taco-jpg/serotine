@@ -232,3 +232,5 @@ pub mod directory;
 
 #[cfg(all(feature = "v5-preview", target_arch = "wasm32"))]
 mod vault;
+
+pub mod profile;

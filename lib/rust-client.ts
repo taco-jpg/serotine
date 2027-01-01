@@ -17,6 +17,7 @@ interface RustClient {
   sealV5?(host: object, peer: string, message: Uint8Array, id: string, event: boolean): Promise<string>
   openV5?(host: object, peer: string, packed: string, direction: string, id?: string): Promise<string>
   legacyFileLimit(members: number, group: string): number
+  profileImage(bytes: Uint8Array): import("./profile-media").ProfileImageInspection
   attachmentName(input: string): string
   attachmentMime(input: string): string
   attachmentPreview(mime: string): "image" | "audio" | "video" | undefined

@@ -1,3 +1,6 @@
+declare const __SEROTINE_CLIENT__: typeof import("./rust-client").rustClient
+const engine = typeof __SEROTINE_CLIENT__ === "undefined" ? undefined : __SEROTINE_CLIENT__
+
 /** Bounded, local-only profile image processing. No URL or declared MIME is trusted. */
 export type ProfileMedia = {
   mime: "image/png" | "image/webp" | "image/gif"
@@ -281,6 +284,9 @@ function gif(b: Uint8Array): ProfileImageInspection {
 /** Inspect actual bytes; throws for URLs, SVG/HTML, bad containers or excessive complexity. */
 export function inspectProfileImage(bytes: Uint8Array): ProfileImageInspection {
   if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > PROFILE_MEDIA_LIMITS.inputBytes) invalid("Choose an image no larger than 4 MiB.")
+  // Errors from an initialized engine are final. Only older hosts without
+  // WebAssembly need the compatibility parser below.
+  if (engine) return engine.profileImage(bytes)
   if (same(bytes.subarray(0, 8), new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]))) return png(bytes)
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return jpeg(bytes)
   if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 12) === "WEBP") return webp(bytes)

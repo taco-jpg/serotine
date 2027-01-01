@@ -31,3 +31,4 @@ tests/file-upload-relay.test.cjs
 tests/verified-attachment-cache.test.cjs
 tests/compact-attachment.test.cjs
 tests/hosted-bot.test.cjs
+tests/profile-media.test.cjs

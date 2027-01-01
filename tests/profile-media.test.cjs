@@ -12,6 +12,17 @@ const mediaModule = { exports: {} }
 new Function('module', 'exports', compiled)(mediaModule, mediaModule.exports)
 const { inspectProfileImage, validateProfileMedia, prepareProfileMedia, PROFILE_MEDIA_LIMITS } = mediaModule.exports
 
+if (globalThis.__SEROTINE_CLIENT__) {
+  test('the deployed parser enforces the same bounds at the WebAssembly boundary', () => {
+    const core = globalThis.__SEROTINE_CLIENT__
+    assert.equal(typeof core.profileImage, 'function')
+    const input = gif({ metadata: true })
+    assert.deepEqual(core.profileImage(input), inspectProfileImage(input))
+    for (let end = 0; end < input.length; end++) assert.throws(() => core.profileImage(input.subarray(0, end)))
+    assert.throws(() => core.profileImage(new Uint8Array(4 * 1024 * 1024 + 1)))
+  })
+}
+
 function crc32(bytes) {
   let crc = 0xffffffff
   for (const byte of bytes) {
@@ -149,13 +160,18 @@ test('browser normalizes static formats and verifies animated/still content', {
 }, async () => {
   const { chromium } = require('playwright')
   const esbuild = require('esbuild')
-  const bundle = (await esbuild.build({ entryPoints: [path.join(root, 'lib/profile-media.ts')], bundle: true, write: false,
-    platform: 'browser', format: 'iife', globalName: 'ProfileMediaTest' })).outputFiles[0].text
+  const rust = process.env.SEROTINE_PROFILE_WASM === '1'
+  const bundle = (await esbuild.build({
+    stdin: { contents: 'export * from "./lib/profile-media";' + (rust ? 'export const ready = !!__SEROTINE_CLIENT__?.profileImage;' : ''), resolveDir: root },
+    inject: rust ? [path.join(root, 'client-core/pkg/web/engine.mjs')] : [],
+    loader: { '.wasm': 'binary' }, define: { 'import.meta.url': '"about:blank"' },
+    bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'ProfileMediaTest' })).outputFiles[0].text
   const browser = await chromium.launch({ executablePath: process.env.SEROTINE_CHROMIUM_PATH,
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote'], headless: true })
   try {
     const page = await browser.newPage()
     await page.addScriptTag({ content: bundle })
+    if (rust) assert.equal(await page.evaluate(() => window.ProfileMediaTest.ready), true)
     const result = await page.evaluate(async fixtures => {
       /* global ProfileMediaTest */
       const staticResults = []

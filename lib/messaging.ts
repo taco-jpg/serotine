@@ -1,6 +1,6 @@
 import { projectInbox, rustClient } from "./rust-client"
 import { PEER_ONLY, PEER_LIMITS } from "./peer-mode"
-import { maintainV5, releaseV5 } from "./v5/vault"
+import { maintainV5, releaseV5, v5Required } from "./v5/vault"
 import { sendId, receiveId } from "./v5/packets"
 import { enrollDevice, KeyStorageError, PeerKeyError } from "./pq-peer"
 import { ProfileService } from "./profile-service"
@@ -452,6 +452,7 @@ export class MessagingEngine {
     await this.refresh()
     this.assertActive()
     if (!PEER_ONLY || !this.trustedPluginPeer(peer)) throw new Error("Select a trusted contact in the peer edition.")
+    if (v5Required(this.identity.publicKey)) throw new Error("This identity requires the v5 directory. Use the v5 app to keep that identity on v5.")
     return this.direct.pair(peer, code, discovery)
   }
   disconnectDirect = (peer: string) => { this.direct.disconnect(peer); this.directFiles.delete(peer) }

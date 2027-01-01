@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/serotine-core", "crates/serotine-server", "crates/serotine-worker"]
+members = ["crates/serotine-build", "crates/serotine-core", "crates/serotine-server", "crates/serotine-worker"]
 default-members = ["crates/serotine-core", "crates/serotine-server"]
 
 [workspace.package]

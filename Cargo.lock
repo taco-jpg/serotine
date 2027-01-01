@@ -1547,6 +1547,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "serotine-build"
+version = "2.0.0"
+dependencies = [
+ "hex",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "serotine-core"
 version = "2.0.0"
 dependencies = [

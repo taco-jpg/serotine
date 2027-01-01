@@ -4,6 +4,10 @@ on:
     paths:
       - 'client-core/**'
       - 'crates/serotine-core/**'
+      - 'crates/serotine-build/**'
+      - 'native/rust-host/**'
+      - 'native/shared/**'
+      - 'Cargo.toml'
       - 'lib/**'
       - 'Cargo.lock'
       - 'package-lock.json'
@@ -13,6 +17,10 @@ on:
     paths:
       - 'client-core/**'
       - 'crates/serotine-core/**'
+      - 'crates/serotine-build/**'
+      - 'native/rust-host/**'
+      - 'native/shared/**'
+      - 'Cargo.toml'
       - 'lib/**'
       - 'Cargo.lock'
       - 'package-lock.json'
@@ -45,16 +53,13 @@ jobs:
         run: npm ci
       - name: Native Rust and fixed WebCrypto vectors
         run: |
-          cargo test --manifest-path client-core/Cargo.toml
+          cargo test --locked --manifest-path client-core/Cargo.toml
           node --test client-core/tests/vector.test.mjs
           set -o pipefail
           cargo run --quiet --manifest-path client-core/Cargo.toml --example native_vector | node client-core/tests/verify-native.mjs
-      - name: Compile actual WASM and generate Node bindings
+      - name: Compile WebAssembly and run v4 interoperability and application suites
         run: |
           cargo install wasm-bindgen-cli --version 0.2.131 --locked
-          cargo build --manifest-path client-core/Cargo.toml --target wasm32-unknown-unknown --release
-          wasm-bindgen --target nodejs --out-dir client-core/pkg client-core/target/wasm32-unknown-unknown/release/serotine_client_compat.wasm
-      - name: Actual WASM, original v4 provider, and independent synthetic identities
-        run: node --test client-core/tests/wasm-interop.test.mjs
+          cargo run --locked -p serotine-build -- test-client
       - name: Original enrollment, migration, and downgrade regression
         run: node --test tests/post-quantum.test.cjs

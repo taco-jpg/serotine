@@ -71,3 +71,13 @@ export async function prepareRustTools(cargo = 'cargo') {
     }
   } finally { await rm(folder, { recursive: true, force: true }) }
 }
+
+// Cloudflare's fresh build image can start without Cargo. Bootstrap once,
+// then hand the actual build to the same Rust executable used locally.
+export async function runRustBuild(target) {
+  const cargo = process.env.CARGO || 'cargo'
+  await prepareRustTools(cargo)
+  execFileSync(cargo, ['run', '--locked', '-p', 'serotine-build', '--', target], {
+    cwd: root, stdio: 'inherit', env: { ...process.env, SEROTINE_NODE: process.execPath },
+  })
+}

@@ -2,9 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from "idb"
 import { getNativeBridge } from "../../native/shared/bridge"
 import { rustClient } from "../rust-client"
 import { deviceFor, confirmDeviceEnrollment, KeyStorageError, PeerKeyError } from "../pq-peer"
-import { encoder } from "../pq-public"
-import { arrayBufferToBase64 as b64 } from "../encoding"
-import { bytes, hash, requireV5, changeDevice, directory, certify, request, EMPTY, type Pins, type Offer } from "./directory"
+import { bytes, requireV5, changeDevice, directory, certify, request, EMPTY, type Pins, type Offer } from "./directory"
 
 declare const __SEROTINE_V5_PREVIEW__: boolean
 declare const __SEROTINE_V5_INSTALLED__: boolean
@@ -31,18 +29,15 @@ interface VaultDB extends DBSchema {
   state: { key: string; value: Head }
   journal: { key: string; value: Sealed }
 }
-interface Status { available: number; token: string }
 type Database = IDBPDatabase<VaultDB>
 const decoder = new TextDecoder("utf-8", { fatal: true })
 async function encrypt(key: CryptoKey, tag: string, value: unknown): Promise<Sealed> {
-  const iv = crypto.getRandomValues(new Uint8Array(12)), plain = bytes(value)
-  try {
-    const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encoder.encode(tag) }, key, plain)
-    return { iv, data }
-  } finally { plain.fill(0) }
+  requireV5(rustClient?.sealVaultRecord)
+  return rustClient.sealVaultRecord(key, tag, bytes(value))
 }
 async function decrypt<T>(key: CryptoKey, tag: string, row: Sealed): Promise<T> {
-  const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: row.iv, additionalData: encoder.encode(tag) }, key, row.data))
+  requireV5(rustClient?.openVaultRecord)
+  const plain = await rustClient.openVaultRecord(key, tag, row)
   try { return JSON.parse(decoder.decode(plain)) } finally { plain.fill(0) }
 }
 type Transition<T> = { state: string; sessions: string[]; result: T }
@@ -50,7 +45,6 @@ function step<T>(op: string, data: object): Transition<T> {
   requireV5(v5Build && rustClient?.v5Transition, "V5 requires the preview build with WebAssembly enabled.")
   return JSON.parse(rustClient.v5Transition(JSON.stringify({ op, now: Date.now(), ...data })))
 }
-async function token(row: Head) { return hash(bytes([row.previous, b64(row.iv.buffer), b64(row.data)])) }
 const stateTag = (owner: string, previous: string) => "v5/state/" + owner + "/" + previous
 const journalTag = (owner: string, id: string) => "v5/journal/" + owner + "/" + id
 
@@ -67,53 +61,48 @@ export class Vault {
     const row = await this.db.get("journal", id)
     return row && decrypt<T>(this.storage, journalTag(this.owner, id), row)
   }
-  async reconcile() {
-    const device = this.snapshot.device
-    const remote = await request<Status>(this.key, "status", { device })
-    requireV5(Number.isSafeInteger(remote.available) && remote.available >= 0)
-    if (remote.token !== this.current) {
-      requireV5(remote.token === this.head.previous, "The local v5 state is behind the relay. Link a fresh device.")
-      await request(this.key, "anchor", { device, previous: remote.token, token: this.current })
-    }
-    return remote.available
+  // Wasm drives the write order. IndexedDB keeps its transaction active
+  // only across database operations, so the host performs the atomic write.
+  serialize = bytes
+  failure(message: string) { return new PeerKeyError(message) }
+  relay(action: "status" | "anchor" | "publish", data: object) {
+    return request(this.key, action, data)
   }
-  // Commit before publication. An interrupted anchor update is replayed using
-  // the exact saved digest. A different successor is never overwritten.
-  async commit(journal?: { id: string; value: object }) {
-    const next = { previous: this.current, ...await encrypt(this.storage, stateTag(this.owner, this.current), this.snapshot) }
-    const digest = await token(next)
-    const entry = journal && await encrypt(this.storage, journalTag(this.owner, journal.id), journal.value)
+  issue() {
+    const slot = this.transition<{ id: number; bundle: string }>("issue", {})
+    return certify(this.key, this.snapshot.device, slot.id, slot.bundle)
+  }
+  reconcile() {
+    requireV5(rustClient?.reconcileVault)
+    return rustClient.reconcileVault(this)
+  }
+  commit(journal?: { id: string; value: object }) {
+    requireV5(rustClient?.commitVault)
+    return rustClient.commitVault(this, journal)
+  }
+  replenish(available: number) {
+    requireV5(rustClient?.replenishVault)
+    return rustClient.replenishVault(this, available)
+  }
+  async persist(next: Head, digest: string, id?: string, entry?: Sealed) {
     const tx = this.db.transaction(["state", "journal"], "readwrite", { durability: "strict" })
     const state = tx.objectStore("state")
     const prior = await state.get("head")
-    if (!prior || b64(prior.iv.buffer) !== b64(this.head.iv.buffer) || prior.previous !== this.head.previous) {
+    // Compare the complete encrypted row under the transaction's write lock.
+    // The Rust digest is synchronous, so the transaction cannot auto-close.
+    let unchanged = false
+    try { unchanged = !!prior && rustClient?.vaultToken?.(prior) === this.current }
+    catch { /* Malformed rows cannot be replaced by a stale writer. */ }
+    if (!unchanged) {
       tx.abort()
       await tx.done.catch(() => {})
       throw new KeyStorageError("V5 changed in another tab.")
     }
     await state.put(next, "head")
-    if (journal && entry) await tx.objectStore("journal").add(entry, journal.id)
+    if (id !== undefined && entry) await tx.objectStore("journal").add(entry, id)
     await tx.done
     this.current = digest
     this.head = next
-    await request(this.key, "anchor", { device: this.snapshot.device, previous: next.previous, token: digest })
-  }
-  async replenish(available: number) {
-    const { device } = this.snapshot
-    if (!this.snapshot.publishing && available >= 3) return
-    if (!this.snapshot.publishing) {
-      const keys = []
-      for (let i = available; i < 6; i++) {
-        const slot = this.transition<{ id: number; bundle: string }>("issue", {})
-        keys.push(await certify(this.key, device, slot.id, slot.bundle))
-      }
-      this.snapshot.publishing = keys
-      await this.commit()
-    }
-    const keys = this.snapshot.publishing.filter(k => k.expires > Date.now())
-    if (keys.length) await request(this.key, "publish", { device, keys })
-    delete this.snapshot.publishing
-    await this.commit()
   }
 }
 async function database(owner: string) {
@@ -130,23 +119,28 @@ async function load(db: Database, owner: string, key: CryptoKey, create: boolean
   let head = await db.get("state", "head")
   const fresh = installed && !material && !head && create
   if (fresh) material = crypto.getRandomValues(new Uint8Array(32))
-  if (material && (material instanceof Uint8Array) !== installed) throw new KeyStorageError("Unexpected device key storage.")
-  let storage = material instanceof Uint8Array
-    ? await crypto.subtle.importKey("raw", material, "AES-GCM", false, ["encrypt", "decrypt"]) : material
-  if (fresh || (!storage && !head && create)) {
-    storage ??= await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"])
-    const { state, sessions, result } = step<{ device: string; identity: string }>("create", {})
-    const snapshot: Snapshot = { state, sessions, ...result, pins: {} }
-    head = { previous: EMPTY, ...await encrypt(storage, stateTag(owner, EMPTY), snapshot) }
-    const tx = db.transaction(["secrets", "state"], "readwrite", { durability: "strict" })
-    await tx.objectStore("secrets").add(material ?? storage, "key")
-    await tx.objectStore("state").add(head, "head")
-    await tx.done
+  let storage: CryptoKey | undefined
+  try {
+    if (material && (material instanceof Uint8Array) !== installed) throw new KeyStorageError("Unexpected device key storage.")
+    storage = material instanceof Uint8Array
+      ? await crypto.subtle.importKey("raw", material, "AES-GCM", false, ["encrypt", "decrypt"]) : material
+    if (fresh || (!storage && !head && create)) {
+      storage ??= await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"])
+      const { state, sessions, result } = step<{ device: string; identity: string }>("create", {})
+      const snapshot: Snapshot = { state, sessions, ...result, pins: {} }
+      head = { previous: EMPTY, ...await encrypt(storage, stateTag(owner, EMPTY), snapshot) }
+      const tx = db.transaction(["secrets", "state"], "readwrite", { durability: "strict" })
+      await tx.objectStore("secrets").add(material ?? storage, "key")
+      await tx.objectStore("state").add(head, "head")
+      await tx.done
+    }
+  } finally {
+    if (material instanceof Uint8Array) material.fill(0)
   }
-  if (material instanceof Uint8Array) material.fill(0)
   if (!storage || !head) throw new KeyStorageError("V5 device storage is missing. Link a fresh device using a verified backup.")
   const snapshot = await decrypt<Snapshot>(storage, stateTag(owner, head.previous), head)
-  return new Vault(db, owner, key, storage, snapshot, head, await token(head))
+  requireV5(rustClient?.vaultToken)
+  return new Vault(db, owner, key, storage, snapshot, head, rustClient.vaultToken(head))
 }
 export async function withVault<T>(key: CryptoKey, run: (v: Vault) => Promise<T>, create = false): Promise<T> {
   const owner = (await deviceFor(key)).bundle.address

@@ -1,5 +1,6 @@
 //! Locked WebAssembly builds and packaging for all Serotine renderers.
 //! Never deploys or contacts a relay. Node is the esbuild/PostCSS host.
+mod config;
 mod native;
 mod portable;
 use serde_json::{Map, Value, json};
@@ -329,7 +330,7 @@ fn render(mode: &str) -> Result<()> {
         fs::remove_dir_all(root)?;
     }
     fs::create_dir_all(root)?;
-    let result = output(node().args(["scripts/build-client.mjs", "--bundle", flag]))
+    let result = output(config::bundler()?.args(["scripts/build-client.mjs", "--bundle", flag]))
         .and_then(|m| package(&m, root, mode == "web-download"));
     if result.is_err() {
         fs::remove_dir_all(root)?;

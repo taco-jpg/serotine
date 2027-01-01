@@ -111,3 +111,98 @@ test("Rust directory replay binds both signatures, pins, device removal and the 
   assert.throws(() => claim(removed.head, now))
   assert.throws(() => claim(device, now, { ...signed, id: 2 }))
 })
+
+async function vaultFixture() {
+  const current = "1".repeat(64)
+  const storage = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"])
+  return {
+    owner: alice, storage, current, head: { previous: a }, remote: current, actions: [], writes: [], issued: 0,
+    snapshot: { state: "test snapshot", device: b, sessions: [], pins: {} },
+    serialize: data => new TextEncoder().encode(JSON.stringify(data)),
+    failure: text => new Error(text),
+    async persist(next, digest, id, entry) {
+      this.actions.push("write")
+      if (this.blockWrite) throw new Error("transaction aborted")
+      this.head = next
+      this.current = digest
+      this.writes.push({ next, digest, id, entry })
+    },
+    async issue() { return { id: ++this.issued, expires: Date.now() + 60_000 } },
+    async relay(action, data) {
+      assert.equal(data.device, b)
+      this.actions.push(action)
+      if (action === "status") return { token: this.remote, available: 2 }
+      if (action === "anchor") {
+        if (this.blockAnchor) throw new Error("interrupted")
+        assert.equal(data.previous, this.remote)
+        assert.equal(data.token, this.current)
+        this.remote = data.token
+      }
+      if (action === "publish") {
+        if (this.blockPublish) throw new Error("unavailable")
+        this.published = data.keys
+      }
+      return { success: true }
+    },
+  }
+}
+
+test("Rust vault records interoperate with old WebCrypto and wipe temporary bytes", async () => {
+  const { storage } = await vaultFixture()
+  const tag = "v5/state/" + alice + "/" + a, bytes = encoded.slice()
+  const row = await wasm.sealVaultRecord(storage, tag, bytes)
+  assert.ok(bytes.every(n => n === 0))
+  const alg = { name: "AES-GCM", iv: row.iv, additionalData: new TextEncoder().encode(tag) }
+  assert.deepEqual(new Uint8Array(await crypto.subtle.decrypt(alg, storage, row.data)), encoded)
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const data = await crypto.subtle.encrypt({ ...alg, iv }, storage, encoded)
+  assert.deepEqual(await wasm.openVaultRecord(storage, tag, { iv, data }), encoded)
+  await assert.rejects(wasm.openVaultRecord(storage, tag + "x", row))
+  assert.equal(wasm.vaultToken({ ...row, previous: a }), hash(JSON.stringify([
+    a, Buffer.from(row.iv).toString("base64"), Buffer.from(row.data).toString("base64"),
+  ])))
+})
+
+test("failed writes publish nothing and an interrupted anchor replays its exact durable successor", async () => {
+  const port = await vaultFixture(), start = port.current
+  const journal = { id: "out/test", value: { packed: "saved ciphertext" } }
+  port.blockWrite = true
+  await assert.rejects(wasm.commitVault(port, journal), /transaction aborted/)
+  assert.deepEqual(port.actions, ["write"])
+  assert.equal(port.current, start)
+  port.blockWrite = false
+  port.blockAnchor = true
+  await assert.rejects(wasm.commitVault(port, journal), /interrupted/)
+  const staged = port.current
+  assert.notEqual(staged, start)
+  assert.equal(port.remote, start)
+  const [{ id, entry, next }] = port.writes
+  assert.equal(id, journal.id)
+  assert.equal(wasm.vaultToken(next), staged)
+  const bytes = await wasm.openVaultRecord(port.storage, "v5/journal/" + alice + "/" + id, entry)
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(bytes)), journal.value)
+  port.blockAnchor = false
+  assert.equal(await wasm.reconcileVault(port), 2)
+  assert.equal(port.remote, staged)
+  assert.equal(port.writes.length, 1)
+  port.remote = "9".repeat(64)
+  await assert.rejects(wasm.reconcileVault(port), /behind the relay/)
+  assert.equal(port.actions.at(-1), "status")
+})
+
+test("prekey publication resumes the stored batch, discards expired entries and never generates a second batch", async () => {
+  const port = await vaultFixture()
+  await wasm.replenishVault(port, 3)
+  assert.equal(port.actions.length, 0)
+  port.blockPublish = true
+  await assert.rejects(wasm.replenishVault(port, 2), /unavailable/)
+  assert.deepEqual(port.actions, ["write", "anchor", "publish"])
+  assert.equal(port.issued, 4)
+  port.snapshot.publishing[0].expires = 1
+  port.blockPublish = false
+  await wasm.replenishVault(port, 5)
+  assert.deepEqual(port.published.map(k => k.id), [2, 3, 4])
+  assert.equal(port.issued, 4)
+  assert.equal(port.snapshot.publishing, undefined)
+  assert.deepEqual(port.actions.slice(-3), ["publish", "write", "anchor"])
+})

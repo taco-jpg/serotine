@@ -1,5 +1,5 @@
 //! Installed renderer packaging. Only the bundler plugins require Node.
-use super::{Result, client, forbidden, node, output, preview, public_assets, web_path};
+use super::{Result, client, forbidden, output, preview, public_assets, web_path};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{env, fs, path::Path};
@@ -166,7 +166,8 @@ pub(super) fn build(development: bool) -> Result<()> {
         if sw.try_exists()? {
             fs::remove_file(sw)?;
         }
-        let manifest = output(node().args(["scripts/native-build.mjs", "--bundle"]))?;
+        let manifest =
+            output(super::config::bundler()?.args(["scripts/native-build.mjs", "--bundle"]))?;
         package(root, &manifest, &settings)
     };
     if let Err(error) = build() {

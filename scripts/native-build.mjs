@@ -1,5 +1,4 @@
 import { runRustBuild } from './rust-tools.mjs'
-import { preview, previewDefines } from './v5-build-config.mjs'
 import { build } from 'esbuild'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
@@ -17,6 +16,8 @@ if (process.argv[2] === '--bundle') {
 
 // Keep the esbuild, IDB resolution and PostCSS plugin callbacks in Node.
 async function bundle() {
+  const previewDefines = JSON.parse(process.env.SEROTINE_CLIENT_DEFINES)
+  const preview = previewDefines.__SEROTINE_V5_PREVIEW__ === "true"
   const originalIdb = path.join(root, 'node_modules/idb/build/index.js')
   const inject = [path.join(root, 'client-core/pkg/web/engine.mjs')]
   let recovery = null

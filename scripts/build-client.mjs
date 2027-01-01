@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 /** Build the unchanged browser UI for the Rust service; no Next server runtime. */
-import { preview, previewDefines } from "./v5-build-config.mjs"
 import { runRustBuild } from "./rust-tools.mjs"
 import { build } from "esbuild"
 import postcss from "postcss"
@@ -13,7 +12,7 @@ import { FIRST_PAINT } from "../lib/first-paint.mjs"
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const portable = process.argv.includes("--portable")
 const peerOnly = portable || process.argv.includes("--peer-only")
-const withDownload = !preview && !peerOnly && process.argv.includes("--with-peer-download")
+const withDownload = !peerOnly && process.argv.includes("--with-peer-download")
 const mode = portable ? "portable" : peerOnly ? "peer" : withDownload ? "web-download" : "web"
 const destination = path.join(root, "dist", peerOnly ? mode : "client")
 const globals = path.join(root, "app", "globals.css")
@@ -25,6 +24,8 @@ if (process.argv[2] !== "--bundle") {
 }
 
 async function bundle() {
+  const previewDefines = JSON.parse(process.env.SEROTINE_CLIENT_DEFINES)
+  const preview = previewDefines.__SEROTINE_V5_PREVIEW__ === "true"
   const core = path.join(root, "client-core/pkg/web/engine.mjs")
   const routeWasm = process.env.SEROTINE_RUST_UI !== "0"
     ? (await (await import("./build-route-wasm.mjs")).readRouteWasm()).toString("base64")

@@ -5,6 +5,12 @@ interface RustClient {
   communityText(mode: "state" | "invite" | "handoff" | "token", data: string): string
   communityInvite(token: string, now: number): string | undefined
   validCommunity(mode: "state" | "invite" | "transfers", data: string, address: string, now: number): boolean
+  sealVaultRecord?(key: CryptoKey, tag: string, bytes: Uint8Array): Promise<{ iv: Uint8Array<ArrayBuffer>; data: ArrayBuffer }>
+  openVaultRecord?(key: CryptoKey, tag: string, row: object): Promise<Uint8Array<ArrayBuffer>>
+  vaultToken?(row: object): string
+  reconcileVault?(port: object): Promise<number>
+  commitVault?(port: object, journal?: object): Promise<void>
+  replenishVault?(port: object, available: number): Promise<void>
   directoryV5?(address: string, verification: string, input: string): string
   offerV5?(address: string, verification: string, target: string, raw: string, now: number): string
   witnessesV5?(input: string, now: number): boolean

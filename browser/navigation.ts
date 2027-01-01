@@ -15,16 +15,19 @@ const subscribe = (listener: () => void) => {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
-// A portable copy keeps internal routes in history.state so that a reload
-// always opens the same HTML file and no contact address goes in the file URL.
-export const portable = PEER_ONLY && typeof window !== "undefined" && window.location.protocol === "file:"
-const internal = () => new URL(window.history.state?.serotinePath || "/login", "https://serotine.invalid")
-const currentPathname = () => portable ? internal().pathname : window.location.pathname
-const currentSearch = () => portable ? internal().search : window.location.search
+// Keep peer routes off the wire. A reload requests only the original app URL
+// and the standalone build always reopens the same file.
+export const localRoutes = PEER_ONLY
+const internal = () => {
+  const initial = window.location.protocol === "file:" ? "/login" : window.location.pathname + window.location.search
+  return new URL(window.history.state?.serotinePath || initial, "https://serotine.invalid")
+}
+const currentPathname = () => localRoutes ? internal().pathname : window.location.pathname
+const currentSearch = () => localRoutes ? internal().search : window.location.search
 const currentLocation = () => currentPathname() + currentSearch() + window.location.hash
 
 function navigate(href: string, replace: boolean, options: NavigationOptions = {}) {
-  if (portable) {
+  if (localRoutes) {
     const destination = new URL(href, internal())
     if (destination.origin !== "https://serotine.invalid") throw new Error("External navigation is unavailable.")
     const state = { serotinePath: destination.pathname + destination.search }

@@ -42,7 +42,7 @@ const modules = {
     Link: ({ hasUnderline: _hasUnderline, type: _type, ...props }) => React.createElement("a", props),
   },
 }
-const files = { "./landing-client": "app/landing-client.tsx", "./landing-stage": "app/landing-stage.tsx", "./landing-examples": "app/landing-examples.tsx", "./landing-seal": "app/landing-seal.ts", "@/lib/themes": "lib/themes.ts", "@/components/ui/figure": "components/ui/figure.tsx", "@/components/ui/file-tile": "components/ui/file-tile.tsx" }
+const files = { "@/lib/peer-mode": "lib/peer-mode.ts", "./landing-client": "app/landing-client.tsx", "./landing-stage": "app/landing-stage.tsx", "./landing-examples": "app/landing-examples.tsx", "./landing-seal": "app/landing-seal.ts", "@/lib/themes": "lib/themes.ts", "@/components/ui/figure": "components/ui/figure.tsx", "@/components/ui/file-tile": "components/ui/file-tile.tsx" }
 function load(name) {
   if (modules[name]) return modules[name]
   const file = files[name] || (name === "page" ? "app/page.tsx" : undefined)

@@ -63,3 +63,28 @@ test('observer requires both signatures, an unbroken history and a consistent ch
     assert.throws(() => validateHistory(address, bundle, [JSON.stringify({ ...JSON.parse(first), ...bad })]))
   }
 })
+
+test('observer uses fresh nonces for transient reads and stops immediately on a refusal', async t => {
+  const http = require('node:http')
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const { initWitness, observe } = await import('../scripts/v5-witness.mjs')
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'v5-read-test-'))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const dir = path.join(tmp, 'observer')
+  initWitness(dir)
+  const attempts = []
+  const server = http.createServer(async (req, res) => {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const { action, proof } = JSON.parse(Buffer.concat(chunks).toString())
+    attempts.push([action, proof.nonce])
+    res.writeHead(attempts.length === 1 ? 503 : 403, { 'Content-Type': 'application/json' })
+    res.end('{"success":false}')
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  await assert.rejects(observe(dir, 'http://127.0.0.1:' + server.address().port, [signer().publicKey]), /keys:read refused \(403\)/)
+  assert.deepEqual(attempts.map(row => row[0]), ['keys:read', 'keys:read'])
+  assert.notEqual(attempts[0][1], attempts[1][1])
+})

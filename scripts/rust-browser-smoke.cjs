@@ -230,6 +230,9 @@ async function exercisePreview() {
   await b.context().setOffline(true)
   await witness([alice,bob])
   // Simulate an accepted send whose acknowledgement never reaches the UI.
+  // Other sends (receipts and profile updates) can interleave. Interrupt
+  // only the UUID displayed on the exact optimistic message row.
+  const outgoing = a.locator('div[id^="message-"]').filter({ has: a.getByText(message, { exact: true }) })
   let sent
   const dropped = []
   const intercept = async route => {
@@ -239,25 +242,8 @@ async function exercisePreview() {
     // instead of racing a successful reconciliation against the retry button.
     if (sent && dropped.length < 2 && body?.action === 'event:sync') return route.abort('failed')
     if (body?.action !== 'event:send') return route.continue()
+    if (await outgoing.getAttribute('id') !== 'message-' + body.data.id) return route.continue()
     if (!sent) {
-      // Profile sync and receipts use this same endpoint. Correlate by the
-      // durable outbox key without parsing or exposing encrypted wire data.
-      const intended = await a.evaluate(async ({ owner, peer, id, content }) => {
-        const open = indexedDB.open('serotine-events:' + owner)
-        const db = await new Promise((ok, fail) => {
-          open.onsuccess = () => ok(open.result)
-          open.onerror = () => fail(open.error)
-        })
-        try {
-          const read = db.transaction('events').objectStore('events').get([owner, peer, id].join(':'))
-          const row = await new Promise((ok, fail) => {
-            read.onsuccess = () => ok(read.result)
-            read.onerror = () => fail(read.error)
-          })
-          return row?.local && row.event.kind === 'message' && row.event.payload.content === content
-        } finally { db.close() }
-      }, { owner: alice, peer: bob, id: body.data.id, content: message })
-      if (!intended) return route.continue()
       sent = body.data
       const accepted = await route.fetch()
       assert.ok(accepted.ok())
@@ -273,7 +259,7 @@ async function exercisePreview() {
   }
   await a.route('**/api/relay', intercept)
   await send(a,message)
-  const retry = a.getByRole('button', { name: 'Failed · Retry', exact: true })
+  const retry = outgoing.getByRole('button', { name: 'Failed · Retry', exact: true })
   for (let i = 0; i < 300 && dropped.length < 2; i++) {
     if (await retry.isVisible()) { await retry.click(); break }
     await pause(100)
@@ -325,7 +311,6 @@ async function exercisePreview() {
   await waitMessage(b,message+' after removal')
   passed('Revocation excluded the removed device from future packets')
   await c.context().close()
-  await witness([alice,bob])
   await chooseFromStart(a, 'Create group chat')
   const group = a.getByRole('dialog')
   await group.getByRole('textbox', { name: 'Group name', exact: true }).fill('Preview group')

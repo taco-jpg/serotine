@@ -2,6 +2,8 @@
 
 The peer edition connects two browsers. Open the portable file on each device or serve the static build from any HTTPS origin. Neither person needs to run a server. The two copies can come from different places. A website serves the app files only.
 
+Regular release builds offer **Download the peer edition** on the login page. The link fetches a static copy of Serotine.html before sign-in. Open the saved file in a desktop browser. The download contains no accounts, existing history or site API keys. The link is absent from v5 preview builds and clients built without the download.
+
 ## Start a chat
 
 1. Open **Serotine.html** in a current desktop Chromium browser or visit the static site. Use a separate browser profile for initial testing. Each person creates their own identity.
@@ -32,6 +34,8 @@ npx playwright install chromium
 npm run test:peer
 npm run test:peer -- --portable
 ```
+
+To test the regular site download, run `npm run build:client -- --with-peer-download` followed by `npm run test:peer -- --portable --download`. The test downloads the file from the login page, compares its bytes to the standalone build and uses that copy for the peer session.
 
 The static site lives in `dist/peer/`. Serve it at the root of a dedicated HTTPS origin with a fallback to `index.html` for app routes. No Worker, API, D1, R2, Durable Object, or account credential is needed. Disable analytics, script injection and access logging where possible. The host can see requests for the app. Internal chat navigation keeps contact addresses in local browser history state, out of request URLs. The standalone file is `dist/Serotine.html` and opens directly without a web host.
 

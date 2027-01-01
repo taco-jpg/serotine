@@ -1,0 +1,10 @@
+name = "serotine-safety"
+version = "0.1.0"
+defaultTargets = ["Serotine"]
+
+[leanOptions]
+autoImplicit = false
+warningAsError = true
+
+[[lean_lib]]
+name = "Serotine"

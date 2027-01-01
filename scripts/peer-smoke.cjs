@@ -7,7 +7,8 @@ const { pathToFileURL } = require('node:url')
 const { once } = require('node:events')
 const { chromium } = require('playwright')
 const { chooseFromStart } = require('./inbox-smoke-support.cjs')
-const dist = resolve(__dirname, '../dist/peer')
+const testDownload = process.argv.includes('--download')
+const dist = resolve(__dirname, testDownload ? '../dist/client' : '../dist/peer')
 const portable = process.argv.includes('--portable')
 const noIce = process.argv.includes('--no-ice')
 const blocked = [], errors = []
@@ -64,11 +65,31 @@ async function send(from, to, text) {
 async function main() {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const origin = portable ? pathToFileURL(resolve(dist, '../Serotine.html')).href : 'http://127.0.0.1:' + server.address().port
-  let browser
+  const site = 'http://127.0.0.1:' + server.address().port
+  let origin = portable ? pathToFileURL(resolve(dist, '../Serotine.html')).href : site
+  let browser, savedCopy
   try {
     browser = await chromium.launch({ headless: true, executablePath: process.env.SEROTINE_CHROMIUM_PATH || undefined,
       args: ['--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns'] })
+    if (testDownload) {
+      assert.ok(portable, 'test the downloaded file with --portable')
+      const page = await browser.newPage()
+      await page.goto(site + '/login')
+      const result = page.waitForEvent('download')
+      await page.getByRole('link', { name: 'Download the peer edition' }).click()
+      const file = await result
+      assert.equal(file.suggestedFilename(), 'Serotine.html')
+      const copy = await file.path()
+      assert.ok(readFileSync(copy).equals(readFileSync(resolve(dist, '../Serotine.html'))))
+      // Playwright's internal path has no extension. Restore the suggested
+      // filename so Chromium handles the file as HTML on both platforms.
+      const folder = require('node:fs').mkdtempSync(resolve(require('node:os').tmpdir(), 'serotine-peer-'))
+      savedCopy = folder
+      await file.saveAs(resolve(folder, 'Serotine.html'))
+      origin = pathToFileURL(resolve(folder, 'Serotine.html')).href
+      await page.close()
+      console.log('PASS regular login serves the exact standalone file')
+    }
     const [alice, bob] = await Promise.all([create(browser, origin), create(browser, origin)])
     await Promise.all([add(alice, bob, 'Bob'), add(bob, alice, 'Alice')])
     for (const { page } of [alice, bob]) {
@@ -110,6 +131,11 @@ async function main() {
     assert.deepEqual(blocked, [])
     assert.deepEqual(errors, [])
     console.log('PASS zero API, WebSocket, external HTTP and write requests')
-  } finally { await browser?.close(); server.closeAllConnections(); server.close() }
+  } finally {
+    await browser?.close()
+    server.closeAllConnections()
+    server.close()
+    if (savedCopy) require('node:fs').rmSync(savedCopy, { recursive: true, force: true })
+  }
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

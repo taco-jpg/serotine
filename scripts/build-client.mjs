@@ -13,7 +13,8 @@ import { FIRST_PAINT } from "../lib/first-paint.mjs"
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const portable = process.argv.includes("--portable")
 const peerOnly = portable || process.argv.includes("--peer-only")
-const mode = portable ? "portable" : peerOnly ? "peer" : "web"
+const withDownload = !preview && !peerOnly && process.argv.includes("--with-peer-download")
+const mode = portable ? "portable" : peerOnly ? "peer" : withDownload ? "web-download" : "web"
 const destination = path.join(root, "dist", peerOnly ? mode : "client")
 const globals = path.join(root, "app", "globals.css")
 // The Rust binary drives the build. This adapter owns the Node plugin APIs.
@@ -53,6 +54,7 @@ async function bundle() {
     },
     define: {
       "__SEROTINE_PEER_ONLY__": JSON.stringify(peerOnly),
+      "__SEROTINE_PEER_DOWNLOAD__": JSON.stringify(withDownload ? "/downloads/Serotine.html" : ""),
       ...previewDefines,
       "__SEROTINE_ROUTE_WASM__": JSON.stringify(routeWasm) ?? "undefined",
       "process.env.NODE_ENV": '"production"',

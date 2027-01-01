@@ -216,7 +216,7 @@ fn web_path(root: &Path, name: &str) -> Result<String> {
     }
     Ok(format!("/{rel}"))
 }
-fn package(metadata: &Value, root: &Path) -> Result<()> {
+fn package(metadata: &Value, root: &Path, with_download: bool) -> Result<()> {
     let inputs = metadata["inputs"]
         .as_array()
         .ok_or("missing bundler inputs")?;
@@ -249,6 +249,16 @@ fn package(metadata: &Value, root: &Path) -> Result<()> {
         artifacts.insert(
             web,
             json!({"bytes":bytes.len(),"sha256":hex::encode(Sha256::digest(&bytes))}),
+        );
+    }
+    if with_download {
+        let data = fs::read("dist/Serotine.html")?;
+        let name = "downloads/Serotine.html";
+        fs::create_dir_all(root.join("downloads"))?;
+        fs::write(root.join(name), &data)?;
+        artifacts.insert(
+            format!("/{name}"),
+            json!({"bytes":data.len(),"sha256":hex::encode(Sha256::digest(&data))}),
         );
     }
     let recovery = match files
@@ -290,24 +300,37 @@ fn package(metadata: &Value, root: &Path) -> Result<()> {
     Ok(())
 }
 fn web(mode: &str) -> Result<()> {
+    if mode == "web-download" && preview() {
+        return web("web");
+    }
     if mode != "web" && preview() {
         return Err("The v5 preview needs an online directory. Build the peer client with SEROTINE_V5_PREVIEW unset.".into());
     }
-    let (root, flag) = match mode {
-        "portable" => (Path::new("dist/portable"), "--portable"),
-        "peer" => (Path::new("dist/peer"), "--peer-only"),
-        _ => (Path::new("dist/client"), "--web"),
-    };
     client()?;
     if env::var("SEROTINE_RUST_UI").as_deref() != Ok("0") {
         route()?;
     }
+    // Both packages use the exact same freshly compiled client. A stale
+    // standalone file must never be advertised after a failed peer build.
+    if mode == "web-download" {
+        render("portable")?;
+    }
+    render(mode)
+}
+
+fn render(mode: &str) -> Result<()> {
+    let (root, flag) = match mode {
+        "portable" => (Path::new("dist/portable"), "--portable"),
+        "peer" => (Path::new("dist/peer"), "--peer-only"),
+        "web-download" => (Path::new("dist/client"), "--with-peer-download"),
+        _ => (Path::new("dist/client"), "--web"),
+    };
     if root.exists() {
         fs::remove_dir_all(root)?;
     }
     fs::create_dir_all(root)?;
     let result = output(node().args(["scripts/build-client.mjs", "--bundle", flag]))
-        .and_then(|m| package(&m, root));
+        .and_then(|m| package(&m, root, mode == "web-download"));
     if result.is_err() {
         fs::remove_dir_all(root)?;
     }
@@ -317,7 +340,7 @@ fn main() -> Result<()> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     env::set_current_dir(root)?;
     match env::args().nth(1).as_deref() {
-        Some(mode @ ("web" | "peer" | "portable")) => web(mode),
+        Some(mode @ ("web" | "web-download" | "peer" | "portable")) => web(mode),
         Some("client") => client(),
         Some("native") => native::build(true),
         Some("native-release") => native::build(false),
@@ -358,7 +381,7 @@ fn main() -> Result<()> {
                         .filter(|s| !s.is_empty()),
                 ))
         }
-        _ => Err("expected web, peer, portable, native, native-release, client, worker, route or test-client".into()),
+        _ => Err("expected web, web-download, peer, portable, native, native-release, client, worker, route or test-client".into()),
     }
 }
 

@@ -1,5 +1,6 @@
 "use client"
 
+import { PEER_ONLY } from "@/lib/peer-mode"
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react"
 import { CallEngine } from "@/lib/call-engine"
 import { CallRoomEngine } from "@/lib/call-room-engine"
@@ -55,7 +56,7 @@ export function CallingProvider({ messaging, communities, children, onCompleted 
 
   useEffect(() => {
     const identity = current.current.identity
-    if (!identity || !messaging.ready) { setEngine(null); setRoomEngine(null); return }
+    if (PEER_ONLY || !identity || !messaging.ready) { setEngine(null); setRoomEngine(null); return }
     let alive = true
     const saveSettings = (settings: CallSettings) => {
       try { localStorage.setItem(`serotine_call_settings:${identity.publicKey}`, JSON.stringify(settings)) }

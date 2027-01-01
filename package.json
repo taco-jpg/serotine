@@ -50,6 +50,8 @@
     "dev:legacy": "next dev",
     "build:legacy": "opennextjs-cloudflare build --openNextConfigPath legacy/open-next.config.ts",
     "start:legacy": "next start",
+    "build:peer": "node scripts/build-client.mjs --peer-only",
+    "test:peer": "node scripts/peer-smoke.cjs",
     "build:client": "node scripts/build-client.mjs",
     "build:worker": "node scripts/build-worker.mjs",
     "build:native": "cargo build --locked --release -p serotine-server",

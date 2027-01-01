@@ -77,6 +77,17 @@ jobs:
         id: chromium_install
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' }}
         run: npx playwright install --with-deps chromium
+      - name: Test direct delivery with static assets only
+        if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && steps.chromium_install.outcome == 'success' }}
+        run: |
+          npm run build:peer
+          npm run test:peer
+      - name: Preserve the static client
+        uses: actions/upload-artifact@v4
+        with:
+          name: serotine-peer
+          path: dist/peer
+          if-no-files-found: error
       - name: Exercise browser against Rust
         if: ${{ !cancelled() && steps.runtime_build.outcome == 'success' && steps.chromium_install.outcome == 'success' }}
         run: |

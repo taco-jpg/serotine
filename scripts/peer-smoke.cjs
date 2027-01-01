@@ -1,0 +1,108 @@
+/* Real static web UI. No relay, account server, simulated transport or ICE service. */
+const assert = require('node:assert/strict')
+const { createServer } = require('node:http')
+const { readFileSync, existsSync } = require('node:fs')
+const { resolve, extname, sep } = require('node:path')
+const { pathToFileURL } = require('node:url')
+const { once } = require('node:events')
+const { chromium } = require('playwright')
+const { chooseFromStart } = require('./inbox-smoke-support.cjs')
+const dist = resolve(__dirname, '../dist/peer')
+const portable = process.argv.includes('--portable')
+const noIce = process.argv.includes('--no-ice')
+const blocked = [], errors = []
+const button = (page, name) => page.getByRole('button', { name, exact: true })
+const types = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.png': 'image/png', '.html': 'text/html' }
+const server = createServer((req, res) => {
+  const file = resolve(dist, '.' + new URL(req.url, 'http://localhost').pathname)
+  if (req.method !== 'GET' || !file.startsWith(dist + sep) || req.url.startsWith('/api/')) {
+    blocked.push(req.method + ' ' + req.url.slice(0, 14)); res.writeHead(404).end(); return
+  }
+  const path = existsSync(file) ? file : resolve(dist, 'index.html')
+  res.writeHead(200, { 'Content-Type': types[extname(path)] || 'application/octet-stream' })
+  res.end(readFileSync(path))
+})
+
+async function create(browser, origin) {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  page.setDefaultTimeout(25_000)
+  page.on('pageerror', e => errors.push(e.message))
+  page.on('websocket', () => blocked.push('WebSocket'))
+  page.on('request', req => {
+    const url = new URL(req.url())
+    if (req.method() !== 'GET' || url.pathname.startsWith('/api/') ||
+        (/^https?:$/.test(url.protocol) && (portable || url.origin !== origin))) blocked.push(req.method() + ' ' + url.protocol)
+  })
+  await page.goto(portable ? origin : origin + '/login')
+  await button(page, 'Create my identity').click()
+  await page.getByRole('heading', { name: 'Start a conversation' }).waitFor()
+  await page.locator('[title="Peer to peer · no relay"]').waitFor()
+  const address = await page.evaluate(() => JSON.parse(localStorage.getItem('serotine_identity_v2')).publicKey)
+  assert.match(address, /^04[0-9a-f]{128}$/)
+  return { page, address }
+}
+async function add({ page }, { address }, name) {
+  await chooseFromStart(page, 'Add contact')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Address or invite link', { exact: true }).fill(address)
+  await dialog.locator('#contact-name').fill(name)
+  await button(dialog, 'Add contact').click()
+  await button(page, 'Pair devices').waitFor()
+}
+async function pair({ page }) {
+  await button(page, 'Pair devices').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('checkbox', { name: /verified this contact/ }).check()
+  return dialog
+}
+async function send(from, to, text) {
+  await from.page.getByRole('textbox', { name: 'Message', exact: true }).fill(text)
+  await button(from.page, 'Send message').click()
+  await to.page.getByText(text, { exact: true }).first().waitFor()
+}
+async function main() {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const origin = portable ? pathToFileURL(resolve(dist, '../Serotine.html')).href : 'http://127.0.0.1:' + server.address().port
+  let browser
+  try {
+    browser = await chromium.launch({ headless: true, executablePath: process.env.SEROTINE_CHROMIUM_PATH || undefined,
+      args: ['--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns'] })
+    const [alice, bob] = await Promise.all([create(browser, origin), create(browser, origin)])
+    await Promise.all([add(alice, bob, 'Bob'), add(bob, alice, 'Alice')])
+    const [a, b] = await Promise.all([pair(alice), pair(bob)])
+    const code = dlg => dlg.getByLabel('Your connection code')
+    const enter = async (dlg, input) => {
+      await dlg.getByLabel('Contact’s connection code').fill(input)
+      await button(dlg, 'Use code').click()
+    }
+    await enter(b, 'invalid')
+    await b.getByRole('alert').waitFor()
+    console.log('PASS independent identities, contacts and bad-code rejection')
+    await button(a, 'Create connection code').click()
+    if (noIce) {
+      await a.getByRole('alert').waitFor()
+      assert.match(await a.getByRole('alert').innerText(), /candidate|route/i)
+      assert.equal(await code(a).count(), 0)
+      console.log('PASS unavailable ICE is visible and no code or automatic fallback is offered')
+    } else {
+      await enter(b, await code(a).inputValue())
+      await enter(a, await code(b).inputValue())
+      for (const dlg of [a, b]) await button(dlg, 'Back to chat').click()
+      await send(alice, bob, 'Encrypted direct hello')
+      await send(bob, alice, 'Direct reply')
+      const name = 'direct.txt'
+      await alice.page.getByLabel('Direct file, up to 2 MiB').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Direct attachment') })
+      await bob.page.getByText(name, { exact: true }).first().waitFor()
+      await button(bob.page, 'Connection details').click()
+      await button(b, 'Disconnect').click()
+      await button(alice.page, 'Pair devices').waitFor()
+      console.log('PASS real WebRTC, signed pairing, two-way encrypted messages, file and disconnect')
+    }
+    assert.deepEqual(blocked, [])
+    assert.deepEqual(errors, [])
+    console.log('PASS zero API, WebSocket, external HTTP and write requests')
+  } finally { await browser?.close(); server.closeAllConnections(); server.close() }
+}
+main().catch(error => { console.error(error); process.exitCode = 1 })

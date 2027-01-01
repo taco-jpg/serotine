@@ -11,7 +11,8 @@ import { fileURLToPath } from "node:url"
 import { FIRST_PAINT } from "../lib/first-paint.mjs"
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-const destination = path.join(root, "dist", "client")
+const peerOnly = process.argv.includes("--peer-only")
+const destination = path.join(root, "dist", peerOnly ? "peer" : "client")
 const globals = path.join(root, "app", "globals.css")
 const core = await buildClientCore(root)
 const routeWasm = process.env.SEROTINE_RUST_UI !== "0"
@@ -42,11 +43,12 @@ const result = await build({
     "next/navigation": path.join(root, "browser", "navigation.ts"),
   },
   define: {
+    "__SEROTINE_PEER_ONLY__": JSON.stringify(peerOnly),
     "__SEROTINE_ROUTE_WASM__": JSON.stringify(routeWasm) ?? "undefined",
     "process.env.NODE_ENV": '"production"',
     // This is the existing intentionally public browser key. No other build
     // environment values are copied into the application bundle.
-    "process.env.NEXT_PUBLIC_GIPHY_API_KEY": JSON.stringify(process.env.NEXT_PUBLIC_GIPHY_API_KEY) ?? "undefined",
+    "process.env.NEXT_PUBLIC_GIPHY_API_KEY": JSON.stringify(peerOnly ? undefined : process.env.NEXT_PUBLIC_GIPHY_API_KEY) ?? "undefined",
   },
   inject: [core],
   loader: { ".wasm": "binary", ".module.css": "local-css", ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".svg": "file" },
@@ -83,6 +85,8 @@ const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  ${peerOnly ? `<meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">` : ""}
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#c5dcd9" media="(prefers-color-scheme: light)">

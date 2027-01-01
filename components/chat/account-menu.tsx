@@ -1,5 +1,6 @@
 "use client"
 
+import { PEER_ONLY } from "@/lib/peer-mode"
 import { useRef, useState } from "react"
 import { AccountTools } from "@/components/account-tools"
 import { useAppearance } from "@/components/mode-toggle"
@@ -10,7 +11,7 @@ import { shortAddress, type Identity } from "@/lib/identity"
 import type { MessagingContextValue } from "@/lib/messaging-types"
 
 const STATUS = {
-  online: { short: "Connected", full: "Inbox connected" },
+  online: PEER_ONLY ? { short: "Peer to peer", full: "Peer to peer · no relay" } : { short: "Connected", full: "Inbox connected" },
   connecting: { short: "Connecting…", full: "Connecting inbox…" },
   offline: { short: "Offline", full: "Inbox sync unavailable" },
 }

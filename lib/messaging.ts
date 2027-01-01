@@ -1,3 +1,4 @@
+import { PEER_ONLY, PEER_LIMITS } from "./peer-mode"
 import { rustClient } from "./rust-client"
 import { enrollDevice, KeyStorageError, PeerKeyError } from "./pq-peer"
 import { ProfileService } from "./profile-service"
@@ -393,12 +394,14 @@ export class MessagingEngine {
       refresh: () => this.refresh(), assertActive: () => this.assertActive(),
       sign: event => signMessagingEvent(event, identity),
       queue: async event => {
+        if (PEER_ONLY) throw new Error(PEER_LIMITS)
         this.assertActive()
         if (!this.key) throw new Error("Your identity is still loading.")
         if (!await validateMessagingEvent(event)) throw new Error("The community event is invalid.")
         await this.queue(event)
       },
       queueBatch: async events => {
+        if (PEER_ONLY) throw new Error(PEER_LIMITS)
         this.assertActive()
         if (!this.key) throw new Error("Your identity is still loading.")
         const receivedAt = Date.now()
@@ -413,11 +416,13 @@ export class MessagingEngine {
     })
   }
   getDeliveryMode = (cid: string): DeliveryMode => {
+    if (PEER_ONLY) return "direct-only"
     try { if (typeof localStorage !== "undefined" && localStorage.getItem(`serotine.direct.v1:${this.identity.publicKey}:${cid}`) === "1") return "direct-only" } catch { return "direct-only" }
     return this.preferences.directOnly?.includes(cid) ? "direct-only" : "relay"
   }
   setDeliveryMode = async (cid: string, mode: DeliveryMode) => {
     this.assertActive()
+    if (PEER_ONLY && mode !== "direct-only") throw new Error(PEER_LIMITS)
     if (!["relay", "direct-only"].includes(mode) || !this.trustedPluginPeer(cid)) throw new Error("Choose an accepted, unblocked direct contact.")
     const key = `serotine.direct.v1:${this.identity.publicKey}:${cid}`
     // The synchronous fence stops a relay send already preparing in another tab.
@@ -429,7 +434,16 @@ export class MessagingEngine {
   }
   getDirectStatus = (cid: string) => this.direct.status(cid)
   connectDirect = async (cid: string) => { this.assertActive(); await this.refresh(); await this.direct.connect(cid); await this.pollDirect() }
+  pairDirect = async (peer: string, code: string, discovery: string) => {
+    this.assertActive()
+    await this.refresh()
+    this.assertActive()
+    if (!PEER_ONLY || !this.trustedPluginPeer(peer)) throw new Error("Select a trusted contact in the peer edition.")
+    return this.direct.pair(peer, code, discovery)
+  }
+  disconnectDirect = (peer: string) => { this.direct.disconnect(peer); this.directFiles.delete(peer) }
   private pollDirect = async () => {
+    if (PEER_ONLY) return
     if (this.disposed || this.directPolling) return
     const peers = [...new Set([...(this.preferences.directOnly ?? []), ...this.contacts.map(contact => contact.pub), ...this.preferences.accepted])].filter(peer => this.getDeliveryMode(peer) === "direct-only" && this.trustedPluginPeer(peer)).slice(0, 100)
     if (!peers.length) return
@@ -646,6 +660,12 @@ export class MessagingEngine {
     window.addEventListener("serotine:contacts", this.storeListener)
     window.addEventListener("storage", this.storeListener)
     window.addEventListener("storage", this.pluginStorageListener)
+    if (PEER_ONLY) {
+      // Keep local history and expiry timers active without polling a service.
+      this.status = "online"
+      this.emit()
+      return
+    }
     window.addEventListener("online", this.sync)
     window.addEventListener("focus", this.sync)
     this.timer = setInterval(() => { void this.sync() }, 5000)
@@ -774,6 +794,7 @@ export class MessagingEngine {
     if (!this.key) throw new Error("Your identity is still loading.")
     const owner = this.identity.publicKey
     const startedAt = Date.now()
+    if (PEER_ONLY && (cid === owner || validGroupId(cid))) throw new Error(PEER_LIMITS)
     const submittedRoute = requiredRoute ?? this.getDeliveryMode(cid)
     const submittedPrivateTtl = this.getPrivateMode(cid.trim().toLowerCase())
     const preferences = await getMessagingPreferences(owner)
@@ -853,6 +874,7 @@ export class MessagingEngine {
     } finally { if (!this.disposed) await this.finishGroup() }
   }
   private async queue(event: MessagingEvent, grouped = false) {
+    if (PEER_ONLY && event.route !== "direct-only") throw new Error(PEER_LIMITS)
     this.assertActive()
     this.assertPrivatePlugin(event.conversationId, event.kind, event.payload)
     if (event.kind === "profile" && !this.profiles.canDeliver(event.conversationId, event.payload.profile!)) throw new Error("Profile sharing changed while preparing the update.")
@@ -955,6 +977,7 @@ export class MessagingEngine {
     for (const member of prior.members) if (member !== prior.admin) await this.inviteGroupMember(prior.id, member, true)
   }
   createGroup = async (name: string, members: string[]) => {
+    if (PEER_ONLY) throw new Error(PEER_LIMITS)
     this.assertActive()
     const owner = this.identity.publicKey
     const invited = [...new Set(await Promise.all(members.map(validateAddress)))].filter(member => member !== owner)
@@ -1108,13 +1131,14 @@ export class MessagingEngine {
   removeFriend = async (pub: string) => {
     this.assertActive(); pub = await validateAddress(pub)
     // Closing earlier relay history is metadata-only cleanup, including while Force P2P is active.
-    await requestRetention(this.identity, "retention:close", retentionDescriptor(pub, this.identity.publicKey, Date.now()))
+    if (PEER_ONLY) this.disconnectDirect(pub)
+    else await requestRetention(this.identity, "retention:close", retentionDescriptor(pub, this.identity.publicKey, Date.now()))
     this.assertActive()
     saveContacts(this.identity.publicKey, loadContacts(this.identity.publicKey).filter(contact => contact.pub !== pub))
     await this.updatePreferences(p => ({ ...p, accepted: p.accepted.filter(peer => peer !== pub) }))
     await this.profiles.revoke(pub)
   }
-  blockContact = async (pub: string, blocked = true) => { this.assertActive(); await validateAddress(pub); if (pub === this.identity.publicKey) throw new Error("You cannot block yourself."); this.pluginNegotiation.revoke(pub); await this.updatePreferences(p => ({ ...p, blocked: blocked ? [...new Set([...p.blocked, pub])] : p.blocked.filter(x => x !== pub) })); if (blocked) await this.profiles.revoke(pub) }
+  blockContact = async (pub: string, blocked = true) => { this.assertActive(); await validateAddress(pub); if (pub === this.identity.publicKey) throw new Error("You cannot block yourself."); this.pluginNegotiation.revoke(pub); if (blocked) this.disconnectDirect(pub); await this.updatePreferences(p => ({ ...p, blocked: blocked ? [...new Set([...p.blocked, pub])] : p.blocked.filter(x => x !== pub) })); if (blocked) await this.profiles.revoke(pub) }
   setNotificationMode = async (cid: string, mode: NotificationMode) => { await this.updatePreferences(p => ({ ...p, notifications: { ...p.notifications, [cid]: mode } })) }
   setReadReceipts = async (enabled: boolean) => { await this.updatePreferences(p => ({ ...p, readReceipts: enabled })) }
   requestNotifications = () => { this.assertActive(); return requestMessagingNotifications() }
@@ -1160,6 +1184,7 @@ export class MessagingEngine {
   }
   sync = async () => {
     if (this.disposed || this.running || !this.key) return
+    if (PEER_ONLY) return this.refresh()
     this.running = true
     try {
       const run = async () => {

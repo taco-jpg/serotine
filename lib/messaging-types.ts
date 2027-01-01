@@ -86,6 +86,8 @@ export interface MessagingContextValue extends MessagingModel {
   setDeliveryMode: (conversationId: string, mode: DeliveryMode) => Promise<void>
   getDirectStatus: (conversationId: string) => DirectStatus
   connectDirect: (conversationId: string) => Promise<void>
+  pairDirect: (conversationId: string, code: string, discovery: string) => Promise<string | undefined>
+  disconnectDirect: (conversationId: string) => void
   sendDirectFile: (conversationId: string, file: File, signal?: AbortSignal, onProgress?: (percent: number) => void) => Promise<string>
   plugins: PluginState[]
   setPluginEnabled: (id: string, enabled: boolean, grantPermissions?: boolean) => Promise<void>

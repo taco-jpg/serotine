@@ -1,5 +1,6 @@
 "use client"
 
+import { PEER_ONLY } from "@/lib/peer-mode"
 import Link from "next/link"
 import { appLinkOrigin, getNativeBridge } from "@/native/shared/bridge"
 import { usePathname, useRouter } from "next/navigation"
@@ -327,6 +328,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
     <aside id="serotine-sidebar" aria-label="Inbox" data-view={conversationView} data-collapsed={sidebarCollapsed} className={`inbox ${inConversation ? "max-md:hidden" : ""}`} onKeyDown={walk}>
       <div className="inbox-brand">
         <Link href="/chat" aria-label="Serotine inbox"><AppLogo /></Link>
+        {PEER_ONLY && <span className="inbox-state" title="Messages go directly between devices">Peer to peer</span>}
         {status === "connecting" && <span aria-hidden="true" className="inbox-state">Connecting…</span>}
         {status === "offline" && <button type="button" className="inbox-state" aria-label="Reconnect inbox" title="Reconnect inbox" onClick={reconnect}><span>Offline</span><RefreshCw /></button>}
       </div>
@@ -342,9 +344,9 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
           <DropdownMenuTrigger asChild><button type="button" className="thread-action inbox-action" aria-label="Start a chat" title="Start a chat"><Compose /></button></DropdownMenuTrigger>
           <DropdownMenuContent side={sidebarCollapsed ? "right" : "bottom"} align={sidebarCollapsed ? "start" : "end"} className="w-64">
             <DropdownMenuItem onSelect={later(openAddContact)}><UserRoundPlus />Add contact</DropdownMenuItem>
-            <DropdownMenuItem onSelect={later(newGroup)}><Users />Create group chat</DropdownMenuItem>
+            {!PEER_ONLY && <><DropdownMenuItem onSelect={later(newGroup)}><Users />Create group chat</DropdownMenuItem>
             <DropdownMenuItem asChild><Link href="/chat/communities"><Hash />Create or join a community</Link></DropdownMenuItem>
-            <DropdownMenuItem asChild><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></DropdownMenuItem>
+            <DropdownMenuItem asChild><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></DropdownMenuItem></>}
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={later(invite)}><QrCode />Invite a friend</DropdownMenuItem>
           </DropdownMenuContent>
@@ -373,7 +375,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
               <div className="md:hidden">
                 <Button onClick={openAddContact}><UserRoundPlus />Add contact</Button>
                 <Button variant="secondary" onClick={invite}><QrCode />Invite a friend</Button>
-                <Button asChild variant="ghost"><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></Button>
+                {!PEER_ONLY && <Button asChild variant="ghost"><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></Button>}
               </div>
             </div>}
             {list(inboxConversations)}

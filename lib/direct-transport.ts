@@ -1,3 +1,6 @@
+import { bindDirectPeer, deviceFor } from "./pq-peer"
+import { discoveryServer, pairingCode, parsePairingCode } from "./peer-pairing"
+import { PEER_ONLY } from "./peer-mode"
 import { decryptFromPeer, encryptForPeer, importKey } from "./crypto"
 import { directIceConfiguration, DIRECT_SIGNAL_TTL, signDirectSignal, validDirectSignal, validDirectSdp, verifiedDirectPair, type DirectSignal, type DirectStatus } from "./direct-protocol"
 import { PQ_PACKET_OVERHEAD } from "./protocol"
@@ -17,6 +20,7 @@ interface Dependencies {
 interface Connection {
   peer: string; session: string; pc: RTCPeerConnection; channel?: RTCDataChannel; status: DirectStatus; stopped: boolean
   timer?: ReturnType<typeof setTimeout>; monitor?: ReturnType<typeof setInterval>; receiving: Promise<void>; wire: Promise<void>; queuedBytes: number; sending: boolean
+  manual?: boolean; keySent?: boolean; keyReceived?: boolean
   assembly?: { id: string; count: number; pieces: string[]; bytes: number }
   pending?: { id: string; resolve: () => void; reject: (error: Error) => void }
 }
@@ -48,14 +52,16 @@ export class DirectTransport {
     const stats = await c.pc.getStats()
     if (!this.active(c) || c.channel?.readyState !== "open" || c.pc.connectionState !== "connected" || !verifiedDirectPair(stats)) throw fail("A direct candidate pair could not be verified. Sending is blocked; TURN and relay fallback are disabled.")
   }
-  private make(peer: string, session: string) {
+  private make(peer: string, session: string, discovery?: string) {
+    const manual = discovery !== undefined
+    if (PEER_ONLY && !manual) throw fail("Exchange a setup code to connect directly.")
+    const configuration = directIceConfiguration(manual ? discoveryServer(discovery) : this.dependencies.iceServers)
     if (!this.dependencies.allowed(peer) || this.disposed) throw fail("Force P2P is available only for accepted contacts who enabled it.")
     const old = this.connections.get(peer); if (old) this.stop(old, "Starting a new direct connection.")
-    const configuration = directIceConfiguration(this.dependencies.iceServers)
     const pc = this.dependencies.createPeerConnection?.(configuration) ?? new RTCPeerConnection(configuration)
-    const c: Connection = { peer, session, pc, status: { state: "connecting", reason: "Connecting directly…" }, stopped: false, receiving: Promise.resolve(), wire: Promise.resolve(), queuedBytes: 0, sending: false }
+    const c: Connection = { peer, session, pc, manual, status: { state: "connecting", reason: "Connecting directly…" }, stopped: false, receiving: Promise.resolve(), wire: Promise.resolve(), queuedBytes: 0, sending: false }
     this.connections.set(peer, c)
-    c.timer = setTimeout(() => this.stop(c, "Peer unavailable or direct path blocked. Both people must enable Force P2P and stay online.", "unavailable"), 25_000)
+    c.timer = setTimeout(() => this.stop(c, "Peer unavailable or direct path blocked. Both people must enable Force P2P and stay online.", "unavailable"), manual ? 135_000 : 25_000)
     pc.ondatachannel = event => { if (!this.active(c) || c.channel || event.channel.label !== "serotine-direct-v1") { event.channel.close(); return }; this.attach(c, event.channel) }
     pc.onconnectionstatechange = () => {
       if (!this.active(c)) return
@@ -64,12 +70,24 @@ export class DirectTransport {
     pc.onicecandidate = event => { if (event.candidate && event.candidate.type === "relay") this.stop(c, "A relay candidate was rejected. Force P2P never uses TURN.") }
     this.dependencies.changed(); return c
   }
+  private connected(c: Connection) {
+    if (!this.active(c) || c.monitor || (c.manual && !(c.keySent && c.keyReceived))) return
+    clearTimeout(c.timer)
+    this.state(c, "connected", "Connected directly")
+    c.monitor = setInterval(() => { void this.route(c).catch(error => this.stop(c, error.message)) }, 1000)
+  }
   private attach(c: Connection, channel: RTCDataChannel) {
     c.channel = channel; channel.bufferedAmountLowThreshold = 32 * 1024
-    channel.onopen = () => { void this.route(c).then(() => {
-      if (!this.active(c)) return
-      clearTimeout(c.timer); this.state(c, "connected", "Connected directly")
-      c.monitor = setInterval(() => { void this.route(c).catch(error => this.stop(c, error.message)) }, 1000)
+    channel.onopen = () => { void this.route(c).then(async () => {
+      if (c.manual) {
+        // The SDP signature binds the DTLS fingerprint. Exchange only the four
+        // public fields before enabling encrypted outbound application frames.
+        const { bundle } = await deviceFor(await this.deviceKey())
+        await this.route(c)
+        channel.send(JSON.stringify({ session: c.session, bundle }))
+        c.keySent = true
+      }
+      this.connected(c)
     }).catch(error => this.stop(c, error.message)) }
     channel.onclose = () => { if (this.active(c)) this.stop(c, "Direct channel closed. Retry directly after reconnecting.") }
     channel.onerror = () => this.stop(c, "The direct data channel failed. No relay fallback was attempted.")
@@ -95,20 +113,57 @@ export class DirectTransport {
     if (!canSignal()) throw fail()
     const sdp = c.pc.localDescription?.sdp
     if (kind !== "close" && !validDirectSdp(sdp)) throw fail("Unsupported or relay-containing direct session description.")
+    if (c.manual && kind !== "close" && !sdp?.includes("a=candidate:")) {
+      throw fail("No direct network candidate. Try STUN on both devices or change networks.")
+    }
     const now = Date.now()
     const signal = await signDirectSignal({ version: 1, policy: "direct-only", sender: this.identity.publicKey, recipient: c.peer, session: c.session, kind, timestamp: now, expiresAt: now + DIRECT_SIGNAL_TTL, ...(kind === "close" ? {} : { sdp }) }, this.identity)
     if (!canSignal()) throw fail()
+    if (c.manual) return kind === "close" ? undefined : pairingCode(signal)
     await this.dependencies.signal(signal)
+  }
+  private async offer(c: Connection) {
+    this.attach(c, c.pc.createDataChannel("serotine-direct-v1", { ordered: true }))
+    await c.pc.setLocalDescription(await c.pc.createOffer())
+    await this.gathered(c)
+    return this.signal(c, "offer")
+  }
+  private async answer(c: Connection, signal: DirectSignal) {
+    await c.pc.setRemoteDescription({ type: "offer", sdp: signal.sdp })
+    await c.pc.setLocalDescription(await c.pc.createAnswer())
+    await this.gathered(c)
+    return this.signal(c, "answer")
   }
   connect = async (peer: string) => {
     const c = this.make(peer, crypto.randomUUID())
-    try {
-      this.attach(c, c.pc.createDataChannel("serotine-direct-v1", { ordered: true }))
-      await c.pc.setLocalDescription(await c.pc.createOffer()); await this.gathered(c); await this.signal(c, "offer")
-    } catch (error) { this.stop(c, error instanceof Error ? error.message : "Direct setup failed."); throw error }
+    try { await this.offer(c) }
+    catch (error) { this.stop(c, error instanceof Error ? error.message : "Direct setup failed."); throw error }
+  }
+  private consumed = new Map<string, number>()
+  pair = async (peer: string, code: string, discovery: string): Promise<string | undefined> => {
+    if (this.disposed || !this.dependencies.allowed(peer)) throw fail("Add and verify this contact first.")
+    const signal = code ? await parsePairingCode(code, peer, this.identity.publicKey) : undefined
+    for (const [id, expiry] of this.consumed) if (expiry <= Date.now()) this.consumed.delete(id)
+    const id = signal && [peer, signal.session, signal.kind].join(":")
+    if (id && this.consumed.has(id)) throw fail("This setup code was already used.")
+    if (this.consumed.size >= 128) throw fail("Too many setup attempts. Wait one minute.")
+    const current = this.connections.get(peer)
+    if (signal?.kind === "answer") {
+      if (!current?.manual || !this.active(current) || current.session !== signal.session
+        || current.pc.signalingState !== "have-local-offer") throw fail("This answer belongs to another connection.")
+      this.consumed.set(id!, signal.expiresAt)
+      try { await current.pc.setRemoteDescription({ type: "answer", sdp: signal.sdp }) }
+      catch { this.stop(current, "Invalid answer."); throw fail("Could not use this answer. Start again.") }
+      return
+    }
+    if (current && this.active(current)) throw fail("Disconnect the current session before starting another.")
+    const c = this.make(peer, signal?.session ?? crypto.randomUUID(), discovery)
+    if (signal) this.consumed.set(id!, signal.expiresAt)
+    try { return await (signal ? this.answer(c, signal) : this.offer(c)) }
+    catch (error) { this.stop(c, "Direct setup failed."); throw error }
   }
   receiveSignal = async (signal: DirectSignal) => {
-    if (!signal || this.disposed || signal.recipient !== this.identity.publicKey || !this.dependencies.allowed(signal.sender) || !await validDirectSignal(signal)) return
+    if (PEER_ONLY || this.connections.get(signal?.sender)?.manual || !signal || this.disposed || signal.recipient !== this.identity.publicKey || !this.dependencies.allowed(signal.sender) || !await validDirectSignal(signal)) return
     if (this.disposed || !this.dependencies.allowed(signal.sender)) return
     const key = `${signal.sender}:${signal.session}:${signal.kind}`
     if (this.seen.has(key)) return
@@ -126,8 +181,7 @@ export class DirectTransport {
     if (c?.status.state === "connecting" && this.identity.publicKey < signal.sender) return
     c = this.make(signal.sender, signal.session)
     try {
-      await c.pc.setRemoteDescription({ type: "offer", sdp: signal.sdp })
-      await c.pc.setLocalDescription(await c.pc.createAnswer()); await this.gathered(c); await this.signal(c, "answer")
+      await this.answer(c, signal)
     } catch (error) { this.stop(c, error instanceof Error ? error.message : "Invalid direct setup.") }
   }
   private async frame(c: Connection, frame: object) {
@@ -152,6 +206,15 @@ export class DirectTransport {
   }
   private async receive(c: Connection, raw: string) {
     await this.route(c)
+    if (c.manual && !c.keyReceived) {
+      const hello = JSON.parse(raw)
+      if (!hello || hello.session !== c.session || !hello.bundle || Object.keys(hello).length !== 2) throw fail("Invalid key exchange.")
+      await bindDirectPeer(await this.deviceKey(), c.peer, hello.bundle)
+      await this.route(c)
+      c.keyReceived = true
+      this.connected(c)
+      return
+    }
     const frame = JSON.parse(raw) as { id: string; index: number; count: number; data: string }
     if (typeof frame.id !== "string" || frame.id.length > 100 || !Number.isInteger(frame.count) || frame.count < 1 || frame.count > Math.ceil(MAX_DIRECT_PACKET / 512)
       || !Number.isInteger(frame.index) || frame.index < 0 || frame.index >= frame.count || typeof frame.data !== "string" || frame.data.length > 8000 || Object.keys(frame).length !== 4) throw fail("Invalid direct frame.")

@@ -1,5 +1,6 @@
 "use client"
 
+import { PEER_ONLY } from "@/lib/peer-mode"
 import { useEffect, useId, useState } from "react"
 import { Loader2 } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
@@ -67,7 +68,7 @@ export function AccountTools({ identity, open, onOpenChange }: { identity: Ident
   }}>
     <DialogContent className="max-h-[90dvh] overflow-y-auto">
       <DialogHeader><DialogTitle>{mode === "security" ? "Identity security" : mode === "link" ? "Link another device" : mode === "restore" ? "Restore a backup" : source ? "Back up a previous identity" : "Back up your conversations"}</DialogTitle>
-        <DialogDescription>{mode === "security" ? "Compare encryption keys or retire an exposed address." : mode === "link" ? "Use the same Serotine identity on your computer and phone." : mode === "restore" ? "Recover a backup, or switch to the identity from your other device." : "Your identity, contacts, messages, files and settings, encrypted."}</DialogDescription>
+        <DialogDescription>{mode === "security" ? PEER_ONLY ? "Compare saved fingerprints with your contacts." : "Compare encryption keys or retire an exposed address." : mode === "link" ? "Use the same Serotine identity on your computer and phone." : mode === "restore" ? "Recover a backup, or switch to the identity from your other device." : "Your identity, contacts, messages, files and settings, encrypted."}</DialogDescription>
       </DialogHeader>
       <div className="segmented" role="group" aria-label="Backup actions">
         {(["backup", "link", "restore", "security"] as const).map(value => <button key={value} type="button" data-state={mode === value ? "checked" : "unchecked"} aria-pressed={mode === value} disabled={busy} onClick={() => {

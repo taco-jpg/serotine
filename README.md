@@ -162,16 +162,18 @@ Without the key, the GIF picker explains that search is not configured; uploaded
 
 ## Deployment
 
-Deploy the **Rust WebAssembly Worker** using `wrangler.rust.toml`. Keep the `serotine_db` D1 binding pointed at the existing intended database. The build environment needs the pinned Rust toolchain and wasm-bindgen CLI; see [the Rust runtime guide](docs/rust-runtime.md). Create the private `serotine-files` R2 bucket for the `serotine_files` binding, apply migrations through `0009`, and configure retention before deploying this release; see [encrypted file storage setup](docs/large-file-uploads.md). Storage v2 also requires the Durable Object migration and payload lifecycle setup in [D1 write reduction and rollout](docs/d1-write-reduction.md).
+Deploy the **Rust WebAssembly Worker** using `wrangler.rust.toml`. Keep the `serotine_db` D1 binding pointed at the existing intended database. `npm run build` needs the pinned Rust toolchain and wasm-bindgen CLI; Cloudflare's build machine has neither, so the build installs pinned, checksummed copies there. Elsewhere, install them as described in [the Rust runtime guide](docs/rust-runtime.md). Create the private `serotine-files` R2 bucket for the `serotine_files` binding, apply migrations through `0009`, and configure retention before deploying this release; see [encrypted file storage setup](docs/large-file-uploads.md). Storage v2 also requires the Durable Object migration and payload lifecycle setup in [D1 write reduction and rollout](docs/d1-write-reduction.md).
 
 In Cloudflare Workers Builds, open **serotine → Settings → Build** and configure:
 
 | Setting | Value |
 | --- | --- |
 | Production branch | `main` |
-| Build command | `cargo install wasm-bindgen-cli --version 0.2.131 --locked && npm run build` |
-| Deploy command | `npm run deploy:built` |
+| Build command | `npm run build` |
+| Deploy command | `npx wrangler deploy` |
 | Non-production branch deploy command | `npm run deploy:check` |
+
+On Cloudflare, the build also points `npx wrangler deploy` at `wrangler.rust.toml` (through `.wrangler/deploy/config.json`), so every successful build of `main` publishes the Rust Worker. Anywhere else, a plain `wrangler deploy` still reads `wrangler.toml`, the legacy Next.js server; use `npm run deploy` there.
 
 The default non-production command, `npx wrangler versions upload`, fails with error **10211** when a release adds a Durable Object migration. Cloudflare requires a full deployment to apply that migration. PR branches run the dry-run check to validate the Worker bundle and bindings; production uses the Rust Worker deployment after merge. The check does not publish a preview or apply remote migrations. See Cloudflare's [deployment constraint](https://developers.cloudflare.com/workers/versions-and-deployments/deployment-management/#durable-object-migrations) and [separate branch commands](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/#non-production-branch-deploy-command).
 

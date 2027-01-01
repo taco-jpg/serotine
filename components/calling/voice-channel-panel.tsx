@@ -26,7 +26,7 @@ export function VoiceChannelPanel({ community, channel, disabled, restriction, m
         <div className="thread-intro">
           {mark}
           <div className="thread-name">{channel.name}</div>
-          <p>{here ? "The call stays open while you browse channels." : "Live audio for up to 8 people. Nobody is rung when you join."}</p>
+          <p>{inside ? "The call stays open while you browse channels." : "Live audio for up to 8 people. Nobody is rung when you join."}</p>
         </div>
         {inside && <section className="voice-people" aria-label={`In this channel, ${roomSnapshot.participants.length + 1} of 8`}>
           <h3>In this channel<span>{roomSnapshot.participants.length + 1}/8</span></h3>
@@ -36,7 +36,7 @@ export function VoiceChannelPanel({ community, channel, disabled, restriction, m
           </ul>
         </section>}
         <div className="voice-actions">
-          {here ? <Button type="button" variant="destructive" size="lg" className="rounded-full max-md:h-11 pointer-coarse:h-11" onClick={() => { if (roomEngine) void run(() => roomEngine.leave()) }}><PhoneOff />Leave voice channel</Button> : <Button type="button" size="lg" className="rounded-full max-md:h-11 pointer-coarse:h-11" disabled={unavailable} onClick={join}><Volume2 />Join voice channel</Button>}
+          {inside ? <Button type="button" variant="destructive" size="lg" className="rounded-full max-md:h-11 pointer-coarse:h-11" onClick={() => { if (roomEngine) void run(() => roomEngine.leave()) }}><PhoneOff />Leave voice channel</Button> : <Button type="button" size="lg" className="rounded-full max-md:h-11 pointer-coarse:h-11" disabled={unavailable} onClick={join}><Volume2 />Join voice channel</Button>}
           <button type="button" className="thread-action" aria-label="Call settings" title="Call settings" onClick={() => setSettingsOpen(true)}><Settings2 /></button>
         </div>
         {disabled && <p role="status" className="voice-note">{restriction || "You need current channel access to join this voice channel."}</p>}

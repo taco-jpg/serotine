@@ -390,6 +390,7 @@ export function CommunityHub() {
     const params = new URLSearchParams(window.location.hash.slice(1))
     const restored = preferredCommunity(api.model.communities, saved, params.get("id"))
     setSelectedId(restored?.id || "")
+    if (params.get("id") && restored?.id !== params.get("id")) setError("That community is not in your communities. Ask someone there for an invitation.")
     setChannelId(restored?.channels.find(item => item.id === params.get("channel"))?.id || (restored && saved.channels[restored.id]) || "")
     setSelectionOwner(owner)
   }, [owner, api.ready, api.model.communities, selectionOwner])
@@ -430,6 +431,11 @@ export function CommunityHub() {
     consumeInvite(); window.addEventListener("hashchange", consumeInvite)
     return () => window.removeEventListener("hashchange", consumeInvite)
   }, [api.identity, api.ready, api.model.communities, owner, selectionOwner])
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(""), 12_000)
+    return () => clearTimeout(timer)
+  }, [notice])
   const communityId = community?.id
   useEffect(() => { setSettingsOpen(false) }, [owner, communityId])
   if (!api.ready || !api.identity || selectionOwner !== owner) return <div className="community"><p role="status" className="community-loading"><Loader2 className="animate-spin" />Loading communities…</p></div>

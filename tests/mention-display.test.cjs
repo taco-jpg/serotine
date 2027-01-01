@@ -87,3 +87,16 @@ test('rich rendering replaces ordinary text only, preserving code, math, URL tar
   assert.match(html, /class="katex"/)
   assert.ok(html.includes(`\\text{${token}}`))
 })
+
+test('editing shows names, stores addresses, and drops the mentions that were taken out', () => {
+  const { editableMentions, keptMentions } = source(path.join(root, 'lib/mention-display.ts'))
+  const { shortAddress } = source(path.join(root, 'lib/identity.ts'))
+  const pub = '04' + 'ab'.repeat(64), stored = `hey @${shortAddress(pub)} see you`
+  const edit = editableMentions(stored, [pub], () => 'Mara (work)')
+  assert.equal(edit.text, 'hey @Mara (work) see you')
+  assert.equal(edit.restore('hey @Mara (work), bring cake'), `hey @${shortAddress(pub)}, bring cake`)
+  assert.equal(edit.restore('hey @Mara (work)'), `hey @${shortAddress(pub)}`)
+  assert.equal(editableMentions(stored, [pub], () => 'Mara').restore('@Maranello'), '@Maranello')
+  assert.deepEqual(keptMentions(stored, [pub]), [pub])
+  assert.equal(keptMentions('all gone now', [pub]), undefined)
+})

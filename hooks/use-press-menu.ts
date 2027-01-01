@@ -26,6 +26,12 @@ export function usePressMenu(trigger: RefObject<HTMLElement | null>, scope: stri
     const release = () => { held = false; clearTimeout(timer) }
     const usable = (event: Event, own: string) => event.target instanceof Element && !event.target.closest(own) && !(trigger.current as HTMLButtonElement | null)?.disabled
     const show = () => { writing.current = focused?.matches("input, textarea") ? focused as HTMLElement : null; open.current() }
+    // The button is still down when a right-click opens the menu. Letting go over an item must not
+    // choose it: only a press that started in the menu does.
+    const awaitRelease = () => {
+      const end = (event: PointerEvent) => { if (event.type === "pointerup") event.stopPropagation(); for (const type of ["pointerup", "pointerdown", "pointercancel"] as const) window.removeEventListener(type, end, true) }
+      for (const type of ["pointerup", "pointerdown", "pointercancel"] as const) window.addEventListener(type, end, true)
+    }
     // A press moves the focus before the menu opens, so look first.
     const pointerDown = () => { focused = document.activeElement }
     const openFromTouch = () => { release(); pressedAt = Date.now(); show() }
@@ -34,7 +40,7 @@ export function usePressMenu(trigger: RefObject<HTMLElement | null>, scope: stri
       if (held) { event.preventDefault(); openFromTouch(); return }
       if (Date.now() - pressedAt < 1000) { event.preventDefault(); return }
       if (!usable(event, OWN_MENU) || window.getSelection()?.toString()) return
-      event.preventDefault(); show()
+      event.preventDefault(); awaitRelease(); show()
     }
     // iOS never sends contextmenu for a long press, so time it here.
     const touchStart = (event: TouchEvent) => {

@@ -3,6 +3,7 @@ import { PEER_ONLY, PEER_LIMITS } from "./peer-mode"
 import { maintainV5, releaseV5, v5Required } from "./v5/vault"
 import { v5Migration } from "./v5/witness"
 import { sendId, receiveId } from "./v5/packets"
+import { keptMentions } from "./mention-display"
 import { rustClient } from "./rust-client"
 import { enrollDevice, KeyStorageError, MISSING_PEER_KEYS, MissingPeerKeyError, PeerKeyError, recipientKeys } from "./pq-peer"
 import { ProfileService } from "./profile-service"
@@ -278,7 +279,7 @@ export function buildMessagingModel(records: StoredEvent[], owner: string, conta
     const e = record.event, cid = conversationForEvent(e, owner)
     const target = e.payload.targetId ? messages.get(`${cid}:${e.payload.targetId}`) : undefined
     if (!target) continue
-    if (e.kind === "edit" && !target.private && target.senderPubKey === e.author && !target.poll && !target.attachment && !target.shared && (!target.editedAt || e.timestamp >= target.editedAt)) { target.content = e.payload.content!; target.editedAt = e.timestamp }
+    if (e.kind === "edit" && !target.private && target.senderPubKey === e.author && !target.poll && !target.attachment && !target.shared && (!target.editedAt || e.timestamp >= target.editedAt)) { target.content = e.payload.content!; target.editedAt = e.timestamp; target.mentions = keptMentions(target.content, target.mentions) }
     if (e.kind === "pin" && !target.private) target.pinned = e.payload.pinned!
     if (e.kind === "vote" && target.poll && e.payload.option! < target.poll.options.length) target.poll.votes[e.author] = e.payload.option!
     if (e.kind === "receipt" && !e.group && target.senderPubKey === owner && e.author !== owner) {

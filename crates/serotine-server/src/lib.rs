@@ -336,8 +336,16 @@ async fn static_file(State(state): State<Arc<Runtime>>, request: Request<Body>) 
         return not_found().await;
     }
     let spa = spa_path(request.uri().path());
-    let missing_chat_page = !spa
-        && request.uri().path().starts_with("/chat/")
+    // A mistyped address is a page to read, not an empty answer. A missing file, with its extension, stays one.
+    let page_address = request.uri().path().starts_with("/chat/")
+        || request
+            .uri()
+            .path()
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| !name.contains('.'));
+    let missing_page = !spa
+        && page_address
         && (request
             .headers()
             .get("sec-fetch-mode")
@@ -364,11 +372,11 @@ async fn static_file(State(state): State<Arc<Runtime>>, request: Request<Body>) 
         Ok(value) => value.map(Body::new),
         Err(_) => return not_found().await,
     };
-    if result.status() == StatusCode::NOT_FOUND && (spa || missing_chat_page) {
+    if result.status() == StatusCode::NOT_FOUND && (spa || missing_page) {
         let mut request = Request::new(Body::empty());
         *request.method_mut() = method;
         *request.headers_mut() = headers;
-        if missing_chat_page {
+        if missing_page {
             // The client renders the invalid-address page from this document.
             // It needs the full shell even if a prior document was cached.
             request.headers_mut().remove(header::IF_NONE_MATCH);
@@ -382,7 +390,7 @@ async fn static_file(State(state): State<Arc<Runtime>>, request: Request<Body>) 
             Ok(value) => value.map(Body::new),
             Err(_) => return not_found().await,
         };
-        if missing_chat_page && result.status().is_success() {
+        if missing_page && result.status().is_success() {
             *result.status_mut() = StatusCode::NOT_FOUND;
         }
     }
@@ -398,7 +406,7 @@ async fn static_file(State(state): State<Arc<Runtime>>, request: Request<Body>) 
         header::X_FRAME_OPTIONS,
         header::HeaderValue::from_static("DENY"),
     );
-    if spa || missing_chat_page {
+    if spa || missing_page {
         result.headers_mut().insert(
             header::CACHE_CONTROL,
             header::HeaderValue::from_static("no-store"),

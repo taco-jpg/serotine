@@ -47,7 +47,7 @@ export function MessageMeta({ message, mine, self, group, shown, time }: {
       {message.delivery === "pending" ? <ClockSmall /> : <Ticks double={message.delivery !== "sent"} />}
       <span className="sr-only">{STATUS[message.delivery]}</span>
     </span>}
-    {mine && self && <span className="sr-only">Saved</span>}
+    {mine && self && message.delivery !== "failed" && <span className="sr-only">Saved</span>}
   </>
   if (!shown) return <span className="sr-only">{parts}</span>
   return <span className="bubble-meta" data-inline-end="" data-pinned={pinned || undefined} data-tracked={tracked || undefined} data-text={edited ? `edited ${time.time}` : time.time}><span>{parts}</span></span>

@@ -43,12 +43,15 @@ function DropdownMenuContent({
   return (
     <>
     {/* Takes the click that closes the menu, so it never also lands on what is underneath. */}
-    <DropdownMenuPrimitive.Portal><div aria-hidden="true" className="pointer-events-auto fixed inset-0 z-50" /></DropdownMenuPrimitive.Portal>
+    <DropdownMenuPrimitive.Portal><div aria-hidden="true" className="pointer-events-auto fixed inset-0 z-50" onMouseDown={event => event.preventDefault()} /></DropdownMenuPrimitive.Portal>
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         onCloseAutoFocus={event => {
           onCloseAutoFocus?.(event)
+          // Whatever the chosen item put the focus in, such as a search field, keeps it.
+          const now = document.activeElement
+          if (now?.matches("input, textarea") && event.target instanceof HTMLElement && !event.target.contains(now)) event.preventDefault()
           // Closing with a click elsewhere leaves the focus nowhere; give it back to the button.
           const trigger = event.target instanceof HTMLElement && document.getElementById(event.target.getAttribute('aria-labelledby') ?? '')
           if (!event.defaultPrevented && trigger && document.activeElement === document.body) trigger.focus({ preventScroll: true })

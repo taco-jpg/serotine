@@ -1,5 +1,6 @@
 "use client"
 
+import { editableMentions } from "@/lib/mention-display"
 import { useEffect, useRef, useState } from "react"
 import { CheckSmall, Loader2, LogOut, Plus, UserMinus, X } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
@@ -89,8 +90,9 @@ export function PollCard({ question, options, votes, myPub, disabled, onVote }: 
   </div>
 }
 
-export function EditMessageDialog({ message, onClose, onSave }: {
-  message: { id: string; content: string } | null
+export function EditMessageDialog({ message, displayName, onClose, onSave }: {
+  message: { id: string; content: string; mentions?: string[] } | null
+  displayName: (pub: string) => string
   onClose: () => void
   onSave: (id: string, content: string) => Promise<void>
 }) {
@@ -98,13 +100,20 @@ export function EditMessageDialog({ message, onClose, onSave }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const input = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => { setContent(message?.content || ""); setError("") }, [message])
+  const original = useRef({ text: "", restore: (text: string) => text })
+  // Names are read once: one that changes while somebody writes must not replace their text.
+  const nameOf = useRef(displayName)
+  nameOf.current = displayName
+  useEffect(() => {
+    original.current = editableMentions(message?.content || "", message?.mentions, pub => nameOf.current(pub))
+    setContent(original.current.text); setError("")
+  }, [message])
   return <Dialog open={!!message} onOpenChange={open => { if (!open && !busy) onClose() }}><DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Edit message</DialogTitle><DialogDescription>The message will show an edited label for everyone in this conversation.</DialogDescription></DialogHeader><form className="stack" onSubmit={async event => {
     event.preventDefault()
     if (!message || busy || !content.trim()) return
     setBusy(true); setError("")
-    try { await onSave(message.id, content); onClose() } catch (cause) { setError(errorText(cause)) } finally { setBusy(false) }
-  }}><Textarea ref={input} aria-label="Edited message" rows={5} maxLength={MAX_MESSAGE_LENGTH} disabled={busy} value={content} onChange={event => setContent(event.target.value)} /><div className="-my-2 -ml-2.5 flex flex-wrap gap-1"><MessageFormattingTools key={message?.id || "closed"} content={content} inputRef={input} disabled={busy || !message} onInsert={result => setContent(result.content)} /></div><MessageFormattingPreview content={content} />{error && <p role="alert">{error}</p>}<DialogFooter><Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || !content.trim() || content === message?.content}>{busy && <Loader2 className="size-4 animate-spin" />}Save changes</Button></DialogFooter></form></DialogContent></Dialog>
+    try { await onSave(message.id, original.current.restore(content).trim()); onClose() } catch (cause) { setError(errorText(cause)) } finally { setBusy(false) }
+  }}><Textarea ref={input} aria-label="Edited message" rows={5} maxLength={MAX_MESSAGE_LENGTH} disabled={busy} value={content} onChange={event => setContent(event.target.value)} /><div className="-my-2 -ml-2.5 flex flex-wrap gap-1"><MessageFormattingTools key={message?.id || "closed"} content={content} inputRef={input} disabled={busy || !message} onInsert={result => setContent(result.content)} /></div><MessageFormattingPreview content={content} />{error && <p role="alert">{error}</p>}<DialogFooter><Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || !content.trim() || content.trim() === original.current.text.trim()}>{busy && <Loader2 className="size-4 animate-spin" />}Save changes</Button></DialogFooter></form></DialogContent></Dialog>
 }
 
 export interface MemberLabel { pub: string; label: string }

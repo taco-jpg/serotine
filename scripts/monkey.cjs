@@ -124,7 +124,7 @@ async function openWorld({ origin, seed = 1, phone = false, dark = false, start 
     if (ms > 100) report("slow", `${label}: ${ms} ms to show the result`, { ...worst, blocked: seen.blocked })
     else if (seen.blocked.some(value => value > 100)) report("blocked", `${label}: page busy for ${Math.max(...seen.blocked)} ms`, { blocked: seen.blocked })
     if (seen.wide > 2) report("overflow", `${label}: page is ${seen.wide}px too wide at ${page.viewportSize().width}px`)
-    if (seen.text < 3) report("blank", `${label}: nothing on screen`)
+    if (seen.text < 3 && page.url().startsWith("http")) report("blank", `${label}: nothing on screen`)
     if (seen.broken) report("error-screen", label)
     return { label, failed, ms, work: worst?.work, blocked: seen.blocked }
   }
@@ -156,6 +156,9 @@ async function wander(world, { steps = 150, persona = "any", focus, start = "/ch
       if (!hit || !(node.contains(hit) || hit.contains(node) || hit.closest("label")?.contains(node))) return null
       return { index, x, y, small: Math.min(box.width, box.height) < 20, text: /^(input|textarea)$/i.test(node.tagName) && !/^(checkbox|radio|range|color|file|button|submit)$/.test(node.type) || node.isContentEditable, label: `${node.getAttribute("role") || node.tagName.toLowerCase()} "${(node.getAttribute("aria-label") || node.innerText || node.placeholder || node.title || node.id || "").trim().replace(/\s+/g, " ").slice(0, 50)}"` }
     }).filter(Boolean), CONTROLS).catch(() => [])
+    // A menu or dialog takes the page's pointer while it is open and must give it back.
+    const locked = () => page.evaluate(() => getComputedStyle(document.body).pointerEvents === "none" && ![...document.querySelectorAll("[role=dialog], [role=alertdialog], [role=menu], [role=listbox]")].some(node => node.getClientRects().length)).catch(() => false)
+    if (await locked()) { await page.waitForTimeout(700); if (await locked()) { report("locked", "Nothing is open, yet the page takes no presses"); await page.goto(origin + start); continue } }
     if (!points.length) { report("nothing-to-click", `No usable control at ${page.url().replace(origin, "").slice(0, 60)}`); await timed("press Escape", () => page.keyboard.press("Escape")); if (step % 5 === 4) await page.goto(origin + start); continue }
     // Prefer what has been tried least, so every control gets its turn.
     points.sort((a, b) => (used.get(a.label) || 0) - (used.get(b.label) || 0))
@@ -196,7 +199,7 @@ if (require.main === module) void (async () => {
     for (const finding of world.findings) { const key = `${finding.kind}: ${finding.detail}`; if (!groups.has(key)) groups.set(key, { ...finding, count: 0 }); groups.get(key).count++ }
     for (const { kind, detail, count, after, work, wait, blocked } of groups.values()) console.log(`\n[${kind}]${count > 1 ? ` ×${count}` : ""} ${detail}${work === undefined ? "" : ` (work ${work}, waiting ${wait}, busy ${blocked})`}\n   after: ${after.slice(0, -1).join(" → ")}`)
     console.log(`\nseed ${options.seed}: ${times.length} actions, median ${times[times.length >> 1]} ms, 95th ${times[Math.floor(times.length * .95)]} ms, slowest ${times.at(-1)} ms, ${groups.size} kinds of finding`)
-    const serious = [...groups.values()].filter(item => ["exception", "frozen", "blank", "error-screen", "http"].includes(item.kind))
+    const serious = [...groups.values()].filter(item => ["exception", "frozen", "blank", "error-screen", "http", "locked"].includes(item.kind))
     if (serious.length) process.exitCode = 1
   } finally { await world.close() }
 })().catch(error => { console.error(error); process.exitCode = 1 })

@@ -1,10 +1,11 @@
 //! Opt-in device directory and one-use keys. Both adapters use the same SQL.
-//! Relay signatures authorize changes. Clients also require ML-DSA signatures.
+//! Clients, witnesses and the relay each verify both directory signatures.
 use crate::{
     Context, Error, Result, auth,
     protocol::{self, RequestProof, exact, n, s},
     storage::{Query, execute, first, rows},
 };
+use ml_dsa::{EncodedVerifyingKey, MlDsa87, Signature, Verifier, VerifyingKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -23,9 +24,25 @@ fn conflict() -> Error {
 fn digest(bytes: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(bytes))
 }
-fn signed(data: &Value, owner: &str, fields: Value) -> bool {
-    protocol::decode_base64(s(data, "pqSignature"), 4627).is_some()
-        && protocol::verify_signature(&protocol::js_json(&fields), s(data, "signature"), owner)
+async fn verification_key(ctx: &Context<'_>, owner: &str) -> Result<VerifyingKey<MlDsa87>> {
+    let record = first(
+        ctx.db,
+        "SELECT verification FROM PeerEncryptionKey WHERE address=?",
+        vec![json!(owner)],
+    )
+    .await?
+    .ok_or_else(invalid)?;
+    let raw = protocol::decode_base64(s(&record, "verification"), 2592).ok_or_else(invalid)?;
+    let encoded =
+        EncodedVerifyingKey::<MlDsa87>::try_from(raw.as_slice()).map_err(|_| invalid())?;
+    Ok(VerifyingKey::decode(&encoded))
+}
+fn signed(verifier: &VerifyingKey<MlDsa87>, data: &Value, owner: &str, fields: Value) -> bool {
+    let text = protocol::js_json(&fields);
+    protocol::verify_signature(&text, s(data, "signature"), owner)
+        && protocol::decode_base64(s(data, "pqSignature"), 4627)
+            .and_then(|raw| Signature::<MlDsa87>::try_from(raw.as_slice()).ok())
+            .is_some_and(|signature| verifier.verify(text.as_bytes(), &signature).is_ok())
 }
 fn binding(owner: &str, device: &str) -> Vec<Value> {
     vec![json!(owner), json!(device), json!(owner), json!(device)]
@@ -80,7 +97,12 @@ async fn change(ctx: &Context<'_>, owner: &str, d: &Value) -> Result<Value> {
         device,
         identity
     ]);
-    if !signed(d, owner, fields.clone()) {
+    if !signed(
+        &verification_key(ctx, owner).await?,
+        d,
+        owner,
+        fields.clone(),
+    ) {
         return Err(invalid());
     }
     let head = digest(protocol::js_json(&fields));
@@ -113,6 +135,7 @@ async fn publish(ctx: &Context<'_>, owner: &str, device: &str, d: &Value) -> Res
     if !exact(d, &["device", "keys"], &[]) {
         return Err(invalid());
     }
+    let verifier = verification_key(ctx, owner).await?;
     let mut batch = vec![Query::new(
         "DELETE FROM V5Prekey WHERE expires<=?",
         vec![json!(ctx.now)],
@@ -128,6 +151,7 @@ async fn publish(ctx: &Context<'_>, owner: &str, device: &str, d: &Value) -> Res
             || expires > ctx.now + 7 * 86_400_000 + 60_000
             || protocol::decode_base64(bundle, 1763).is_none()
             || !signed(
+                &verifier,
                 key,
                 owner,
                 json!(["Serotine-V5-Prekey", owner, device, id, expires, bundle]),
@@ -141,7 +165,29 @@ async fn publish(ctx: &Context<'_>, owner: &str, device: &str, d: &Value) -> Res
             AND NOT EXISTS (SELECT 1 FROM V5Change WHERE owner=?1 AND device=?2 AND op='revoke')",
             vec![json!(owner),json!(device),json!(id),json!(expires),json!(key.to_string())]));
     }
-    ctx.db.batch(batch).await?;
+    let writes = ctx.db.batch(batch).await?;
+    if writes.len() != keys.len() + 1 {
+        return Err(conflict());
+    }
+    // A retry can arrive after a claim. It must leave the old claimed flag
+    // intact. A full queue or different entry under the same id is a conflict.
+    for (key, result) in keys.iter().zip(writes.iter().skip(1)) {
+        if result.changes == 1 {
+            continue;
+        }
+        let prior = first(
+            ctx.db,
+            "SELECT entry FROM V5Prekey WHERE owner=? AND device=? AND id=?",
+            vec![json!(owner), json!(device), key["id"].clone()],
+        )
+        .await?;
+        if prior
+            .as_ref()
+            .is_none_or(|row| s(row, "entry") != key.to_string())
+        {
+            return Err(conflict());
+        }
+    }
     Ok(json!({"success":true}))
 }
 pub async fn handle(

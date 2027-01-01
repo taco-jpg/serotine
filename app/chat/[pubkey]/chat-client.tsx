@@ -33,6 +33,7 @@ import { ToolMenu } from "@/components/chat/tool-menu"
 import { RichMessage } from "@/components/chat/rich-message"
 import { MessageRow } from "@/components/chat/message-row"
 import { growField } from "@/lib/field-height"
+import { inRun, messageHeights } from "@/lib/message-height"
 import { MessageFormattingPreview, MessageFormattingTools } from "@/components/chat/message-formatting"
 import type { FormattedInsertion } from "@/lib/composer-formatting"
 import { attachmentFileLimit, sendAttachment, stageAttachment, publishAttachment } from "@/lib/attachments"
@@ -126,6 +127,10 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const displayName = useCallback((pub: string) => pub === myPub ? nickname || "You" : contactNames.get(pub) || messaging.getProfile(pub).displayName || shortAddress(pub), [myPub, nickname, contactNames, messaging])
   const displaySummary = (message: MessageRecord) => formatMentionText(messageSummary(message), message.private ? [] : message.mentions || [], displayName)
   const messages = useMemo(() => messaging.messages.filter(message => message.conversationId === conversationId), [messaging.messages, conversationId])
+  // Only the first list shown needs guesses; from then on the real heights are known.
+  const firstHeights = useRef<{ of: string; heights: number[] }>(undefined)
+  if (messages.length && firstHeights.current?.of !== `${myPub}:${conversationId}`) firstHeights.current = { of: `${myPub}:${conversationId}`, heights: messageHeights(messages, { width: window.innerWidth, group: isGroup, owner: myPub }) }
+  const heights = firstHeights.current?.heights
   const byId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
   const today = useToday()
   const pinned = useMemo(() => messages.filter(message => message.pinned && !message.private), [messages])
@@ -632,7 +637,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
     <div className="thread-scroll">
     {status !== "online" && !error && <div role="status" className="thread-pill" data-status={status}><span>{status === "connecting" ? <Loader2 className="animate-spin" /> : <i aria-hidden="true" />}{statusLabel}</span></div>}
-    <Virtuoso key={`${myPub}:${conversationId}`} ref={messagesList} data={messages} context={listContext} components={listComponents} computeItemKey={(_, message) => message.id} role="region" aria-label="Conversation messages" tabIndex={0} className="thread-list" style={{ minHeight: 0 }} alignToBottom defaultItemHeight={48} initialTopMostItemIndex={messages.length ? lastItem : undefined} followOutput={followOutput} increaseViewportBy={listOverscan} rangeChanged={range => { visibleRange.current = range }} totalListHeightChanged={() => { if (pinnedToEnd.current && scroller) scroller.scrollTop = scroller.scrollHeight }} atBottomThreshold={120} atBottomStateChange={atBottom => { const wasNearBottom = nearBottom.current; nearBottom.current = atBottom; setAwayFromBottom(!atBottom); if (atBottom) { setUnseen(0); if (!wasNearBottom) acknowledgeVisible() } }} scrollerRef={node => { const element = node instanceof HTMLElement ? node : null; messagesViewport.current = element as HTMLDivElement | null; if (element) { element.style.overflowX = "hidden"; element.style.overflowAnchor = "none" } setScroller(element) }} itemContent={(index, message) => <MessageRow shows={[
+    <Virtuoso key={`${myPub}:${conversationId}`} ref={messagesList} data={messages} context={listContext} components={listComponents} computeItemKey={(_, message) => message.id} role="region" aria-label="Conversation messages" tabIndex={0} className="thread-list" style={{ minHeight: 0 }} alignToBottom heightEstimates={heights} initialTopMostItemIndex={messages.length ? lastItem : undefined} followOutput={followOutput} increaseViewportBy={listOverscan} rangeChanged={range => { visibleRange.current = range }} totalListHeightChanged={() => { if (pinnedToEnd.current && scroller) scroller.scrollTop = scroller.scrollHeight }} atBottomThreshold={120} atBottomStateChange={atBottom => { const wasNearBottom = nearBottom.current; nearBottom.current = atBottom; setAwayFromBottom(!atBottom); if (atBottom) { setUnseen(0); if (!wasNearBottom) acknowledgeVisible() } }} scrollerRef={node => { const element = node instanceof HTMLElement ? node : null; messagesViewport.current = element as HTMLDivElement | null; if (element) { element.style.overflowX = "hidden"; element.style.overflowAnchor = "none" } setScroller(element) }} itemContent={(index, message) => <MessageRow shows={[
           message, messages[index - 1], messages[index + 1], message.replyTo && byId.get(message.replyTo), messaging, identity, myPub, displayName, today, privateMode, directOnly, isSelf, isGroup,
           usable, ready, sending, deleting, actionBusy, searchTerm, activeMatch === message.id || highlightedId === message.id, copiedMessage === message.id, retrying === message.id,
           selectedMessages?.includes(message.id), selectedMessages && selectedMessages.length >= MAX_SHARED_MESSAGES, message.delivery === "failed" && (deliveryError || sendError),
@@ -641,11 +646,6 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
           const time = messageTime(message.timestamp)
           const previousDay = index ? messageTime(messages[index - 1].timestamp).dayKey : ""
           const quoted = !message.private && message.replyTo ? byId.get(message.replyTo) : undefined
-          const inRun = (first: MessageRecord | undefined, second: MessageRecord | undefined) => !!first && !!second
-            && first.senderPubKey === second.senderPubKey && !first.private && !second.private
-            && !second.replyTo && first.delivery !== "failed" && second.delivery !== "failed"
-            && second.timestamp >= first.timestamp && second.timestamp - first.timestamp < 5 * 60_000
-            && messageTime(first.timestamp).dayKey === messageTime(second.timestamp).dayKey
           const continuesRun = inRun(messages[index - 1], message)
           const next = messages[index + 1]
           const continuesNext = inRun(message, next)

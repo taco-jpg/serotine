@@ -18,7 +18,9 @@ import { tileColor } from "@/components/profile/profile-card"
 import { CommunityAvatar } from "@/components/ui/avatars"
 import { IdentityIcon } from "@/components/ui/identity-icon"
 import { EditMessageDialog, PollCard, PollCreator } from "@/components/chat/conversation-controls"
+import { MessageRow } from "@/components/chat/message-row"
 import { RichMessage } from "@/components/chat/rich-message"
+import { growField } from "@/lib/field-height"
 import { MessageFormattingPreview, MessageFormattingTools } from "@/components/chat/message-formatting"
 import type { FormattedInsertion } from "@/lib/composer-formatting"
 import { Button } from "@/components/ui/button"
@@ -124,7 +126,7 @@ function CommunityTextConversation({ api, community, channel, notices, listOpen,
   const moderator = isCommunityModerator(community, myPub)
   const messages = useMemo(() => api.model.messages.filter(message => message.conversationId === community.id && message.channelId === channel.id), [api.model.messages, community.id, channel.id])
   const byId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
-  useToday() // Renders again at midnight, so Today and Yesterday stay true.
+  const today = useToday() // Renders again at midnight, so Today and Yesterday stay true.
   const [openedWith] = useState(() => new Set(messages.map(message => message.id)))
   const pinned = useMemo(() => messages.filter(message => message.pinned && !message.hidden), [messages])
   const files = useMemo(() => messages.filter(message => message.attachment && !message.hidden), [messages])
@@ -255,7 +257,7 @@ function CommunityTextConversation({ api, community, channel, notices, listOpen,
     node.addEventListener("beforeinput", beforeInput)
     return () => node.removeEventListener("beforeinput", beforeInput)
   }, [canPost])
-  useEffect(() => { const node = input.current; if (node) { node.style.height = "auto"; node.style.height = Math.min(node.scrollHeight, 176) + "px" } }, [content])
+  useEffect(() => growField(input.current), [content])
   useEffect(() => {
     if (replyTo && (!byId.has(replyTo) || byId.get(replyTo)?.hidden)) setReplyTo(undefined)
     if (editing && (!byId.has(editing.id) || byId.get(editing.id)?.hidden)) setEditing(null)
@@ -425,7 +427,11 @@ function CommunityTextConversation({ api, community, channel, notices, listOpen,
           {!messages.length && <h3 className="sr-only">No messages in #{channel.name} yet.</h3>}
           <p>Messages are visible to community members. Your history starts when you join.</p>
         </div></div>
-        {messages.map((message, index) => {
+        {messages.map((message, index) => <MessageRow key={message.id} shows={[
+          message, messages[index - 1], messages[index + 1], message.replyTo && byId.get(message.replyTo), api, community, myPub, displayName, today, usable, canPost, moderator,
+          sending, deleting, actionBusy, query.trim(), activeMatch === message.id || highlightedId === message.id, retrying === message.id,
+          selectedMessages?.includes(message.id), selectedMessages && selectedMessages.length >= MAX_SHARED_MESSAGES,
+        ]}>{() => {
           const mine = message.senderPubKey === myPub, previous = messages[index - 1], next = messages[index + 1], time = messageTime(message.timestamp)
           const continuation = inRun(previous, message), joinedNext = inRun(message, next)
           const showMetadata = !joinedNext || !!message.editedAt || message.pinned || message.delivery === "pending" || message.delivery !== next?.delivery
@@ -435,7 +441,7 @@ function CommunityTextConversation({ api, community, channel, notices, listOpen,
           // Channels share no reads and no deliveries, so a sent message never claims more than that.
           const shownAs = { ...message, delivery: message.delivery === "delivered" || message.delivery === "read" ? "sent" as const : message.delivery, ...(message.hidden ? { pinned: false, editedAt: undefined } : {}) }
           const meta = <MessageMeta message={shownAs} mine={mine} self={false} group shown={!!showMetadata} time={time} />
-          return <div key={message.id} id={`community-message-${message.id}`} ref={node => { if (node) messageNodes.current.set(message.id, node); else messageNodes.current.delete(message.id) }} data-message-run={continuation ? "continuation" : "start"} data-mine={mine || undefined} data-last={index === messages.length - 1 || undefined} className="message">
+          return <div id={`community-message-${message.id}`} ref={node => { if (node) messageNodes.current.set(message.id, node); else messageNodes.current.delete(message.id) }} data-message-run={continuation ? "continuation" : "start"} data-mine={mine || undefined} data-last={index === messages.length - 1 || undefined} className="message">
             {(!previous || messageTime(previous.timestamp).dayKey !== time.dayKey) && <p className="message-day">{dayLabel(message.timestamp)}</p>}
             <div className={`message-line ${openedWith.has(message.id) ? "" : `message-enter ${mine ? "origin-bottom-right" : "origin-bottom-left"}`}`}>
               {selectedMessages !== null && canShareMessage(message) && <label className="message-check"><input type="checkbox" aria-label={`Select message ${message.id}`} checked={selectedMessages.includes(message.id)} disabled={!selectedMessages.includes(message.id) && selectedMessages.length >= MAX_SHARED_MESSAGES} onChange={() => setSelectedMessages(current => toggleSharedSelection(current || [], message.id))} /></label>}
@@ -471,7 +477,7 @@ function CommunityTextConversation({ api, community, channel, notices, listOpen,
             {mine && message.delivery === "failed" && <button type="button" disabled={sending} title={message.error} className="message-retry" onClick={() => void retryMessages([message])}><RotateCw className={retrying === message.id ? "animate-spin" : ""} />{retrying === message.id ? "Retrying" : "Failed · Retry"}</button>}
             {message.error && <p className="message-error">{message.error}</p>}
           </div>
-        })}
+        }}</MessageRow>)}
       </div></div>
       {(awayFromBottom || unseen > 0) && <button type="button" className="thread-jump" title="Jump to latest" onClick={jumpToLatest}><ArrowDown />{unseen > 0 && <span aria-hidden="true" className="count-badge">{unseen > 99 ? "99+" : unseen}</span>}<span className="sr-only" aria-live="polite">{unseen ? `${unseen} new message${unseen === 1 ? "" : "s"}` : "Jump to latest"}</span></button>}
     </div>

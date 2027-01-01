@@ -70,6 +70,13 @@ const result = await build({
   loader: { ".wasm": "binary", ".module.css": "local-css", ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".svg": "file" },
   external: ["/fonts/*", "/giphy/*"],
   plugins: [{
+    // Dialogs import this package directly; only the wrapper itself gets the original.
+    name: "serotine-remove-scroll",
+    setup(builder) {
+      const wrapper = path.join(root, "browser", "remove-scroll.tsx")
+      builder.onResolve({ filter: /^react-remove-scroll$/ }, args => args.importer === wrapper ? undefined : { path: wrapper })
+    },
+  }, {
     name: "serotine-tailwind",
     setup(builder) {
       builder.onLoad({ filter: /[/\\]app[/\\]globals\.css$/ }, async args => {

@@ -31,6 +31,8 @@ import { MessageActions, selectMessageText } from "@/components/chat/message-act
 import { bubbleKind, BubbleText, MessageMeta, refitText, ReplyQuote, SenderName } from "@/components/chat/message-parts"
 import { ToolMenu } from "@/components/chat/tool-menu"
 import { RichMessage } from "@/components/chat/rich-message"
+import { MessageRow } from "@/components/chat/message-row"
+import { growField } from "@/lib/field-height"
 import { MessageFormattingPreview, MessageFormattingTools } from "@/components/chat/message-formatting"
 import type { FormattedInsertion } from "@/lib/composer-formatting"
 import { attachmentFileLimit, sendAttachment, stageAttachment, publishAttachment } from "@/lib/attachments"
@@ -304,10 +306,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     if (editing && (!byId.has(editing.id) || byId.get(editing.id)?.private)) setEditing(null)
     if (deleteTarget && !byId.has(deleteTarget.id)) setDeleteTarget(null)
   }, [byId, replyTo, editing, deleteTarget])
-  useEffect(() => {
-    const node = input.current
-    if (node) { node.style.height = "auto"; node.style.height = Math.min(node.scrollHeight, 176) + "px" }
-  }, [content, ready])
+  useEffect(() => growField(input.current), [content, ready])
   const acknowledgeVisible = useCallback(() => {
     if (ready && !request && document.visibilityState === "visible" && document.hasFocus() && nearBottom.current && !window.location.hash) {
       void markRead(conversationId).catch(cause => setSendError(errorText(cause)))
@@ -591,7 +590,11 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
     <div className="thread-scroll">
     {status !== "online" && !error && <div role="status" className="thread-pill" data-status={status}><span>{status === "connecting" ? <Loader2 className="animate-spin" /> : <i aria-hidden="true" />}{statusLabel}</span></div>}
-    <Virtuoso key={`${myPub}:${conversationId}`} ref={messagesList} data={messages} context={listContext} components={listComponents} computeItemKey={(_, message) => message.id} role="region" aria-label="Conversation messages" tabIndex={0} className="thread-list" style={{ minHeight: 0 }} alignToBottom initialTopMostItemIndex={messages.length ? lastItem : undefined} followOutput={followOutput} increaseViewportBy={listOverscan} rangeChanged={range => { visibleRange.current = range }} totalListHeightChanged={() => { if (pinnedToEnd.current && scroller) scroller.scrollTop = scroller.scrollHeight }} atBottomThreshold={120} atBottomStateChange={atBottom => { const wasNearBottom = nearBottom.current; nearBottom.current = atBottom; setAwayFromBottom(!atBottom); if (atBottom) { setUnseen(0); if (!wasNearBottom) acknowledgeVisible() } }} scrollerRef={node => { const element = node instanceof HTMLElement ? node : null; messagesViewport.current = element as HTMLDivElement | null; if (element) { element.style.overflowX = "hidden"; element.style.overflowAnchor = "none" } setScroller(element) }} itemContent={(index, message) => {
+    <Virtuoso key={`${myPub}:${conversationId}`} ref={messagesList} data={messages} context={listContext} components={listComponents} computeItemKey={(_, message) => message.id} role="region" aria-label="Conversation messages" tabIndex={0} className="thread-list" style={{ minHeight: 0 }} alignToBottom initialTopMostItemIndex={messages.length ? lastItem : undefined} followOutput={followOutput} increaseViewportBy={listOverscan} rangeChanged={range => { visibleRange.current = range }} totalListHeightChanged={() => { if (pinnedToEnd.current && scroller) scroller.scrollTop = scroller.scrollHeight }} atBottomThreshold={120} atBottomStateChange={atBottom => { const wasNearBottom = nearBottom.current; nearBottom.current = atBottom; setAwayFromBottom(!atBottom); if (atBottom) { setUnseen(0); if (!wasNearBottom) acknowledgeVisible() } }} scrollerRef={node => { const element = node instanceof HTMLElement ? node : null; messagesViewport.current = element as HTMLDivElement | null; if (element) { element.style.overflowX = "hidden"; element.style.overflowAnchor = "none" } setScroller(element) }} itemContent={(index, message) => <MessageRow shows={[
+          message, messages[index - 1], messages[index + 1], message.replyTo && byId.get(message.replyTo), messaging, identity, myPub, displayName, today, privateMode, directOnly, isSelf, isGroup,
+          usable, ready, sending, deleting, actionBusy, searchTerm, activeMatch === message.id || highlightedId === message.id, copiedMessage === message.id, retrying === message.id,
+          selectedMessages?.includes(message.id), selectedMessages && selectedMessages.length >= MAX_SHARED_MESSAGES, message.delivery === "failed" && (deliveryError || sendError),
+        ]}>{() => {
           const mine = message.senderPubKey === myPub
           const time = messageTime(message.timestamp)
           const previousDay = index ? messageTime(messages[index - 1].timestamp).dayKey : ""
@@ -644,7 +647,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
             {mine && !isSelf && message.delivery === "failed" && <button type="button" disabled={sending || !ready} title={message.error} className="message-retry" onClick={() => void retryFailed([message])}><RotateCw className={retrying === message.id ? "animate-spin" : ""} />{retrying === message.id ? "Retrying" : "Failed · Retry"}</button>}
             {mine && message.delivery === "failed" && message.error && message.error !== deliveryError && message.error !== sendError && <p className="message-error">{message.error}</p>}
           </div>
-        }
+        }}</MessageRow>
     } />
     {(awayFromBottom || unseen > 0) && <button type="button" className="thread-jump" title="Jump to latest" onClick={jumpToLatest}><ArrowDown />{unseen > 0 && <span aria-hidden="true" className="count-badge">{unseen > 99 ? "99+" : unseen}</span>}<span className="sr-only" aria-live="polite">{unseen ? `${unseen} new message${unseen === 1 ? "" : "s"}` : "Jump to latest"}</span></button>}
     </div>

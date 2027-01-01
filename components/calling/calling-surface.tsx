@@ -3,24 +3,18 @@
 import Link from "next/link"
 import { ConnectionDetails } from "./connection-details"
 import { useEffect, useRef, useState } from "react"
-import { Camera, Expand, Loader2, Mic, MicOff, Phone, PhoneOff, RotateCw, Settings2, Shield, Video, VideoOff, Volume2, X } from "lucide-react"
+import { ChevronDown, Expand, Loader2, MicOff, Phone, PhoneOff, RotateCw, Settings2, Video, Volume2, X } from "@/components/ui/icons"
+import { CallControl, CallOptions, CameraControl, DeviceRow, durationLabel, EndControl, MicrophoneControl, SwitchCameraControl } from "./call-parts"
 import { useCalling } from "@/components/calling-provider"
 import { useMessaging } from "@/components/messaging-provider"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Label } from "@/components/ui/label"
+import { IdentityIcon } from "@/components/ui/identity-icon"
 import type { CallPhase } from "@/lib/call-types"
 import { CallRinger, type CallSoundStatus } from "@/lib/call-ringer"
 
-const labels: Record<CallPhase, string> = { idle: "Ready", preparing: "Preparing devices", preview: "Ready to connect", incoming: "Incoming call", ringing: "Calling · Waiting for answer", connecting: "Connecting", connected: "Connected", reconnecting: "Reconnecting", ended: "Call ended", declined: "Call declined", unanswered: "No answer", busy: "Busy", failed: "Call failed" }
+const labels: Record<CallPhase, string> = { idle: "Ready", preparing: "Preparing devices", preview: "Ready to connect", incoming: "Incoming call", ringing: "Calling…", connecting: "Connecting", connected: "Connected", reconnecting: "Reconnecting", ended: "Call ended", declined: "Call declined", unanswered: "No answer", busy: "Busy", failed: "Call failed" }
 const terminal = (phase: CallPhase) => ["idle", "ended", "declined", "unanswered", "busy", "failed"].includes(phase)
-
-function durationLabel(started: number | null, now: number) {
-  if (!started) return "0:00"
-  const seconds = Math.max(0, Math.floor((now - started) / 1000))
-  const minutes = Math.floor(seconds / 60)
-  return `${minutes}:${String(seconds % 60).padStart(2, "0")}`
-}
 
 function StreamVideo({ stream, label, mirror = false }: { stream: MediaStream | null; label: string; mirror?: boolean }) {
   const ref = useRef<HTMLVideoElement>(null)
@@ -31,42 +25,50 @@ function StreamVideo({ stream, label, mirror = false }: { stream: MediaStream | 
     if (stream) void node.play().catch(() => undefined)
     return () => { node.srcObject = null }
   }, [stream])
-  return <figure className="relative min-w-0 overflow-hidden rounded-md border border-border bg-muted">
-    <video ref={ref} autoPlay muted playsInline aria-label={label} className={`aspect-video w-full object-contain ${mirror ? "-scale-x-100" : ""}`} />
-    <figcaption className="border-t border-border bg-card px-3 py-2 text-xs text-muted-foreground">{label}</figcaption>
-  </figure>
+  return <video ref={ref} autoPlay muted playsInline aria-label={label} className={mirror ? "-scale-x-100" : undefined} />
 }
 
-function DeviceControls() {
+const editable = (phase: CallPhase) => ["preview", "connecting", "connected", "reconnecting"].includes(phase)
+
+function MediaControls() {
+  const { engine, snapshot, run } = useCalling()
+  if (!engine || !snapshot) return null
+  const disabled = !editable(snapshot.phase)
+  return <>
+    <MicrophoneControl state={snapshot} disabled={disabled} onToggle={() => engine.toggleMicrophone()} />
+    <CameraControl state={snapshot} disabled={disabled} onToggle={() => void run(() => engine.toggleCamera())} />
+    {snapshot.cameraEnabled && <SwitchCameraControl disabled={disabled} onSwitch={() => void run(() => engine.switchCamera())} />}
+  </>
+}
+
+function DeviceRows() {
   const { engine, snapshot, run } = useCalling()
   if (!engine || !snapshot) return null
   const microphones = snapshot.devices.filter(device => device.kind === "audioinput")
   const cameras = snapshot.devices.filter(device => device.kind === "videoinput")
-  const editable = ["preview", "connecting", "connected", "reconnecting"].includes(snapshot.phase)
-  return <div className="space-y-3">
-    <div className="flex flex-wrap gap-2">
-      <Button type="button" variant="outline" className="min-h-11" disabled={!editable} aria-label={snapshot.microphoneMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={snapshot.microphoneMuted} onClick={() => engine.toggleMicrophone()}>{snapshot.microphoneMuted ? <MicOff /> : <Mic />}{snapshot.microphoneMuted ? "Mic muted" : "Mic on"}</Button>
-      <Button type="button" variant="outline" className="min-h-11" disabled={!editable} aria-label={snapshot.cameraEnabled ? "Turn camera off" : "Turn camera on"} aria-pressed={snapshot.cameraEnabled} onClick={() => void run(() => engine.toggleCamera())}>{snapshot.cameraEnabled ? <Video /> : <VideoOff />}{snapshot.cameraEnabled ? "Camera on" : "Camera off"}</Button>
-      {snapshot.cameraEnabled && <Button type="button" variant="outline" className="min-h-11" disabled={!editable} onClick={() => void run(() => engine.switchCamera())}><Camera />Switch camera</Button>}
-    </div>
-    {microphones.length > 0 && <div className="space-y-1"><Label htmlFor="call-microphone">Microphone</Label><select id="call-microphone" value={snapshot.microphoneId} disabled={!editable} onChange={event => void run(() => engine.selectMicrophone(event.target.value))} className="min-h-11 w-full min-w-0 rounded-md border border-input bg-card px-3 text-sm"><option value="">System default</option>{microphones.map((device, index) => <option key={device.deviceId || index} value={device.deviceId}>{device.label || `Microphone ${index + 1}`}</option>)}</select></div>}
-    {cameras.length > 0 && snapshot.cameraEnabled && <div className="space-y-1"><Label htmlFor="call-camera">Camera</Label><select id="call-camera" value={snapshot.cameraId} disabled={!editable} onChange={event => void run(() => engine.selectCamera(event.target.value))} className="min-h-11 w-full min-w-0 rounded-md border border-input bg-card px-3 text-sm"><option value="">System default</option>{cameras.map((device, index) => <option key={device.deviceId || index} value={device.deviceId}>{device.label || `Camera ${index + 1}`}</option>)}</select></div>}
-  </div>
+  const disabled = !editable(snapshot.phase)
+  return <>
+    {microphones.length > 0 && <DeviceRow id="call-microphone" label="Microphone" fallback="Microphone" value={snapshot.microphoneId} devices={microphones} disabled={disabled} onSelect={id => void run(() => engine.selectMicrophone(id))} />}
+    {cameras.length > 0 && snapshot.cameraEnabled && <DeviceRow id="call-camera" label="Camera" fallback="Camera" value={snapshot.cameraId} devices={cameras} disabled={disabled} onSelect={id => void run(() => engine.selectCamera(id))} />}
+  </>
 }
 
 function CallSettingsDialog() {
   const { engine, snapshot, settingsOpen, setSettingsOpen, error } = useCalling()
   if (!engine || !snapshot) return null
   return <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto">
-      <DialogHeader><DialogTitle>Call privacy and notifications</DialogTitle><DialogDescription>These preferences apply to this identity on this browser.</DialogDescription></DialogHeader>
-      <label className="flex min-h-11 cursor-pointer items-start gap-3"><input type="checkbox" className="mt-1 size-5 shrink-0 accent-primary" checked={snapshot.settings.silenceIncoming} onChange={event => engine.updateSettings({ silenceIncoming: event.target.checked })} /><span><span className="block text-sm font-medium">Silence all incoming calls</span><span className="mt-1 block text-xs leading-5 text-muted-foreground">Messaging stays on. Muted and archived conversations also stay silent.</span></span></label>
-      <p className="border-t border-border pt-4 text-sm text-muted-foreground">Calls prefer a direct connection and use Cloudflare TURN when needed. Your network address may be visible to the other participants. Audio and video stay encrypted between your devices.</p>
-      <p className="text-sm text-muted-foreground">Cloudflare relays encrypted WebRTC packets when a direct route is unavailable. Audio and video never pass through Serotine’s signaling server.</p>
-      <div className="space-y-2 border-t border-border pt-4 text-xs leading-5 text-muted-foreground"><p>Both people need Serotine open and running. A closed or suspended browser may miss calls, and switching apps on a phone can interrupt them.</p><p>Serotine does not record calls. The other participant can still record externally. The signaling service can see connection timing and who is calling, but does not carry call audio or video.</p></div>
+    <DialogContent className="call-settings">
+      <DialogHeader><DialogTitle>Call privacy and notifications</DialogTitle><DialogDescription>For this identity in this browser.</DialogDescription></DialogHeader>
+      <label className="call-check"><span><span>Silence all incoming calls</span><span>Messages still arrive. Muted and archived chats are always silent.</span></span><input type="checkbox" className="size-5 accent-primary" checked={snapshot.settings.silenceIncoming} onChange={event => engine.updateSettings({ silenceIncoming: event.target.checked })} /></label>
+      <dl className="call-facts">
+        <div><dt>Encryption</dt><dd>Audio and video are encrypted between your devices and never pass through Serotine’s signaling server. The signaling service can see who is calling and when.</dd></div>
+        <div><dt>Your network address</dt><dd>Calls connect directly when they can, so the other participants may see your network address. When a direct route is not available, Cloudflare TURN relays the encrypted packets.</dd></div>
+        <div><dt>Recording</dt><dd>Serotine does not record calls. Another participant can still record on their own device.</dd></div>
+        <div><dt>Staying reachable</dt><dd>Both people need Serotine open and running. A closed or suspended browser may miss calls, and switching apps on a phone can interrupt them.</dd></div>
+      </dl>
       <ConnectionDetails connection={snapshot.connection} />
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <DialogFooter><Button type="button" className="min-h-11" onClick={() => setSettingsOpen(false)}>Done</Button></DialogFooter>
+      {error && <p role="alert" className="call-note text-destructive">{error}</p>}
+      <DialogFooter><Button type="button" className="min-h-11 sm:min-w-28" onClick={() => setSettingsOpen(false)}>Done</Button></DialogFooter>
     </DialogContent>
   </Dialog>
 }
@@ -77,6 +79,8 @@ export function CallingSurface() {
   const peerLabel = profiles.contacts.find(contact => contact.pub === snapshot?.peer)?.alias || profiles.getProfile(snapshot?.peer || "").displayName || snapshot?.peerLabel || "Contact"
   const error = roomSnapshot && roomSnapshot.phase !== "idle" ? null : sharedError
   const [expanded, setExpanded] = useState(false)
+  const [options, setOptions] = useState(false)
+  const wasActive = useRef(false)
   const [now, setNow] = useState(0)
   const [audioBlocked, setAudioBlocked] = useState(false)
   const [soundStatus, setSoundStatus] = useState<CallSoundStatus>("blocked")
@@ -120,77 +124,98 @@ export function CallingSurface() {
     return () => { node.srcObject = null }
   }, [snapshot?.remoteStream])
   useEffect(() => { if (!snapshot || terminal(snapshot.phase)) setExpanded(false) }, [snapshot?.phase])
+  useEffect(() => { if (!expanded) setOptions(false) }, [expanded])
+  // A video call opens on its picture once. After that it stays wherever it was put.
+  const running = !!snapshot && ["connecting", "connected", "reconnecting"].includes(snapshot.phase)
+  const opensWithVideo = running && snapshot.mode === "video" && snapshot.cameraEnabled
+  useEffect(() => {
+    if (opensWithVideo && !wasActive.current) setExpanded(true)
+    wasActive.current = running
+  }, [running, opensWithVideo])
   if (!engine || !snapshot) return null
   const hasCall = snapshot.phase !== "idle"
   const finished = terminal(snapshot.phase)
   const preflight = ["preparing", "preview"].includes(snapshot.phase)
-  const active = ["connecting", "connected", "reconnecting"].includes(snapshot.phase)
+  const incoming = snapshot.phase === "incoming"
+  const active = running
+  const live = snapshot.remoteCameraEnabled || snapshot.cameraEnabled
   const duration = durationLabel(snapshot.connectedAt, now)
-  const busy = snapshot.phase === "preparing"
+  const problem = error || snapshot.error
   const retry = () => { if (snapshot.peer) void run(() => engine.prepareOutgoing(snapshot.peer!, snapshot.mode)) }
+  const playAudio = () => { void audio.current?.play().then(() => setAudioBlocked(false)).catch(() => setAudioBlocked(true)) }
+  const face = (size: number) => <IdentityIcon pubKey={snapshot.peer || ""} name={peerLabel} size={size} />
+  const end = () => void run(() => engine.end())
+  const notes = <>
+    {problem && <p role="alert" className="call-note text-destructive">{problem}</p>}
+    {snapshot.notice && <p role="status" className="call-note">{snapshot.notice}</p>}
+    {audioBlocked && <div className="call-note"><span>Your browser paused the sound.</span><Button type="button" variant="secondary" size="sm" className="rounded-full" onClick={playAudio}><Volume2 />Play call audio</Button></div>}
+  </>
 
   return <>
     <audio ref={audio} autoPlay aria-label="Remote call audio" />
-    {(hasCall || error) && <section aria-label="Current call" className="border-b border-border bg-card px-2 py-1.5 text-card-foreground shadow-sm sm:px-4">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-3 gap-y-1">
-        {hasCall && <div className="min-w-0 flex-1 basis-36">
-          <p className="flex min-w-0 items-center gap-2 text-sm font-medium">{snapshot.mode === "video" ? <Video className="size-4 shrink-0" /> : <Phone className="size-4 shrink-0" />}<Link className="truncate hover:underline" href={`/chat/${snapshot.peer}`}>{peerLabel}</Link></p>
-          <p role="status" aria-live={snapshot.phase === "incoming" ? "assertive" : "polite"} className="text-xs text-muted-foreground">{labels[snapshot.phase]}{snapshot.phase === "incoming" ? ` · ${snapshot.mode === "video" ? "Video" : "Voice"}` : snapshot.connectedAt ? ` · ${duration}` : ""}</p>
-        </div>}
-        <div className="flex max-w-full flex-wrap items-center gap-1">
-          {snapshot.phase === "incoming" && <>
-            <Button type="button" variant="outline" className="min-h-11" onClick={() => void run(() => engine.decline())}><PhoneOff />Decline</Button>
-            <Button type="button" className="min-h-11" onClick={() => void run(() => engine.prepareIncoming("audio"))}><Phone />{snapshot.mode === "video" ? "Answer audio" : "Answer"}</Button>
-            {snapshot.mode === "video" && <Button type="button" className="min-h-11" onClick={() => void run(() => engine.prepareIncoming("video"))}><Video />Answer video</Button>}
+    {((hasCall && !preflight) || (error && !preflight)) && <section aria-label="Current call" className="call-bar" data-incoming={incoming || undefined} data-video={snapshot.mode === "video" || undefined}>
+      <div className="call-line">
+        {hasCall ? <div className="call-who">
+          {face(incoming ? 48 : 36)}
+          <div>
+            <Link className="call-name" href={`/chat/${snapshot.peer}`}>{peerLabel}</Link>
+            <p role="status" aria-live={incoming ? "assertive" : "polite"}>{incoming ? `Incoming ${snapshot.mode === "video" ? "video" : "voice"} call` : <><span data-state={snapshot.phase}>{labels[snapshot.phase]}</span>{snapshot.connectedAt ? <><i> · </i>{duration}</> : null}</>}</p>
+          </div>
+        </div> : <div className="call-who"><div><p>Calling</p></div></div>}
+        <div className="call-actions">
+          {incoming && <>
+            <CallControl label="Decline" tone="end" onClick={() => void run(() => engine.decline())}><PhoneOff /></CallControl>
+            <CallControl label={snapshot.mode === "video" ? "Answer audio" : "Answer"} tone={snapshot.mode === "video" ? undefined : "answer"} onClick={() => void run(() => engine.prepareIncoming("audio"))}><Phone /></CallControl>
+            {snapshot.mode === "video" && <CallControl label="Answer video" tone="answer" onClick={() => void run(() => engine.prepareIncoming("video"))}><Video /></CallControl>}
           </>}
           {active && <>
-            <Button type="button" variant="outline" className="min-h-11 px-2 text-xs" aria-label={snapshot.microphoneMuted ? "Unmute microphone" : "Mute microphone"} aria-pressed={snapshot.microphoneMuted} onClick={() => engine.toggleMicrophone()}>{snapshot.microphoneMuted ? <MicOff /> : <Mic />}{snapshot.microphoneMuted ? "Mic muted" : "Mic on"}</Button>
-            <Button type="button" variant="outline" className="min-h-11 px-2 text-xs" aria-label={snapshot.cameraEnabled ? "Turn camera off" : "Turn camera on"} aria-pressed={snapshot.cameraEnabled} onClick={() => void run(() => engine.toggleCamera())}>{snapshot.cameraEnabled ? <Video /> : <VideoOff />}{snapshot.cameraEnabled ? "Camera on" : "Camera off"}</Button>
-            <Button type="button" variant="ghost" size="icon" className="size-11" aria-label="Expand call and device settings" title="Expand call and device settings" onClick={() => setExpanded(true)}><Expand /></Button>
+            <MicrophoneControl state={snapshot} onToggle={() => engine.toggleMicrophone()} />
+            <CameraControl state={snapshot} onToggle={() => void run(() => engine.toggleCamera())} />
+            <CallControl label="Expand call and device settings" onClick={() => setExpanded(true)}><Expand /></CallControl>
           </>}
-          {hasCall && !finished && snapshot.phase !== "incoming" && <Button type="button" variant="destructive" className="min-h-11" aria-label={active ? "End call" : "Cancel call"} onClick={() => void run(() => engine.end())}><PhoneOff />{active ? "End" : "Cancel"}</Button>}
-          {finished && hasCall && snapshot.peer && <Button type="button" variant="outline" className="min-h-11" onClick={retry}><RotateCw />Call again</Button>}
-          {hasCall && <Button type="button" variant="ghost" size="icon" className="size-11" aria-label="Call privacy and notifications" onClick={() => setSettingsOpen(true)}><Settings2 /></Button>}
-          {finished && <Button type="button" variant="ghost" size="icon" className="size-11" aria-label="Dismiss call status" onClick={() => { engine.dismiss(); clearError() }}><X /></Button>}
+          {hasCall && !finished && !incoming && <EndControl label={active ? "End call" : "Cancel call"} onEnd={end} />}
+          {finished && hasCall && snapshot.peer && <Button type="button" variant="secondary" className="h-11 rounded-full px-4" onClick={retry}><RotateCw />Call again</Button>}
+          {finished && <CallControl label="Dismiss call status" onClick={() => { engine.dismiss(); clearError() }}><X /></CallControl>}
         </div>
-        {snapshot.phase === "incoming" && <p className="w-full text-xs text-muted-foreground">Answer to review your devices. Your microphone and camera are off until you choose to answer.</p>}
-        {snapshot.phase === "ringing" && <p className="w-full text-xs text-muted-foreground">Waiting for {peerLabel} to answer in Serotine. Calls need both pages open.</p>}
-        {["incoming", "ringing"].includes(snapshot.phase) && soundStatus !== "ready" && <div className="flex w-full flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>{soundStatus === "blocked" ? "Your browser has paused call sounds." : "Call sounds are unavailable in this browser. The call controls still work."}</span>{soundStatus === "blocked" && <Button type="button" variant="outline" className="min-h-11" onClick={() => ringer.current?.unlock()}><Volume2 />Enable call sounds</Button>}</div>}
-        {(snapshot.error || error) && <p role="alert" className="w-full break-words text-xs text-destructive">{error || snapshot.error}</p>}
-        <ConnectionDetails connection={snapshot.connection} />
-        {snapshot.notice && <p role="status" className="w-full break-words text-xs text-muted-foreground">{snapshot.notice}</p>}
-        {audioBlocked && <Button type="button" variant="outline" className="min-h-11" onClick={() => { void audio.current?.play().then(() => setAudioBlocked(false)).catch(() => setAudioBlocked(true)) }}>Play call audio</Button>}
       </div>
+      {incoming && <p className="call-note">Your microphone and camera stay off until you answer.</p>}
+      {["incoming", "ringing"].includes(snapshot.phase) && soundStatus !== "ready" && <div className="call-note"><span>{soundStatus === "blocked" ? "Your browser has paused call sounds." : "This browser cannot play call sounds."}</span>{soundStatus === "blocked" && <Button type="button" variant="secondary" size="sm" className="rounded-full" onClick={() => ringer.current?.unlock()}><Volume2 />Enable call sounds</Button>}</div>}
+      {notes}
     </section>}
 
-    <Dialog open={preflight} onOpenChange={open => { if (!open) void run(() => engine.end()) }}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto">
-        <DialogHeader><DialogTitle>{snapshot.direction === "incoming" ? "Answer" : "Call"} {peerLabel}</DialogTitle><DialogDescription>Review your devices before connecting. No media is sent until the call is accepted.</DialogDescription></DialogHeader>
-        {busy ? <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />Checking the calling connection and preparing your {snapshot.mode === "video" ? "microphone and camera" : "microphone"}. Allow device access if your browser asks.</p> : <>
-          {snapshot.cameraEnabled ? <StreamVideo stream={snapshot.localStream} label="Your camera preview · Only you can see this" mirror /> : <p className="flex min-h-24 items-center justify-center gap-2 rounded-md border border-border bg-muted text-sm text-muted-foreground"><VideoOff className="size-5" />Camera off</p>}
-          <DeviceControls />
-        </>}
-        <p className="flex items-center gap-2 text-xs text-muted-foreground"><Shield className="size-4 shrink-0" />Direct encrypted call · Your network address may be visible to the other participant.</p>
-        {snapshot.notice && <p role="status" className="text-sm text-muted-foreground">{snapshot.notice}</p>}
-        {(error || snapshot.error) && <p role="alert" className="text-sm text-destructive">{error || snapshot.error}</p>}
-        <p className="text-xs leading-5 text-muted-foreground">Both people need Serotine open. Keep this page active on a phone to avoid interruptions.</p>
-        <DialogFooter><Button type="button" variant="outline" className="min-h-11" onClick={() => void run(() => engine.end())}>Cancel</Button><Button type="button" className="min-h-11" disabled={busy || snapshot.phase !== "preview"} onClick={() => void run(() => engine.connectPreview())}>{snapshot.mode === "video" ? <Video /> : <Phone />}{snapshot.direction === "incoming" ? "Accept and connect" : "Start call"}</Button></DialogFooter>
+    <Dialog open={preflight} onOpenChange={open => { if (!open) end() }}>
+      <DialogContent className="call-ready">
+        <DialogHeader><DialogTitle>{snapshot.direction === "incoming" ? "Answer" : "Call"} {peerLabel}</DialogTitle><DialogDescription>No media is sent until {snapshot.direction === "incoming" ? "you accept" : "the call is accepted"}.</DialogDescription></DialogHeader>
+        <div className="call-tile" data-live={(snapshot.phase === "preview" && snapshot.cameraEnabled) || undefined}>
+          {snapshot.phase === "preview" && snapshot.cameraEnabled ? <StreamVideo stream={snapshot.localStream} label="Your camera preview. Only you can see this" mirror /> : face(88)}
+          <div className="call-controls"><MediaControls /></div>
+        </div>
+        {snapshot.phase === "preparing" ? <p role="status" className="call-wait"><Loader2 className="animate-spin" />Allow your {snapshot.mode === "video" ? "microphone and camera" : "microphone"} if the browser asks.</p> : <div className="call-options"><DeviceRows /></div>}
+        {problem && <p role="alert" className="call-note text-destructive">{problem}</p>}
+        {snapshot.notice && <p role="status" className="call-note">{snapshot.notice}</p>}
+        <p className="call-fine">Encrypted between your devices. The other participant may see your network address. You both need Serotine open during the call.</p>
+        <DialogFooter><Button type="button" variant="secondary" onClick={end}>Cancel</Button><Button type="button" disabled={snapshot.phase !== "preview"} onClick={() => void run(() => engine.connectPreview())}>{snapshot.mode === "video" ? <Video /> : <Phone />}{snapshot.direction === "incoming" ? "Accept and connect" : "Start call"}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
 
     <Dialog open={expanded && active} onOpenChange={setExpanded}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
-        <DialogHeader><DialogTitle>Call with {peerLabel}</DialogTitle><DialogDescription>{labels[snapshot.phase]} · {duration}. Collapse this view to keep chatting.</DialogDescription></DialogHeader>
-        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-          {snapshot.remoteCameraEnabled ? <StreamVideo stream={snapshot.remoteStream} label={peerLabel} /> : <div className="flex min-h-28 items-center justify-center gap-2 rounded-md border border-border bg-muted p-4 text-sm text-muted-foreground"><VideoOff className="size-5 shrink-0" /><span>{peerLabel} · Camera off</span></div>}
-          {snapshot.cameraEnabled ? <StreamVideo stream={snapshot.localStream} label="You" mirror /> : <div className="flex min-h-28 items-center justify-center gap-2 rounded-md border border-border bg-muted p-4 text-sm text-muted-foreground"><VideoOff className="size-5" />Your camera is off</div>}
+      <DialogContent showCloseButton={false} className="call-stage" data-video={live || undefined} onEscapeKeyDown={event => { if (options && live) { event.preventDefault(); setOptions(false) } }}>
+        <DialogHeader><DialogTitle><span className="sr-only">Call with </span>{peerLabel}</DialogTitle><DialogDescription>{labels[snapshot.phase]}{snapshot.connectedAt ? ` · ${duration}` : ""}<span className="sr-only">. Collapse this view to keep chatting.</span></DialogDescription></DialogHeader>
+        <div className="call-collapse"><CallControl label="Collapse call" onClick={() => setExpanded(false)}><ChevronDown /></CallControl></div>
+        <div className="call-view">
+          <figure className="call-tile" data-live={snapshot.remoteCameraEnabled || undefined} data-main>
+            {snapshot.remoteCameraEnabled ? <StreamVideo stream={snapshot.remoteStream} label={peerLabel} /> : face(live ? 120 : 104)}
+            {live && snapshot.remoteMicrophoneMuted && <figcaption><MicOff /><span>Microphone muted</span></figcaption>}
+          </figure>
+          {snapshot.cameraEnabled && <div className="call-self"><StreamVideo stream={snapshot.localStream} label="You" mirror /></div>}
         </div>
-        <p className="text-xs text-muted-foreground">{peerLabel}: {snapshot.remoteMicrophoneMuted ? "Microphone muted" : "Microphone on"}</p>
-        <DeviceControls />
-        {(error || snapshot.error) && <p role="alert" className="text-sm text-destructive">{error || snapshot.error}</p>}
-        {snapshot.notice && <p role="status" className="text-sm text-muted-foreground">{snapshot.notice}</p>}
-        {audioBlocked && <Button type="button" variant="outline" className="min-h-11" onClick={() => { void audio.current?.play().then(() => setAudioBlocked(false)).catch(() => setAudioBlocked(true)) }}>Play call audio</Button>}
-        <DialogFooter><Button type="button" variant="outline" className="min-h-11" onClick={() => setExpanded(false)}>Collapse call</Button><Button type="button" variant="destructive" className="min-h-11" onClick={() => void run(() => engine.end())}><PhoneOff />End call</Button></DialogFooter>
+        <div className="call-notes">{!live && snapshot.remoteMicrophoneMuted && <p className="call-note"><MicOff />Their microphone is muted</p>}{notes}</div>
+        <div className="call-controls">
+          <MediaControls />
+          {live && <CallControl label="Devices and connection" aria-expanded={options} onClick={() => setOptions(value => !value)}><Settings2 /></CallControl>}
+          <EndControl label="End call" onEnd={end} />
+        </div>
+        {(options || !live) && <CallOptions onPrivacy={() => setSettingsOpen(true)}><DeviceRows /><ConnectionDetails connection={snapshot.connection} /></CallOptions>}
       </DialogContent>
     </Dialog>
     <CallSettingsDialog />

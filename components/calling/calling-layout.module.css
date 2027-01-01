@@ -1,5 +1,22 @@
-/* Match the existing unlayered chat layout without modifying shared styles. */
-.layout :global(.chat-shell) {
-  height: calc(var(--app-height, 100dvh) - var(--call-bar-height, 0px));
-  top: calc(var(--app-top, 0px) + var(--call-bar-height, 0px));
+/* The running call floats at the top of the conversation and everything below it moves down by its
+ * height. These two rules sit outside the layers because the chat layout they adjust does too. */
+.dock {
+  position: fixed;
+  z-index: 40;
+  top: calc(var(--app-top, 0px) + env(safe-area-inset-top));
+  right: env(safe-area-inset-right);
+  left: env(safe-area-inset-left);
+  display: flow-root;
+  pointer-events: none;
+}
+.layout[data-call] :global(.chat-main) { margin-top: var(--call-bar-height, 0px); }
+@media (min-width: 768px) {
+  .layout[data-call] :global(.chat-main:not(:has(> .thread, > .welcome, > .community))) { margin-top: calc(var(--call-bar-height, 0px) + 12px); }
+  .layout:has(:global(.inbox)) .dock { left: calc(env(safe-area-inset-left) + 12px + clamp(296px, 12.5vw + 176px, 344px)); transition: left var(--motion-panel) var(--motion-ease); }
+  .layout:has(:global(.inbox[data-collapsed="true"])) .dock { left: calc(env(safe-area-inset-left) + 76px); }
+}
+@media (max-width: 767px) {
+  .layout[data-call] :global(.chat-main:not(:has(> .thread, > .welcome, > .community))) { margin-top: calc(var(--call-bar-height, 0px) + 8px); border-radius: 22px 22px 0 0; }
+  .layout[data-call] :global(.inbox) { padding-top: calc(env(safe-area-inset-top) + var(--call-bar-height, 0px)); }
+  .layout[data-call] :global(.inbox-account) { top: calc(env(safe-area-inset-top) + var(--call-bar-height, 0px) + 10px); }
 }

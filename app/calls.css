@@ -1,0 +1,236 @@
+/* Calls: ringing, one to one, group rooms and voice channels. Selectors stay flat, as in messenger.css.
+ *
+ * --ink and --stage are what a call draws with and on. They follow the palette on a panel and turn
+ * dark under a picture, so every button and name works on both. */
+
+.call-dock { font-size: var(--t3); line-height: 1.25rem; color: var(--card-foreground); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+
+/* ── Round buttons ─────────────────────────────────────────────────────────── */
+
+.call-bar, .call-ready, .call-stage { --ink: var(--foreground); --stage: var(--card); }
+.call-control { display: grid; flex: none; place-items: center; width: 44px; min-width: 0; height: 44px; min-height: 0; border-radius: 50%; background: color-mix(in oklab, var(--ink) 7%, transparent); color: var(--ink); transition: background-color var(--motion-feedback), color var(--motion-feedback), opacity var(--motion-feedback); }
+.call-control > svg { width: 22px; height: 22px; }
+@media (hover: hover) { .call-control:hover { background: color-mix(in oklab, var(--ink) 13%, transparent); } }
+.call-control:active { background: color-mix(in oklab, var(--ink) 18%, transparent); }
+.call-control:disabled { opacity: .45; cursor: default; }
+.call-control:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--ink); color: var(--stage); }
+@media (hover: hover) { .call-control:is([aria-pressed="true"], [aria-expanded="true"]):hover { background: color-mix(in oklab, var(--ink) 86%, var(--stage)); } }
+.call-control[data-tone="end"] { background: var(--destructive); color: var(--destructive-foreground); }
+.call-control[data-tone="answer"] { background: var(--primary); color: var(--primary-foreground); }
+@media (hover: hover) {
+  .call-control[data-tone="end"]:hover { background: color-mix(in oklab, var(--destructive) 88%, var(--ink)); }
+  .call-control[data-tone="answer"]:hover { background: color-mix(in oklab, var(--primary) 88%, var(--ink)); }
+}
+.call-control:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* ── The capsule over the conversation ─────────────────────────────────────── */
+
+/* As wide ringing as it is talking, so answering moves nothing under the pointer. */
+.call-bar { position: relative; width: calc(100% - 2 * var(--edge)); max-width: 448px; margin: var(--edge) auto 0; border-radius: 26px; background: var(--card); box-shadow: var(--lift); pointer-events: auto; animation: call-in var(--motion-panel) var(--motion-ease); }
+@keyframes call-in { from { opacity: 0; transform: translateY(-8px); } }
+.call-line { display: flex; align-items: center; gap: 8px; min-height: var(--bar); padding: 4px 4px 4px 8px; }
+.call-who { position: relative; display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 44px; }
+.call-who > div { flex: 1; min-width: 0; }
+.call-who :is(.call-name, p) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-name { font-weight: 600; line-height: 1.1875rem; letter-spacing: -.006em; }
+/* The whole left side opens the conversation. */
+a.call-name::after { content: ""; position: absolute; inset: 0 0 0 -4px; border-radius: 22px; }
+a.call-name:focus-visible { outline: none; }
+a.call-name:focus-visible::after { outline: 2px solid var(--ring); outline-offset: -2px; }
+.call-who p { color: var(--muted-foreground); font-size: var(--t2); font-variant-numeric: tabular-nums; line-height: 1.0625rem; }
+.call-who i { font-style: normal; }
+.call-actions { display: flex; flex: none; align-items: center; gap: 6px; }
+.call-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--muted-foreground); font-size: var(--t2); line-height: 1.125rem; overflow-wrap: anywhere; text-wrap: pretty; }
+.call-note > span { flex: 1; min-width: 10rem; }
+.call-note > svg { flex: none; width: 16px; height: 16px; margin-right: -7px; }
+.call-bar > .call-note { padding: 0 20px 12px 54px; }
+.call-bar > .call-note:has(button) { padding: 0 4px 8px 54px; }
+
+/* Someone is calling: a small panel in the middle instead of a bar. */
+.call-bar[data-incoming] { border-radius: 22px; }
+.call-bar[data-incoming] .call-line { gap: 12px; padding: 12px 14px 12px 12px; }
+.call-bar[data-incoming] .call-who { gap: 12px; }
+.call-bar[data-incoming] .call-actions { gap: 10px; }
+.call-bar[data-incoming] > .call-note { margin: 0 14px; padding: 10px 0 12px; border-top: 1px solid var(--line); }
+.call-bar[data-incoming] > .call-note + .call-note { padding-top: 0; border-top: 0; }
+
+/* In the menu of a conversation, on the column its items' words start on. */
+.call-menu-note { max-width: 248px; padding: 2px 12px 8px 42px; color: var(--muted-foreground); font-size: var(--t2); line-height: 1.125rem; text-wrap: pretty; }
+
+/* ── Before you connect ────────────────────────────────────────────────────── */
+
+.call-ready { gap: 16px !important; max-width: 420px !important; font-size: var(--t3); }
+.call-ready > [data-slot="dialog-header"] { align-items: center; gap: 2px !important; padding: 0 !important; text-align: center !important; }
+.call-ready [data-slot="dialog-title"] { padding-inline: 36px; }
+.call-ready [data-slot="dialog-title"], .call-stage [data-slot="dialog-title"] { display: -webkit-box; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.call-ready [data-slot="dialog-footer"] { display: grid !important; grid-template-columns: 1fr 1fr; }
+.call-ready [data-slot="dialog-footer"] > button { height: 44px !important; padding-inline: 8px !important; border-radius: 14px !important; font-size: var(--t3) !important; }
+.call-ready .call-tile:not([data-live]) { gap: 16px; padding-top: 4px; overflow: visible; background: none; }
+.call-ready .call-tile[data-live] { aspect-ratio: 16 / 10; }
+.call-ready .call-tile[data-live] .call-controls { position: absolute; inset: auto 0 12px; }
+.call-wait { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; color: var(--muted-foreground); font-size: var(--t2); line-height: 1.125rem; }
+.call-wait > svg { flex: none; width: 16px; height: 16px; }
+.call-fine { color: var(--muted-foreground); font-size: var(--t2); line-height: 1.125rem; text-align: center; text-wrap: balance; }
+
+/* ── One person, or their picture ──────────────────────────────────────────── */
+
+.call-tile { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden; border-radius: 18px; background: color-mix(in oklab, var(--ink) 6%, transparent); }
+/* Over a picture the palette cannot know what is behind, so names and buttons bring their own shade. */
+.call-tile[data-live], .call-stage[data-video] { --ink: #fff; --stage: color-mix(in oklab, var(--foreground) 74%, #000); --destructive: #c8372f; --destructive-foreground: #fff; }
+.dark .call-tile[data-live], .dark .call-stage[data-video] { --stage: color-mix(in oklab, var(--popover) 52%, #000); }
+.call-tile[data-live] { background: color-mix(in oklab, var(--stage) 88%, #fff); }
+.call-tile > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.call-tile[data-main] > video { object-fit: contain; }
+.call-tile[data-live] .call-control:not([aria-pressed="true"], [data-tone]) { background: rgb(0 0 0 / .5); }
+.call-tile figcaption { position: absolute; bottom: 8px; left: 8px; display: flex; align-items: center; gap: 5px; max-width: calc(100% - 16px); height: 26px; padding: 0 10px; border-radius: 13px; background: color-mix(in oklab, var(--stage) 66%, transparent); color: var(--ink); font-size: var(--t2); font-weight: 500; white-space: nowrap; }
+.call-tile figcaption > svg { flex: none; width: 16px; height: 16px; margin-left: -3px; }
+.call-tile figcaption > span:not(.sr-only) { overflow: hidden; text-overflow: ellipsis; }
+.call-tile figcaption > small { flex: none; font-size: inherit; font-weight: 400; opacity: .74; }
+.call-tile-error { position: absolute; inset: 8px 8px auto; padding: 5px 10px; border-radius: 10px; background: color-mix(in oklab, var(--stage) 84%, transparent); color: var(--ink); font-size: var(--t2); line-height: 1.0625rem; }
+.call-paused { position: absolute; display: grid; justify-items: center; gap: 8px; padding: 12px; color: var(--ink); font-size: var(--t2); text-align: center; }
+.call-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
+
+/* ── The open call ─────────────────────────────────────────────────────────── */
+
+/* Without pictures it is a panel: who, how long, buttons, devices. */
+.call-stage { display: flex !important; flex-direction: column; gap: 0 !important; max-width: 400px !important; padding: 28px 12px 12px !important; border-radius: 22px !important; background: var(--stage) !important; color: var(--ink) !important; font-size: var(--t3); }
+.call-stage > [data-slot="dialog-header"] { order: 1; align-items: center; gap: 1px !important; padding: 14px 24px 0 !important; text-align: center !important; }
+.call-stage [data-slot="dialog-description"] { font-variant-numeric: tabular-nums; }
+.call-collapse { position: absolute; z-index: 2; top: 10px; right: 10px; }
+.call-stage:not([data-video]) .call-collapse .call-control { background: none; color: var(--muted-foreground); }
+@media (hover: hover) { .call-stage:not([data-video]) .call-collapse .call-control:hover { background: var(--hover); color: var(--ink); } }
+.call-view { position: relative; display: grid; min-width: 0; min-height: 0; }
+.call-stage:not([data-video], [data-room]) .call-tile { justify-items: center; overflow: visible; background: none; }
+.call-notes { display: grid; gap: 8px; order: 2; justify-items: center; }
+.call-notes:not(:empty) { padding: 14px 16px 0; }
+.call-notes .call-note { justify-content: center; text-align: center; }
+.call-notes .call-note > span { flex: none; min-width: 0; max-width: 100%; }
+.call-stage > .call-controls { order: 3; padding: 22px 0; }
+.call-stage > .call-controls .call-control { width: 48px; height: 48px; }
+.call-stage > .call-options { order: 4; padding-top: 8px; border-top: 1px solid var(--line); }
+.call-stage:not([data-video]) > .call-options { margin: 0 12px; }
+.call-stage:not([data-video]) > .call-options > * { margin-inline: -12px; }
+
+.call-options { min-width: 0; }
+.call-options:empty { display: none; }
+.call-ready .call-options { margin: -4px -12px; }
+.call-options .details-row { width: auto; }
+.call-options button.details-row { width: calc(100% + 24px); }
+.call-options .details-row > label { flex: 1 0 auto; min-width: auto; white-space: nowrap; }
+.call-options .details-row > select { flex: 0 1 auto; min-width: 0; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-options .details-row > select:disabled { opacity: .5; }
+.call-connection { border-radius: 12px; color: var(--muted-foreground); font-size: var(--t2); line-height: 1.125rem; }
+.call-connection summary { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 12px; font-size: var(--t3); list-style: none; cursor: pointer; }
+.call-connection summary::-webkit-details-marker { display: none; }
+@media (hover: hover) { .call-connection summary:hover { background: var(--hover); } }
+.call-connection summary > span:first-of-type { flex: 1; min-width: 0; overflow: hidden; color: var(--popover-foreground); text-overflow: ellipsis; white-space: nowrap; }
+.call-connection summary > span:last-child { flex: none; padding-right: 20px; background: var(--chevron) right 0 center / 14px no-repeat; }
+.call-connection summary > svg { flex: none; width: 20px; height: 20px; color: var(--popover-foreground); opacity: .8; }
+.call-connection p { padding: 2px 12px 2px 44px; overflow-wrap: anywhere; }
+.call-connection p:last-child { padding-bottom: 10px; }
+.call-connection .call-connection summary { min-height: 36px; padding-left: 44px; font-size: var(--t2); }
+.call-connection .call-connection summary > svg { display: none; }
+
+/* Everyone in the call, as large as the window allows. A last row that is not full sits in the middle. */
+.call-stage[data-room]:not([data-video]) { max-width: 560px !important; }
+.call-grid { --gap: 8px; display: flex; flex-wrap: wrap; place-content: center; gap: var(--gap); }
+.call-grid > .call-tile { flex: 0 0 calc((100% - (var(--wide) - 1) * var(--gap)) / var(--wide) - .1px); height: 112px; }
+.call-stage[data-room]:not([data-video]) { padding-top: 12px !important; }
+.call-stage[data-room]:not([data-video]) > [data-slot="dialog-header"] { order: 0; padding: 6px 52px 16px !important; }
+.call-stage[data-room]:not([data-video]) .call-tile { align-content: start; padding-top: 4px; border-radius: 0; background: none; }
+.call-stage[data-room]:not([data-video]) .call-tile figcaption { right: 0; bottom: 6px; left: 0; justify-content: center; max-width: none; padding: 0 4px; background: none; }
+.call-stage[data-room]:not([data-video]) .call-tile-error { background: color-mix(in oklab, var(--stage) 84%, transparent); }
+
+/* With a picture it fills the window and turns dark. */
+.call-stage[data-video] { --tw-translate-x: 0 !important; --tw-translate-y: 0 !important; inset: var(--app-top, 0px) 0 auto !important; width: 100% !important; max-width: none !important; height: var(--app-height, 100dvh); max-height: none !important; padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)) !important; overflow: hidden; border-radius: 0 !important; box-shadow: none !important; }
+.call-stage[data-video] > [data-slot="dialog-header"] { flex: none; order: 0; align-items: flex-start; gap: 0 !important; min-height: 44px; justify-content: center; margin-bottom: 10px; padding: 0 56px 0 6px !important; text-align: left !important; }
+.call-stage[data-video] [data-slot="dialog-title"] { -webkit-line-clamp: 1; font-size: var(--t3) !important; font-weight: 600 !important; line-height: 1.25rem !important; letter-spacing: -.006em !important; }
+.call-stage[data-video] [data-slot="dialog-description"] { color: color-mix(in oklab, var(--ink) 72%, transparent) !important; font-size: var(--t2) !important; line-height: 1.0625rem !important; }
+.call-stage[data-video] .call-collapse { top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); }
+.call-stage[data-video] .call-view { flex: 1; }
+.call-stage[data-video] .call-control:not([data-tone], [aria-pressed="true"], [aria-expanded="true"]) { background: color-mix(in oklab, var(--ink) 15%, transparent); }
+@media (hover: hover) { .call-stage[data-video] .call-control:not([data-tone], [aria-pressed="true"], [aria-expanded="true"]):hover { background: color-mix(in oklab, var(--ink) 23%, transparent); } }
+.call-stage[data-video] > .call-controls { flex: none; padding: 12px 0; }
+.call-stage[data-video] .call-tile { background: color-mix(in oklab, var(--ink) 9%, var(--stage)); }
+.call-stage[data-video] .call-tile[data-main] { background: none; }
+.call-stage[data-video] .call-note { color: color-mix(in oklab, var(--ink) 80%, transparent); }
+.call-stage[data-video] .call-note[role="alert"] { color: var(--ink); font-weight: 500; }
+.call-stage[data-video] .call-notes:not(:empty) { flex: none; padding: 10px 12px 0; }
+.call-stage[data-video] .call-grid { overflow-y: auto; overscroll-behavior: contain; }
+.call-stage[data-video] .call-grid > .call-tile { height: max(104px, calc((100% - (var(--wide-rows) - 1) * var(--gap)) / var(--wide-rows) - .1px)); }
+.call-self { position: absolute; right: 12px; bottom: 12px; width: clamp(150px, 20%, 240px); aspect-ratio: 16 / 10; overflow: hidden; border-radius: 16px; background: color-mix(in oklab, var(--ink) 16%, var(--stage)); box-shadow: 0 0 0 2px var(--stage); }
+.call-self video { width: 100%; height: 100%; object-fit: cover; }
+.call-stage[data-video] > .call-options { --ink: var(--popover-foreground); position: absolute; z-index: 3; bottom: calc(80px + env(safe-area-inset-bottom)); left: 50%; width: min(360px, calc(100% - 24px)); max-height: calc(100% - 160px); padding: 6px; overflow-y: auto; transform: translateX(-50%); border: 0; border-radius: 16px; background: var(--popover); box-shadow: var(--float-shadow); color: var(--popover-foreground); }
+.call-stage[data-video] > .call-options button.details-row { width: 100%; }
+@media (min-width: 768px) {
+  .call-stage[data-video] { inset: 12px !important; width: auto !important; height: auto; border-radius: 22px !important; }
+}
+/* A tall window stacks people instead of lining them up. */
+@media (max-aspect-ratio: 1 / 1) {
+  .call-grid > .call-tile { flex-basis: calc((100% - (var(--tall) - 1) * var(--gap)) / var(--tall) - .1px); }
+  .call-stage[data-video] .call-grid > .call-tile { height: max(104px, calc((100% - (var(--tall-rows) - 1) * var(--gap)) / var(--tall-rows) - .1px)); }
+  .call-self { width: clamp(92px, 27%, 150px); aspect-ratio: 3 / 4; }
+}
+
+/* ── Privacy and notifications ─────────────────────────────────────────────── */
+
+.call-settings { gap: 16px !important; font-size: var(--t3); }
+.call-check { display: flex; align-items: center; gap: 16px; min-height: 44px; cursor: pointer; }
+.call-check > span { flex: 1; min-width: 0; }
+.call-check > span > span { display: block; font-weight: 500; }
+.call-check > span > span + span { color: var(--muted-foreground); font-size: var(--t2); font-weight: 400; line-height: 1.125rem; }
+.call-check > input { flex: none; }
+.call-facts { display: grid; gap: 14px; padding-top: 16px; border-top: 1px solid var(--line); }
+.call-facts dt { font-weight: 500; }
+.call-facts dd { color: var(--muted-foreground); font-size: var(--t2); line-height: 1.1875rem; text-wrap: pretty; }
+.call-settings > .call-connection { margin: -4px -12px; }
+
+/* ── Earlier calls, on the field above the first message ───────────────────── */
+
+.call-entry { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 4px 0; text-align: left; }
+.call-entry > svg { flex: none; width: 20px; height: 20px; opacity: .8; }
+.call-entry > div { flex: 1; min-width: 0; }
+.call-entry p { color: var(--foreground); font-size: var(--t3); line-height: 1.25rem; }
+.call-entry > .thread-action { color: var(--field-foreground); }
+.call-entry > .thread-action > svg { width: 20px; height: 20px; }
+.call-history-note { max-width: 38ch; margin: 4px auto 0; text-align: center; text-wrap: balance; }
+
+/* ── Phones and small windows ──────────────────────────────────────────────── */
+
+@media (max-width: 767px) {
+  .call-dock { --edge: 8px; }
+  .call-dock, .call-ready, .call-stage, .call-settings { --t1: .75rem; --t2: .875rem; --t3: 1rem; }
+  .call-name { line-height: 1.25rem; }
+  .call-who p { font-size: .8125rem; line-height: 1.125rem; }
+  .call-line { gap: 6px; }
+  .call-actions { gap: 4px; }
+  .call-bar { max-width: none; }
+}
+@media (max-width: 479px) {
+  /* Two ways to answer need a line of their own. */
+  .call-bar[data-incoming][data-video] .call-line { flex-wrap: wrap; }
+  .call-bar[data-incoming][data-video] .call-who { flex-basis: 100%; }
+  .call-bar[data-incoming][data-video] .call-actions { flex: 1; justify-content: space-evenly; }
+}
+@media (max-width: 399px) {
+  /* The clock is enough to say that it is connected. */
+  .call-who [data-state="connected"], .call-who [data-state="connected"] + i { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .call-actions { gap: 2px; }
+}
+@media (max-width: 359px) {
+  .call-bar:not([data-incoming]) .call-who > :first-child:not(:only-child) { display: none; }
+  .call-bar:not([data-incoming]) .call-line { padding-left: 16px; }
+  .call-bar:not([data-incoming]) > .call-note { padding-left: 16px; }
+  .call-who .call-unit { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .call-actions { gap: 0; }
+}
+/* A phone on its side: every line of height belongs to the pictures. */
+@media (max-height: 479px) {
+  .call-stage[data-video] > .call-controls { padding: 8px 0 4px; }
+  .call-stage[data-video] > [data-slot="dialog-header"] { margin-bottom: 6px; }
+}
+@media (prefers-reduced-motion: reduce) { .call-bar { animation: none; } }
+@media (forced-colors: active) {
+  .call-bar, .call-control, .call-tile, .call-stage { border: 1px solid; }
+  .call-control[aria-pressed="true"] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+}

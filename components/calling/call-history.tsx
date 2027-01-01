@@ -57,13 +57,13 @@ function ConversationCallHistory({ owner, conversationId }: { owner: string; con
     <summary>Call history{rows.length ? ` (${rows.length})` : ""}</summary>
     {error && <p role="alert" className="py-2">{error}</p>}
     <ul>
-      {rows.slice(0, limit).map(row => <li key={row.id} className="flex min-w-0 items-center gap-3 py-1.5">
-        {row.mode === "video" ? <Video className="shrink-0" /> : <Phone className="shrink-0" />}
-        <div className="min-w-0 flex-1">
-          <p className="text-foreground">{row.direction === "incoming" ? "Incoming" : "Outgoing"} {row.mode === "video" ? "video" : "voice"} call · {summary(row)}</p>
-          <time dateTime={new Date(row.startedAt).toISOString()}>{new Date(row.startedAt).toLocaleString()}</time>
+      {rows.slice(0, limit).map(row => <li key={row.id} className="call-entry">
+        {row.mode === "video" ? <Video /> : <Phone />}
+        <div>
+          <p>{row.direction === "incoming" ? "Incoming" : "Outgoing"} {row.mode === "video" ? "video" : "voice"} call · {summary(row)}</p>
+          <time dateTime={new Date(row.startedAt).toISOString()}>{new Date(row.startedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time>
         </div>
-        <Button variant="ghost" size="icon" className="size-9 shrink-0" disabled={!!deleting} aria-label="Delete call entry" title="Delete this call entry on this device" onClick={async () => {
+        <button type="button" className="thread-action" disabled={!!deleting} aria-label="Delete call entry" title="Delete this call entry on this device" onClick={async () => {
           setDeleting(row.id); setActionError(null)
           try {
             await deleteCallHistory(owner, row.id)
@@ -71,10 +71,10 @@ function ConversationCallHistory({ owner, conversationId }: { owner: string; con
             setRows(current => current.filter(item => item.id !== row.id))
           } catch { setActionError("The call entry could not be deleted. Try again.") }
           finally { setDeleting(null) }
-        }}><Trash2 /></Button>
+        }}><Trash2 /></button>
       </li>)}
     </ul>
-    {rows.length > limit && <Button variant="ghost" size="sm" onClick={() => setLimit(value => value + 20)}>Show older calls</Button>}
-    <p className="pt-1">Saved on this device and included in full backups. Private calls leave no entry.</p>
+    {rows.length > limit && <Button variant="ghost" size="sm" className="rounded-full" onClick={() => setLimit(value => value + 20)}>Show older calls</Button>}
+    <p className="call-history-note">Saved on this device and included in full backups. Private calls leave no entry.</p>
   </details>
 }

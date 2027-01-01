@@ -82,7 +82,11 @@
 
 .community .welcome h2 { margin-top: 18px; color: var(--foreground); font-size: 1.3125rem; font-weight: 650; line-height: 1.6875rem; letter-spacing: -.018em; text-align: center; }
 .community-title .thread-about { padding-left: 2px; }
-@media (min-width: 768px) { .community-title { position: absolute; width: 1px; min-height: 0; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+@media (min-width: 768px) {
+  /* Beside the inbox the page speaks for itself; the title stays for screen readers. */
+  .community-title { position: absolute; width: 1px; min-height: 0; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .community-title .thread-about, .community-title .thread-about > div, .community-title h1 { flex: none; width: 1px; height: 1px; padding: 0; }
+}
 
 /* ── Creating, joining and looking after a community ───────────────────────── */
 

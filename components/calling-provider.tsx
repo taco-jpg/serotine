@@ -167,8 +167,8 @@ export function CallingProvider({ messaging, communities, children, onCompleted 
   }, [engine, roomEngine, snapshot?.phase, roomSnapshot?.phase])
   const value = useMemo(() => ({ engine, snapshot, roomEngine, roomSnapshot, error, run, clearError, settingsOpen, setSettingsOpen }), [engine, snapshot, roomEngine, roomSnapshot, error, run, clearError, settingsOpen])
   return <CallingContext.Provider value={value}>
-    <div style={{ "--call-bar-height": `${barHeight}px` } as CSSProperties} className={styles.layout}>
-      <div ref={bar} className="relative z-40"><CallingSurface /><RoomCallingSurface /></div>
+    <div style={{ "--call-bar-height": `${barHeight}px` } as CSSProperties} className={styles.layout} data-call={barHeight > 0 || undefined}>
+      <div ref={bar} className={`call-dock ${styles.dock}`}><CallingSurface /><RoomCallingSurface /></div>
       {children}
     </div>
   </CallingContext.Provider>

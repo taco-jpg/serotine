@@ -26,7 +26,7 @@ export function RoomCallActions({ group, disabled }: { group: GroupState; disabl
         <DropdownMenuItem disabled={unavailable} onSelect={() => { if (roomEngine) void run(() => roomEngine.prepare({ kind: "group", group }, "audio")) }}><Phone />Join group voice call</DropdownMenuItem>
         <DropdownMenuItem disabled={unavailable} onSelect={() => { if (roomEngine) void run(() => roomEngine.prepare({ kind: "group", group }, "video")) }}><Video />Join group video call</DropdownMenuItem>
       </>}
-      <p role="status" className="max-w-64 px-2.5 py-1.5 text-[13px] leading-[1.45] text-muted-foreground">{!roomSnapshot?.supported ? "This browser does not support calling." : here ? "You are in this group’s call. Use the call bar to change devices or see participants." : occupied ? "Leave your current call before joining another." : disabled ? "Calls are available to current, accepted group members." : "Review your devices, then join the shared call. Up to 8 people can join from this menu; joining does not ring the group."}</p>
+      <p role="status" className="call-menu-note">{!roomSnapshot?.supported ? "This browser does not support calling." : here ? "You are in this group’s call." : occupied ? "Leave your current call before joining another." : disabled ? "Calls are available to current, accepted group members." : "Up to 8 people can join. Joining does not ring the group."}</p>
       <DropdownMenuSeparator />
       <DropdownMenuItem onSelect={() => requestAnimationFrame(() => setSettingsOpen(true))}><Settings2 />Call privacy and notifications</DropdownMenuItem>
     </DropdownMenuContent>

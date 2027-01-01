@@ -1,3 +1,4 @@
+import { sendThroughOffer } from "./call-channels"
 import { createCallTransport } from "./call-transport"
 import { callIceConfiguration, observeCallConnection } from "./call-ice"
 import { callRoomId, createCallRoomTransport, type CallRoomTarget } from "./call-room-transport"
@@ -365,6 +366,10 @@ export class CallRoomEngine implements CallRoomController {
           if (!this.peerLive(peer, generation)) return
         }
         if (payload.kind === "offer") {
+          const own = (kind: "audio" | "video") => this.snapshot.localStream?.getTracks().find(track => track.kind === kind) ?? null
+          await this.queueMedia("audio", async () => { if (this.peerLive(peer, generation)) peer.audioSender = await sendThroughOffer(peer.pc, "audio", peer.audioSender, own("audio")) })
+          if (this.snapshot.target?.kind !== "channel") await this.queueMedia("video", async () => { if (this.peerLive(peer, generation)) peer.videoSender = await sendThroughOffer(peer.pc, "video", peer.videoSender, own("video")) })
+          if (!this.peerLive(peer, generation)) return
           if (this.configurationRefreshAt <= this.now()) {
             await this.refreshConfiguration(generation)
             if (!this.peerLive(peer, generation)) return

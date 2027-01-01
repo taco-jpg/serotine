@@ -170,6 +170,18 @@ async function main() {
       }
       return false
     }), 'Real RTP audio reached the other peer')
+    // The one who answers has to be heard as well, and seen once they turn their camera on.
+    if (!signalingOnly) {
+      const received = async (page, kind) => page.evaluate(async kind => {
+        for (const pc of window.peerConnections) for (const report of (await pc.getStats()).values()) if (report.type === 'inbound-rtp' && report.kind === kind && report.packetsReceived > 0) return true
+        return false
+      }, kind)
+      await until(() => received(a, 'audio'), 'The caller hears the person who answered')
+      await b.evaluate(() => window.calls.toggleCamera())
+      await until(() => received(a, 'video'), 'The caller sees the person who answered')
+      await b.evaluate(() => window.calls.toggleCamera())
+      console.log('PASS sound and video travel both ways')
+    }
     if (!signalingOnly) {
       await until(async () => await b.evaluate(async () => {
         for (const pc of window.peerConnections) for (const report of (await pc.getStats()).values()) {

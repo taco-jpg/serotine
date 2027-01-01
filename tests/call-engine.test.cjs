@@ -4,17 +4,21 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { test } = require('node:test')
 const ts = require('typescript')
+const { PeerChannels } = require('./support/peer-channels.cjs')
 const root = path.resolve(__dirname, '..')
 const engineSource = ts.transpileModule(fs.readFileSync(path.join(root, 'lib/call-engine.ts'), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText
 const iceModule = { exports: {} }
 new Function('exports', ts.transpileModule(fs.readFileSync(path.join(root, 'lib/call-ice.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(iceModule.exports)
+const channelsModule = { exports: {} }
+new Function('exports', ts.transpileModule(fs.readFileSync(path.join(root, 'lib/call-channels.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(channelsModule.exports)
 const moduleValue = { exports: {} }
 class CallTransportError extends Error { constructor(message, code) { super(message); this.code = code } }
 new Function('require', 'module', 'exports', engineSource)(name => {
   if (name === './call-transport') return { CallTransportError, createCallTransport() { throw new Error('Test requires explicit transport') } }
   if (name === './call-ice') return iceModule.exports
+  if (name === './call-channels') return channelsModule.exports
   if (name === './identity') return { loadContacts: () => [], shortAddress: value => value.slice(0, 8) }
   throw new Error(`Unexpected runtime import: ${name}`)
 }, moduleValue, moduleValue.exports)
@@ -37,13 +41,12 @@ class Stream {
   addTrack(track) { this.tracks.push(track) }
   removeTrack(track) { this.tracks = this.tracks.filter(item => item !== track) }
 }
-class PeerConnection {
-  constructor(configuration) { this.configuration = configuration; this.senders = []; this.connectionState = 'new'; this.offers = []; this.candidates = [] }
-  addTransceiver(track) { const sender = { track: typeof track === 'string' ? null : track, async replaceTrack(next) { this.track = next } }; this.senders.push(sender); return { sender } }
+class PeerConnection extends PeerChannels {
+  constructor(configuration) { super(); this.configuration = configuration; this.connectionState = 'new'; this.offers = []; this.candidates = [] }
   async createOffer(options) { this.offers.push(options); return { type: 'offer', sdp: SDP } }
   async createAnswer() { return { type: 'answer', sdp: SDP } }
   async setLocalDescription(description) { this.localDescription = description }
-  async setRemoteDescription(description) { this.remoteDescription = description }
+  async setRemoteDescription(description) { if (description.type === 'offer') this.takeOffer(); this.remoteDescription = description }
   async addIceCandidate(candidate) { this.candidates.push(candidate) }
   setConfiguration(configuration) { this.configuration = configuration }
   close() { this.connectionState = 'closed' }
@@ -121,6 +124,24 @@ test('incoming video invitation never captures and can be previewed and accepted
   await f.engine.connectPreview()
   assert.equal(f.pcs.length, 1); assert.equal(f.engine.getSnapshot().cameraEnabled, false)
   assert.deepEqual(f.sent.at(-1).payload, { kind: 'accept', mode: 'voice', private: false })
+})
+
+test('whoever answers a call is heard, and seen once their camera is on', async t => {
+  const f = fixture(t), session = f.incoming()
+  await f.poll(); await f.engine.prepareIncoming('audio'); await f.engine.connectPreview()
+  const offer = () => f.queued.push({ id: crypto.randomUUID(), callId: session.callId, sender: PEER, recipient: OWNER, senderSession: session.callerSession,
+    targetSession: f.transport.sessionId, expiresAt: Date.now() + 30_000, payload: { kind: 'offer', description: { type: 'offer', sdp: SDP } } })
+  offer(); await f.poll()
+  const pc = f.pcs[0], own = kind => f.engine.getSnapshot().localStream.getTracks().find(track => track.kind === kind)
+  assert.equal(f.sent.at(-1).payload.kind, 'answer')
+  assert.ok(own('audio')); assert.equal(pc.sends('audio'), own('audio'))
+  assert.equal(pc.getTransceivers().length, 2, 'the prepared channels are gone')
+  await f.engine.toggleCamera()
+  assert.ok(own('video')); assert.equal(pc.sends('video'), own('video'))
+  await f.engine.selectMicrophone('other'); assert.equal(pc.sends('audio'), own('audio'))
+  offer(); await f.poll()
+  assert.equal(pc.getTransceivers().length, 2, 'a reconnect keeps the channels'); assert.equal(pc.sends('audio'), own('audio'))
+  await f.engine.toggleCamera(); assert.equal(pc.sends('video'), null)
 })
 
 test('permission denied leaves a clear terminal state with no peer connection or retained capture', async t => {

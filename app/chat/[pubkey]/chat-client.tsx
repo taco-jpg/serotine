@@ -20,7 +20,7 @@ import { useLocalNickname } from "@/hooks/use-local-nickname"
 import { formatMentionText } from "@/lib/mention-display"
 import { useMentionDraft } from "@/hooks/use-mention-draft"
 import { BackLink } from "@/components/chat/back-link"
-import { clockTime, dayLabel } from "@/lib/message-dates"
+import { dayLabel, messageTime } from "@/lib/message-dates"
 import { useToday } from "@/hooks/use-today"
 import { literalSearch } from "@/components/message-text"
 import { type MessageRecord, type NotificationMode } from "@/lib/messaging-types"
@@ -122,10 +122,6 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const messages = useMemo(() => messaging.messages.filter(message => message.conversationId === conversationId), [messaging.messages, conversationId])
   const byId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
   const today = useToday()
-  const messageTimes = useMemo(() => new Map(messages.map(message => {
-    const date = new Date(message.timestamp)
-    return [message.id, { day: dayLabel(message.timestamp, Date.parse(today)), dayKey: date.toDateString(), time: clockTime(message.timestamp), full: date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }), iso: date.toISOString() }]
-  })), [messages, today])
   const pinned = useMemo(() => messages.filter(message => message.pinned && !message.private), [messages])
   const files = useMemo(() => messages.filter(message => message.attachment && !message.private), [messages])
   const sharedLinks = useMemo(() => messages.filter(message => !message.private).flatMap(message => extractLinks(message.content).map(url => ({ url, message }))).reverse(), [messages])
@@ -382,23 +378,31 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const listContext = useMemo<ListHeaderContext>(() => ({ empty, ready, isSelf, isGroup, title, conversationId, missingGroup, members: activeMembers.filter(pub => pub !== myPub), displayName }), [empty, ready, isSelf, isGroup, title, conversationId, missingGroup, activeMembers, myPub, displayName])
   const followOutput = useCallback((atBottom: boolean) => atBottom || nearBottom.current ? "auto" as const : false, [])
   const nearbyIndex = (index: number) => index >= visibleRange.current.startIndex - 25 && index <= visibleRange.current.endIndex + 25
+  // Every background change makes a new list. Reading it here keeps this function, and the effects
+  // that jump, from running again and pulling the reader back to a message they have left.
+  const currentMessages = useRef(messages)
+  currentMessages.current = messages
+  const visitedHash = useRef("")
   const jumpToMessage = useCallback((id: string) => {
-    const index = messages.findIndex(item => item.id === id)
-    if (index < 0) return
+    const index = currentMessages.current.findIndex(item => item.id === id)
+    if (index < 0) return false
     nearBottom.current = false; pinnedToEnd.current = false; setAwayFromBottom(true)
     jumpingUntil.current = performance.now() + 900
     // Long smooth scrolls through a virtual list re-measure rows mid-flight and jitter.
     messagesList.current?.scrollToIndex({ index, align: "center", behavior: nearbyIndex(index) ? "smooth" : "auto" })
     clearTimeout(highlightTimer.current); setHighlightedId(id)
     highlightTimer.current = setTimeout(() => setHighlightedId(""), 4000)
-  }, [messages])
+    return true
+  }, [])
   useEffect(() => { if (activeMatch) jumpToMessage(activeMatch) }, [activeMatch, searchTerm, jumpToMessage])
   useEffect(() => {
     const visitHash = () => {
       const hash = window.location.hash
-      if (hash.startsWith("#message-")) jumpToMessage(hash.slice(9))
+      if (hash.startsWith("#message-") && jumpToMessage(hash.slice(9))) visitedHash.current = conversationId + hash
     }
-    visitHash(); window.addEventListener("hashchange", visitHash)
+    // The message may arrive after the page does, but it is only jumped to once.
+    if (visitedHash.current !== conversationId + window.location.hash) visitHash()
+    window.addEventListener("hashchange", visitHash)
     return () => window.removeEventListener("hashchange", visitHash)
   }, [conversationId, ready, messages.length, jumpToMessage])
   useEffect(() => { if (searchOpen) searchInput.current?.focus() }, [searchOpen])
@@ -584,14 +588,14 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     {status !== "online" && !error && <div role="status" className="thread-pill" data-status={status}><span>{status === "connecting" ? <Loader2 className="animate-spin" /> : <i aria-hidden="true" />}{statusLabel}</span></div>}
     <Virtuoso key={`${myPub}:${conversationId}`} ref={messagesList} data={messages} context={listContext} components={listComponents} computeItemKey={(_, message) => message.id} role="region" aria-label="Conversation messages" tabIndex={0} className="thread-list" style={{ minHeight: 0 }} alignToBottom initialTopMostItemIndex={messages.length ? lastItem : undefined} followOutput={followOutput} increaseViewportBy={listOverscan} rangeChanged={range => { visibleRange.current = range }} totalListHeightChanged={() => { if (pinnedToEnd.current && scroller) scroller.scrollTop = scroller.scrollHeight }} atBottomThreshold={120} atBottomStateChange={atBottom => { const wasNearBottom = nearBottom.current; nearBottom.current = atBottom; setAwayFromBottom(!atBottom); if (atBottom) { setUnseen(0); if (!wasNearBottom) acknowledgeVisible() } }} scrollerRef={node => { const element = node instanceof HTMLElement ? node : null; messagesViewport.current = element as HTMLDivElement | null; if (element) { element.style.overflowX = "hidden"; element.style.overflowAnchor = "none" } setScroller(element) }} itemContent={(index, message) => {
           const mine = message.senderPubKey === myPub
-          const time = messageTimes.get(message.id)!
-          const previousDay = index ? messageTimes.get(messages[index - 1].id)!.dayKey : ""
+          const time = messageTime(message.timestamp)
+          const previousDay = index ? messageTime(messages[index - 1].timestamp).dayKey : ""
           const quoted = !message.private && message.replyTo ? byId.get(message.replyTo) : undefined
           const inRun = (first: MessageRecord | undefined, second: MessageRecord | undefined) => !!first && !!second
             && first.senderPubKey === second.senderPubKey && !first.private && !second.private
             && !second.replyTo && first.delivery !== "failed" && second.delivery !== "failed"
             && second.timestamp >= first.timestamp && second.timestamp - first.timestamp < 5 * 60_000
-            && messageTimes.get(first.id)!.dayKey === messageTimes.get(second.id)!.dayKey
+            && messageTime(first.timestamp).dayKey === messageTime(second.timestamp).dayKey
           const continuesRun = inRun(messages[index - 1], message)
           const next = messages[index + 1]
           const continuesNext = inRun(message, next)
@@ -604,7 +608,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
           const loose = message.private ? [] : (message.mentions || []).filter(pub => formatMentionText(message.content, [pub], () => "\u0000") === message.content)
           const meta = <MessageMeta message={message} mine={mine} self={isSelf} group={isGroup} shown={!!showMetadata} time={time} />
           return <div id={`message-${message.id}`} ref={node => { if (node) messageNodes.current.set(message.id, node); else messageNodes.current.delete(message.id) }} data-message-run={continuesRun ? "continuation" : "start"} data-mine={mine || undefined} data-last={index === messages.length - 1 || undefined} className="message">
-            {previousDay !== time.dayKey && <p className="message-day">{time.day}</p>}
+            {previousDay !== time.dayKey && <p className="message-day">{dayLabel(message.timestamp, Date.parse(today))}</p>}
             <div onAnimationEnd={event => { if (event.target === event.currentTarget) animatedMessages.add(message.id) }} className={`message-line ${arriving ? `message-enter ${mine ? "origin-bottom-right" : "origin-bottom-left"}` : ""}`}>
               {selectedMessages !== null && canShareMessage(message) && <label className="message-check"><input type="checkbox" aria-label={`Select message ${message.id}`} checked={selectedMessages.includes(message.id)} disabled={!selectedMessages.includes(message.id) && selectedMessages.length >= MAX_SHARED_MESSAGES} onChange={() => setSelectedMessages(current => toggleSharedSelection(current || [], message.id))} /></label>}
               {isGroup && !mine && <span aria-hidden="true" className="message-avatar">{!continuesNext && <IdentityIcon pubKey={message.senderPubKey} name={displayName(message.senderPubKey)} size={32} />}</span>}

@@ -2,7 +2,7 @@ import type { MessagingEvent, StoredEvent } from "./messaging-types"
 import { verifyProfileMedia } from "./profile-media"
 import { freshProfileGrant, loadProfileState, newerProfile, PROFILE_CHUNK, PROFILE_MAX_TRANSFER, profileCacheKey, profileStorageKey, selectProfileFields, validProfileFields, validProfileState, validProfileValues, validProfileVersion, type ProfileField, type ProfileState, type ProfileValues, type ProfileWire, type ReceivedProfile } from "./profiles"
 
-type Host = { relationshipBoundary?: (peer: string) => number; canSend?: (peer: string) => boolean; owner: string; trusted: (peer: string) => boolean; peers: () => string[]; send: (peer: string, wire: ProfileWire) => Promise<unknown>; changed: () => void; assertActive: () => void }
+type Host = { relationshipBoundary?: (peer: string) => number; canSend?: (peer: string) => boolean; owner: string; trusted: (peer: string) => boolean; peers: () => string[]; send: (peer: string, wire: ProfileWire) => Promise<unknown>; /** Runs once after a group of sends, instead of refreshing the history for each. */ sent?: () => Promise<unknown>; changed: () => void; assertActive: () => void }
 type Transfer = { header: Extract<ProfileWire, { type: "data" | "sync" }>; parts: Map<number, string>; at: number }
 /** All remote optional fields arrive through signed, recipient-encrypted events.
  * Requests establish exact-version support and a fresh receiver-owned token.
@@ -10,6 +10,10 @@ type Transfer = { header: Extract<ProfileWire, { type: "data" | "sync" }>; parts
 export class ProfileService {
   state: ProfileState
   private cache: Record<string, ReceivedProfile> = {}
+  // Checking stored pictures means decoding every one of them, and this runs for each
+  // outgoing piece. Text that has not changed since it was last checked is not checked again.
+  private checkedState?: { text: string; value: ProfileState }
+  private checkedCache?: { text: string; entries: Array<[string, ReceivedProfile]> }
   // Evicted versions must not reappear from an older disk snapshot after quota failure.
   private cacheMinimumRevision = 0
   private requests = new Map<string, { token: string; at: number }>()
@@ -39,8 +43,11 @@ export class ProfileService {
     try {
       const text = localStorage.getItem(profileStorageKey(this.host.owner))
       if (text && text.length <= PROFILE_MAX_TRANSFER) {
-        const parsed: unknown = JSON.parse(text)
-        if (validProfileState(parsed)) latest = parsed
+        if (this.checkedState?.text !== text) {
+          const parsed: unknown = JSON.parse(text)
+          this.checkedState = validProfileState(parsed) ? { text, value: parsed } : undefined
+        }
+        latest = this.checkedState?.value
       }
     } catch { /* Missing or unreadable authority is handled below, never reused. */ }
     if (latest) {
@@ -92,12 +99,14 @@ export class ProfileService {
     try {
       const text = localStorage.getItem(profileCacheKey(this.host.owner))
       if (!text || text.length > 2_000_000) return
-      const values: unknown = JSON.parse(text)
-      if (!values || typeof values !== "object" || Array.isArray(values) || Object.keys(values).length > 200) return
-      for (const [peer, value] of Object.entries(values)) {
-        if (!this.host.trusted(peer) || !value || typeof value !== "object") continue
-        const entry = value as ReceivedProfile
-        if ((entry.sentAt !== undefined && (!Number.isSafeInteger(entry.sentAt) || entry.sentAt < 0 || entry.sentAt > Date.now() + 60000)) || !validProfileVersion(entry) || entry.revision < this.cacheMinimumRevision || !validProfileValues(entry.values)
+      if (this.checkedCache?.text !== text) {
+        const values: unknown = JSON.parse(text)
+        const entries = values && typeof values === "object" && !Array.isArray(values) ? Object.entries(values) as Array<[string, ReceivedProfile]> : []
+        this.checkedCache = { text, entries: entries.length > 200 ? [] : entries.filter(([, entry]) => entry && typeof entry === "object" && validProfileValues(entry.values)) }
+      }
+      for (const [peer, entry] of this.checkedCache.entries) {
+        if (!this.host.trusted(peer)) continue
+        if ((entry.sentAt !== undefined && (!Number.isSafeInteger(entry.sentAt) || entry.sentAt < 0 || entry.sentAt > Date.now() + 60000)) || !validProfileVersion(entry) || entry.revision < this.cacheMinimumRevision
           || !Number.isSafeInteger(entry.receivedAt) || entry.receivedAt < 0 || entry.receivedAt > Date.now() + 60000) continue
         // A stale tab or failed write cannot replace a newer in-memory revoke.
         if (newerProfile(entry, this.cache[peer]) && (this.cache[peer] || Object.keys(this.cache).length < 200)) this.cache[peer] = entry
@@ -259,6 +268,7 @@ export class ProfileService {
   async flush() {
     if (this.flushing) return
     this.flushing = true
+    let sent = false
     try {
       this.reload()
       for (const peer of this.host.peers()) {
@@ -283,7 +293,7 @@ export class ProfileService {
         }
         if (failed.has(item.peer)) { if (this.canDeliver(item.peer, item.wire)) deferred.push(item); continue }
         if (!this.canDeliver(item.peer, item.wire)) continue
-        try { await this.host.send(item.peer, item.wire) }
+        try { await this.host.send(item.peer, item.wire); sent = true }
         catch {
           this.host.assertActive()
           // Optional profile failures must never hold up ordinary messaging or
@@ -293,6 +303,8 @@ export class ProfileService {
         }
       }
       this.pending.unshift(...deferred)
-    } finally { this.flushing = false }
+    } finally {
+      try { if (sent) await this.host.sent?.() } finally { this.flushing = false }
+    }
   }
 }

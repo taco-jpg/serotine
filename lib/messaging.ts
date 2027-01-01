@@ -380,7 +380,7 @@ export class MessagingEngine {
   constructor(identity: Identity, private readonly hosted?: { allowMessage: (record: StoredEvent) => boolean }) {
     this.identity = identity
     this.pluginRegistry = new PluginRegistry(identity.publicKey)
-    this.profiles = new ProfileService({ relationshipBoundary: peer => this.preferences.relationshipBoundaries?.[peer] ?? 0, canSend: peer => this.getDeliveryMode(peer) !== "direct-only", owner: identity.publicKey, trusted: peer => this.trustedPluginPeer(peer), peers: () => [...new Set([...this.contacts.map(contact => contact.pub), ...this.preferences.accepted])].filter(peer => this.trustedPluginPeer(peer)), send: (peer, wire) => this.sendEvent(peer, "profile", { profile: wire }), changed: () => this.emit(), assertActive: () => this.assertActive() })
+    this.profiles = new ProfileService({ relationshipBoundary: peer => this.preferences.relationshipBoundaries?.[peer] ?? 0, canSend: peer => this.getDeliveryMode(peer) !== "direct-only", owner: identity.publicKey, trusted: peer => this.trustedPluginPeer(peer), peers: () => [...new Set([...this.contacts.map(contact => contact.pub), ...this.preferences.accepted])].filter(peer => this.trustedPluginPeer(peer)), send: (peer, wire) => this.sendEvent(peer, "profile", { profile: wire }, undefined, true), sent: () => this.finishGroup(), changed: () => this.emit(), assertActive: () => this.assertActive() })
     this.direct = new DirectTransport(identity, {
       signal: async signal => { await directSignaling(identity, "direct:signal", { signal }) },
       event: event => this.receiveDirectEvent(event),
@@ -769,7 +769,7 @@ export class MessagingEngine {
     }
     return latest?.payload.ttlSeconds ?? 0
   }
-  sendEvent = async (cid: string, kind: EventKind, payload: EventPayload, requiredRoute?: "direct-only"): Promise<string> => {
+  sendEvent = async (cid: string, kind: EventKind, payload: EventPayload, requiredRoute?: "direct-only", grouped = false): Promise<string> => {
     this.assertActive()
     if (!this.key) throw new Error("Your identity is still loading.")
     const owner = this.identity.publicKey
@@ -835,10 +835,24 @@ export class MessagingEngine {
     }
     const event = await signMessagingEvent({ version: 3, id: eventId, author: owner, conversationId: cid, recipients, timestamp, kind, payload, ...(route ? { route } : {}), ...(group ? { group } : {}) }, this.identity)
     if (!await validateMessagingEvent(event)) throw new Error("This message is invalid or too large.")
-    await this.queue(event)
+    await this.queue(event, grouped)
     return event.id
   }
-  private async queue(event: MessagingEvent) {
+  /** Finishes a group of events that were stored without refreshing the history for each one. */
+  private finishGroup = async () => {
+    this.assertActive()
+    try { await this.refresh() } catch (error) { this.fail(error) }
+    this.assertActive()
+    this.queuedRevision++
+    this.requestSync()
+  }
+  private async sendReceipts(targets: Array<{ cid: string; targetId: string }>, receipt: "read" | "delivered") {
+    if (!targets.length) return
+    try {
+      for (const { cid, targetId } of targets) await this.sendEvent(cid, "receipt", { targetId, receipt }, undefined, true)
+    } finally { if (!this.disposed) await this.finishGroup() }
+  }
+  private async queue(event: MessagingEvent, grouped = false) {
     this.assertActive()
     this.assertPrivatePlugin(event.conversationId, event.kind, event.payload)
     if (event.kind === "profile" && !this.profiles.canDeliver(event.conversationId, event.payload.profile!)) throw new Error("Profile sharing changed while preparing the update.")
@@ -854,7 +868,7 @@ export class MessagingEngine {
     // piece would repeatedly clone an entire large file. Its metadata refreshes
     // and starts delivery when preparation finishes; normal sync can also recover
     // already saved pieces if preparation is interrupted.
-    if (isAttachmentChunk(event)) return
+    if (isAttachmentChunk(event) || grouped) return
     // Once durable, a view refresh failure must not make the composer resend it.
     try { await this.refresh() } catch (error) { this.fail(error) }
     this.assertActive()
@@ -1112,7 +1126,7 @@ export class MessagingEngine {
     const unread = messages.filter(m => m.timestamp > (this.preferences.readAt[cid] ?? 0))
     await this.updatePreferences(p => ({ ...p, readAt: { ...p.readAt, [cid]: Math.max(latest, p.readAt[cid] ?? 0) } }))
     const conversation = this.model.conversations.find(c => c.id === cid)
-    if (!validGroupId(cid) && this.preferences.readReceipts && this.getDeliveryMode(cid) !== "direct-only" && conversation && !conversation.request && !conversation.blocked && conversation.members.includes(this.identity.publicKey)) for (const message of unread) await this.sendEvent(cid, "receipt", { targetId: message.id, receipt: "read" })
+    if (!validGroupId(cid) && this.preferences.readReceipts && this.getDeliveryMode(cid) !== "direct-only" && conversation && !conversation.request && !conversation.blocked && conversation.members.includes(this.identity.publicKey)) await this.sendReceipts(unread.map(message => ({ cid, targetId: message.id })), "read")
   }
   getAttachmentChunks = (cid: string, messageId: string): Array<{ index: number; data: string }> => {
     // The previous conversation can remain visible while an identity switch
@@ -1208,7 +1222,7 @@ export class MessagingEngine {
     const owner = this.identity.publicKey
     const hostedAllowed = (record: StoredEvent) => !this.hosted || (record.event.kind === "message" ? this.hosted.allowMessage(record) : ["group-accept", "leave", "profile", "receipt"].includes(record.event.kind))
     const eligible = (record: StoredEvent) => hostedAllowed(record) && record.local && !record.legacy && !this.preferences.closedRetention?.includes(record.event.conversationId) && !isMultiPersonReceipt(record.event) && record.event.route !== "direct-only" && this.getDeliveryMode(record.event.conversationId) !== "direct-only" && (!regularOnly || record.event.kind !== "community")
-      && (!skipChunks || !isAttachmentChunk(record.event)) && (record.event.kind !== "profile" || this.profiles.canDeliver(record.event.conversationId, record.event.payload.profile!)) && record.event.recipients.some(peer => canSendTo(record, peer))
+      && (!skipChunks || !isAttachmentChunk(record.event)) && record.event.recipients.some(peer => canSendTo(record, peer)) && (record.event.kind !== "profile" || this.profiles.canDeliver(record.event.conversationId, record.event.payload.profile!))
     // sync already awaited a current snapshot. Keep its immutable records out
     // of mutable delivery bookkeeping and avoid a second full history read.
     let pending = this.records.filter(eligible).sort(compareOutbox)
@@ -1527,14 +1541,15 @@ export class MessagingEngine {
     this.assertActive()
     const owner = this.identity.publicKey
     const receipted = new Set(this.records.filter(r => r.event.author === owner && r.event.kind === "receipt").map(r => `${conversationForEvent(r.event, owner)}:${r.event.payload.targetId}`))
+    const targets: Array<{ cid: string; targetId: string }> = []
     for (const message of this.model.messages) {
-      this.assertActive()
       if (validGroupId(message.conversationId) || message.senderPubKey === owner || receipted.has(`${message.conversationId}:${message.id}`)) continue
       const conversation = this.model.conversations.find(c => c.id === message.conversationId)
       if (!conversation || conversation.request || conversation.blocked || !conversation.members.includes(owner) || message.route === "direct-only" || this.getDeliveryMode(conversation.id) === "direct-only") continue
       if (message.attachment && !message.attachment.remote && this.getAttachmentChunks(message.conversationId, message.id).length !== message.attachment.chunks) continue
-      await this.sendEvent(message.conversationId, "receipt", { targetId: message.id, receipt: "delivered" })
+      targets.push({ cid: message.conversationId, targetId: message.id })
     }
+    await this.sendReceipts(targets, "delivered")
 
   }
   private async readLegacyInbox() {

@@ -50,14 +50,14 @@ async function openWorld({ origin, seed = 1, phone = false, dark = false, start 
     page.on("filechooser", () => {})
   }
   if (!signedOut) {
-    const bundle = (await esbuild.build({ stdin: { contents: ["messaging", "messaging-store", "identity", "profile-media", "profiles"].map(name => `export * from "./lib/${name}"`).join("\n"), resolveDir: root }, bundle: true, write: false, platform: "browser", format: "iife", globalName: "Fixture", tsconfig: path.join(root, "tsconfig.json") })).outputFiles[0].text
+    const bundle = (await esbuild.build({ stdin: { contents: ["messaging", "messaging-store", "identity", "profile-media", "profiles", "pq-peer"].map(name => `export * from "./lib/${name}"`).join("\n"), resolveDir: root }, bundle: true, write: false, platform: "browser", format: "iife", globalName: "Fixture", tsconfig: path.join(root, "tsconfig.json") })).outputFiles[0].text
     const setup = await context.newPage()
     await setup.route(`${origin}/__world`, route => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>World</title>" }))
     await setup.goto(`${origin}/__world`); await setup.addScriptTag({ content: bundle })
     await setup.evaluate(async () => {
       const identity = async () => {
         const keys = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits", "deriveKey"])
-        return { version: 2, publicKey: Array.from(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)), n => n.toString(16).padStart(2, "0")).join(""), privateKey: await crypto.subtle.exportKey("jwk", keys.privateKey) }
+        return { version: 2, publicKey: Array.from(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)), n => n.toString(16).padStart(2, "0")).join(""), privateKey: { ...await crypto.subtle.exportKey("jwk", keys.privateKey), serotinePQ: Fixture.newPrivateSeed() } }
       }
       const own = await identity(), names = ["Mara", "Jonas", "Ines", "Theo", "妈妈", "Ravi", "A very long contact name that will never fit on one line"]
       const friends = await Promise.all(names.map(identity)), records = [], now = Date.now()
@@ -92,7 +92,7 @@ async function openWorld({ origin, seed = 1, phone = false, dark = false, start 
       await engine.start()
       const group = await engine.createGroup("Weekend trip", [friends[0].publicKey, friends[1].publicKey]).catch(error => console.warn("group", error.message))
       if (group) await engine.sendText(group, "Who is driving?").catch(error => console.warn("group text", error.message))
-      const community = await engine.communities.createCommunity({ name: "Film club", description: "We watch films.", admission: "open" }).catch(error => console.warn("community", error.message))
+      const community = await engine.communities.createCommunity({ name: "Film club", description: "We watch films.", admission: "direct" }).catch(error => console.warn("community", error.message))
       if (community) for (let i = 0; i < 25; i++) await engine.communities.sendMessage(community, engine.communities.model.communities.find(item => item.id === community).channels[0].id, `Film ${i}: worth seeing`).catch(error => console.warn("community text", error.message))
       engine.dispose()
     })

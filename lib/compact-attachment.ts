@@ -1,4 +1,4 @@
-import { MAX_FILE_BYTES, safeFilename, validateAttachmentFile } from "./attachments"
+import { MAX_FILE_BYTES, cut, safeFilename, validateAttachmentFile } from "./attachments"
 
 /** Keep browser compression work bounded independently of conversation limits. */
 export const MAX_COMPACT_INPUT_BYTES = 50 * 1024 * 1024
@@ -43,7 +43,7 @@ export async function compactAttachment(file: File, enabled: boolean): Promise<C
         }
         parts.push(new Uint8Array(value).buffer)
       }
-      compacted = new File(parts, `${safeFilename(file.name).slice(0, 157)}.gz`, {
+      compacted = new File(parts, `${cut(safeFilename(file.name), 157)}.gz`, {
         type: "application/gzip", lastModified: file.lastModified,
       })
     } finally {

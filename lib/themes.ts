@@ -86,8 +86,15 @@ function allowKeys(value: Record<string, unknown>, keys: readonly string[], labe
   }
 }
 
+/** Something a person can see: spaces and invisible characters alone are not a name. */
+export function visibleName(name: string): boolean {
+  return /[^\s\p{Cf}\p{Mn}]/u.test(name)
+}
+
 function readName(value: unknown): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > MAX_THEME_NAME_LENGTH
+  // Direction overrides can make one name read as another.
+  if (typeof value === 'string') value = value.replace(/[\u202a-\u202e\u2066-\u2069]/g, '')
+  if (typeof value !== 'string' || !visibleName(value) || value.length > MAX_THEME_NAME_LENGTH
     || [...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) {
     throw new Error(`Theme name must be 1–${MAX_THEME_NAME_LENGTH} characters without control characters.`)
   }

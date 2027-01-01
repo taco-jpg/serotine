@@ -335,27 +335,47 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   useEffect(() => {
     if (!scroller || typeof ResizeObserver === "undefined") return
     let height = scroller.clientHeight, width = scroller.clientWidth
+    // Text wraps anew at another width. Whoever is reading further up keeps the message they were reading.
+    let reading: { id: string; top: number } | undefined, noting = 0, holding = 0
+    const note = () => {
+      noting = 0
+      if (holding || scroller.clientWidth !== width) return
+      const edge = scroller.getBoundingClientRect().top
+      for (const row of scroller.querySelectorAll<HTMLElement>(".message[id]")) { const box = row.getBoundingClientRect(); if (box.bottom > edge) { reading = { id: row.id, top: box.top - edge }; return } }
+    }
+    const keep = (place: { id: string; top: number }) => {
+      cancelAnimationFrame(holding)
+      let frames = 12
+      const hold = () => {
+        const row = document.getElementById(place.id)
+        if (row) { const off = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - place.top; if (Math.abs(off) > 1) scroller.scrollTop += off }
+        holding = --frames > 0 ? requestAnimationFrame(hold) : 0
+      }
+      hold()
+    }
     const observer = new ResizeObserver(() => {
       const next = scroller.clientHeight
-      if (scroller.clientWidth !== width) { width = scroller.clientWidth; refitText() }
+      const reflowed = scroller.clientWidth !== width
+      if (reflowed) { width = scroller.clientWidth; refitText() }
       const settled = () => (nearBottom.current || pinnedToEnd.current) && performance.now() > jumpingUntil.current
       // Let Virtuoso re-measure rows that reflowed at the new size before settling on the end.
       if (next !== height && settled()) {
         scroller.scrollTop = scroller.scrollHeight
         requestAnimationFrame(() => requestAnimationFrame(() => { if (settled()) scroller.scrollTop = scroller.scrollHeight }))
-      }
+      } else if (reflowed && reading && performance.now() > jumpingUntil.current) keep(reading)
       height = next
     })
     observer.observe(scroller)
     // Only a person leaves the end of the list. Virtuoso replacing estimated row
     // heights with measured ones also moves scrollTop; that must not unpin it.
     let gestureUntil = 0, dragging = false
-    const gesture = () => { gestureUntil = performance.now() + 400 }
+    const gesture = () => { gestureUntil = performance.now() + 400; cancelAnimationFrame(holding); holding = 0 }
     const wheel = (event: WheelEvent) => { if (event.deltaY < 0) gesture() }
     const key = (event: KeyboardEvent) => { if (["ArrowUp", "PageUp", "Home", " "].includes(event.key)) gesture() }
     const press = (event: PointerEvent) => { if (event.target === scroller) dragging = true }
     const release = () => { dragging = false }
     const trackPin = () => {
+      if (!noting) noting = window.setTimeout(note, 120)
       if (performance.now() < jumpingUntil.current) return
       const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 4
       if (atEnd) pinnedToEnd.current = true
@@ -369,7 +389,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     scroller.addEventListener("pointerdown", press)
     window.addEventListener("pointerup", release)
     return () => {
-      observer.disconnect()
+      observer.disconnect(); clearTimeout(noting); cancelAnimationFrame(holding)
       scroller.removeEventListener("scroll", trackPin); scroller.removeEventListener("wheel", wheel); scroller.removeEventListener("touchmove", gesture)
       scroller.removeEventListener("keydown", key); scroller.removeEventListener("pointerdown", press); window.removeEventListener("pointerup", release)
     }
@@ -427,7 +447,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     return () => window.removeEventListener("keydown", key)
   }, [selecting])
   const jumpToLatest = () => {
-    setQuery(""); nearBottom.current = true; jumpingUntil.current = 0; setAwayFromBottom(false); setUnseen(0)
+    nearBottom.current = true; jumpingUntil.current = 0; setAwayFromBottom(false); setUnseen(0)
     if (window.location.hash) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search)
     // A distant jump lands instantly and stays pinned while rows settle; a short one glides and pins on arrival.
     const smooth = nearbyIndex(messages.length - 1)
@@ -590,7 +610,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
     <span className="sr-only" role="status" aria-live="polite">{announcement}</span>
     <div className="thread-scroll">
     {status !== "online" && !error && <div role="status" className="thread-pill" data-status={status}><span>{status === "connecting" ? <Loader2 className="animate-spin" /> : <i aria-hidden="true" />}{statusLabel}</span></div>}
-    <Virtuoso key={`${myPub}:${conversationId}`} ref={messagesList} data={messages} context={listContext} components={listComponents} computeItemKey={(_, message) => message.id} role="region" aria-label="Conversation messages" tabIndex={0} className="thread-list" style={{ minHeight: 0 }} alignToBottom initialTopMostItemIndex={messages.length ? lastItem : undefined} followOutput={followOutput} increaseViewportBy={listOverscan} rangeChanged={range => { visibleRange.current = range }} totalListHeightChanged={() => { if (pinnedToEnd.current && scroller) scroller.scrollTop = scroller.scrollHeight }} atBottomThreshold={120} atBottomStateChange={atBottom => { const wasNearBottom = nearBottom.current; nearBottom.current = atBottom; setAwayFromBottom(!atBottom); if (atBottom) { setUnseen(0); if (!wasNearBottom) acknowledgeVisible() } }} scrollerRef={node => { const element = node instanceof HTMLElement ? node : null; messagesViewport.current = element as HTMLDivElement | null; if (element) { element.style.overflowX = "hidden"; element.style.overflowAnchor = "none" } setScroller(element) }} itemContent={(index, message) => <MessageRow shows={[
+    <Virtuoso key={`${myPub}:${conversationId}`} ref={messagesList} data={messages} context={listContext} components={listComponents} computeItemKey={(_, message) => message.id} role="region" aria-label="Conversation messages" tabIndex={0} className="thread-list" style={{ minHeight: 0 }} alignToBottom defaultItemHeight={48} initialTopMostItemIndex={messages.length ? lastItem : undefined} followOutput={followOutput} increaseViewportBy={listOverscan} rangeChanged={range => { visibleRange.current = range }} totalListHeightChanged={() => { if (pinnedToEnd.current && scroller) scroller.scrollTop = scroller.scrollHeight }} atBottomThreshold={120} atBottomStateChange={atBottom => { const wasNearBottom = nearBottom.current; nearBottom.current = atBottom; setAwayFromBottom(!atBottom); if (atBottom) { setUnseen(0); if (!wasNearBottom) acknowledgeVisible() } }} scrollerRef={node => { const element = node instanceof HTMLElement ? node : null; messagesViewport.current = element as HTMLDivElement | null; if (element) { element.style.overflowX = "hidden"; element.style.overflowAnchor = "none" } setScroller(element) }} itemContent={(index, message) => <MessageRow shows={[
           message, messages[index - 1], messages[index + 1], message.replyTo && byId.get(message.replyTo), messaging, identity, myPub, displayName, today, privateMode, directOnly, isSelf, isGroup,
           usable, ready, sending, deleting, actionBusy, searchTerm, activeMatch === message.id || highlightedId === message.id, copiedMessage === message.id, retrying === message.id,
           selectedMessages?.includes(message.id), selectedMessages && selectedMessages.length >= MAX_SHARED_MESSAGES, message.delivery === "failed" && (deliveryError || sendError),

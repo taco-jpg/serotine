@@ -279,7 +279,7 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
     setPreparing(true)
     setError("")
     try {
-      if (queueRef.current.length + files.length > MAX_QUEUED_FILES) throw new Error(`You can queue up to ${MAX_QUEUED_FILES} files. Send or remove a file before adding more.`)
+      if (queueRef.current.length + files.length > MAX_QUEUED_FILES) throw new Error(queueRef.current.length ? `You can queue up to ${MAX_QUEUED_FILES} files. Send or remove a file before adding more.` : `You can send up to ${MAX_QUEUED_FILES} files at once. Choose fewer.`)
       const prepared: PendingFile[] = []
       for (const original of files) {
         validateAttachmentFile(original, autoCompact ? MAX_FILE_BYTES : maxFileBytes)

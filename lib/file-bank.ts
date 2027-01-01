@@ -186,7 +186,7 @@ export async function renameBankFile(owner: string, id: string, name: string): P
     const metadata = tx.objectStore("metadata")
     const row = await metadata.get(id)
     if (!row) throw new Error("This saved file was removed. Choose another file.")
-    await metadata.put({ ...row, name: safeFilename(name) })
+    await metadata.put({ ...row, name: safeFilename(name.replace(/[/\\]/g, "-")) })
   })
 }
 

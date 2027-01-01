@@ -37,7 +37,11 @@ export function SealProvider({ children }: { children: ReactNode }) {
   }, [])
   const value = useMemo(() => ({
     channel, sent,
-    send: async (text: string) => setSent({ text, packet: channel ? await channel.seal(text) : placeholderPacket(text) }),
+    send: async (text: string) => {
+      const packet = channel ? await channel.seal(text) : placeholderPacket(text)
+      // The same words stay the same packet, so bytes somebody is already changing are not swapped under them.
+      setSent(prior => prior.text === text ? prior : { text, packet })
+    },
   }), [channel, sent])
   return <Seal.Provider value={value}>{children}</Seal.Provider>
 }
@@ -64,7 +68,14 @@ function spread(event: MouseEvent, change: () => void) {
   root.dataset.spread = ""
   const transition = document.startViewTransition(async () => { flushSync(change); await new Promise(resolve => setTimeout(resolve, 30)) })
   transition.ready.then(() => root.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${reach}px at ${x}px ${y}px)`] }, { duration: 620, easing: "cubic-bezier(.5, 0, .2, 1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {})
-  transition.finished.finally(() => { delete root.dataset.spread })
+  // While a transition runs, the browser gives every press to the bare page. End it and pass the press on.
+  const hurry = () => transition.skipTransition()
+  const pass = (press: globalThis.MouseEvent) => {
+    if (press.target !== root) return
+    void transition.finished.finally(() => { const under = document.elementFromPoint(press.clientX, press.clientY)?.closest<HTMLElement>("a, button, input, textarea"); under?.focus({ preventScroll: true }); under?.click() })
+  }
+  addEventListener("pointerdown", hurry); addEventListener("click", pass)
+  transition.finished.finally(() => { delete root.dataset.spread; removeEventListener("pointerdown", hurry); setTimeout(() => removeEventListener("click", pass), 400) })
 }
 
 export function ThemeToggle({ className = styles.themeToggle }: { className?: string }) {
@@ -72,7 +83,7 @@ export function ThemeToggle({ className = styles.themeToggle }: { className?: st
   const hydrated = useHydrated()
   const next = resolvedTheme === "dark" ? "light" : "dark"
   return <Button variant="ghost" isIconOnly isDisabled={!hydrated} className={className}
-    label={hydrated ? `Switch to ${next} theme` : "Change color theme"} onClick={event => spread(event as MouseEvent, () => setTheme(next))}
+    label={hydrated ? `Switch to ${next} theme` : "Change color theme"} onClick={event => spread(event as MouseEvent, () => setTheme(document.documentElement.classList.contains("dark") ? "light" : "dark"))}
     icon={<svg className={styles.themeGlyph} viewBox="0 0 20 20" fill="none" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="7.5" stroke="currentColor" strokeWidth="1.5" /><path d="M10 2.5a7.5 7.5 0 0 1 0 15Z" fill="currentColor" /></svg>} />
 }
 

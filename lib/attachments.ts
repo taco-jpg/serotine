@@ -34,11 +34,16 @@ export function legacyAttachmentFileLimit(group?: GroupState): number {
   return Math.min(LEGACY_MAX_FILE_BYTES, Math.floor(chunks * ATTACHMENT_CHUNK_BYTES / mib) * mib)
 }
 
+/** Cuts to a length without splitting an emoji in half. */
+export function cut(text: string, length: number): string {
+  return text.slice(0, length).replace(/[\uD800-\uDBFF]$/, "")
+}
+
 export function safeFilename(name: string): string {
   const leaf = name.replace(/\\/g, "/").split("/").pop() || "attachment"
   const printable = Array.from(leaf, character => character.charCodeAt(0) < 32 || (character.charCodeAt(0) >= 127 && character.charCodeAt(0) <= 159) ? "_" : character).join("")
-  const clean = printable.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069<>:"|?*]/g, "_")
-    .replace(/^[.\s]+|[.\s]+$/g, "").slice(0, 160)
+  const clean = cut(printable.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069<>:"|?*]/g, "_")
+    .replace(/^[.\s]+|[.\s]+$/g, ""), 160)
   return clean && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(clean) ? clean : `attachment-${clean || "file"}`
 }
 

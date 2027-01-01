@@ -21,6 +21,7 @@ import {
   type ColorTheme,
   type ThemeColors,
   type ThemeMode,
+  visibleName,
 } from "@/lib/themes"
 
 const colorFields: { key: keyof ThemeColors; label: string }[] = [
@@ -119,7 +120,8 @@ function ThemeSettingsContent({ onClose, initialError }: { onClose: () => void; 
     const next = copyTheme(source)
     if (!editing) {
       next.id = `custom-${crypto.randomUUID()}`
-      next.name = `${source.name} custom`.slice(0, MAX_THEME_NAME_LENGTH)
+      const end = " custom"
+      next.name = `${source.name.slice(0, MAX_THEME_NAME_LENGTH - end.length).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}${end}`
     }
     setDraft(next)
     setPreviewMode(appearance)
@@ -146,7 +148,7 @@ function ThemeSettingsContent({ onClose, initialError }: { onClose: () => void; 
       const imported = parseThemeFile(raw)
       setDraft({ ...imported, id: `custom-${crypto.randomUUID()}` })
       setPreviewMode(appearance)
-      setNotice("Theme imported for preview. Save & apply when you are ready.")
+      setNotice(preferences.customThemes.length < MAX_CUSTOM_THEMES ? "Theme imported for preview. Save & apply when you are ready." : "Theme imported for preview only.")
     } catch (cause) {
       if (generation === importGeneration.current) setError(errorMessage(cause))
     } finally {
@@ -241,14 +243,13 @@ function ThemeSettingsContent({ onClose, initialError }: { onClose: () => void; 
                   if (basePreset) setDraft({ ...draft, light: { ...basePreset.light }, dark: { ...basePreset.dark } })
                   setError("")
                 }}>Reset colors to {basePreset?.name}</Button>
-                <Button type="button" variant="ghost" size="sm" onClick={restoreDefault}>Restore default palette</Button>
               </div>
             </div>
           </div>
           {!isSavedDraft && preferences.customThemes.length >= MAX_CUSTOM_THEMES && <p className="help">You have {MAX_CUSTOM_THEMES} custom themes. Delete one to save another.</p>}
           <DialogFooter>
             <Button type="button" variant="secondary" onClick={() => { setDraft(null); setError(""); setNotice("") }}>Cancel</Button>
-            <Button type="submit" disabled={!ready || !draft.name.trim() || (!isSavedDraft && preferences.customThemes.length >= MAX_CUSTOM_THEMES)}>Save & apply</Button>
+            <Button type="submit" disabled={!ready || !visibleName(draft.name) || (!isSavedDraft && preferences.customThemes.length >= MAX_CUSTOM_THEMES)}>Save & apply</Button>
           </DialogFooter>
         </form>
       ) : (

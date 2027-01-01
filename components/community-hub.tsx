@@ -122,6 +122,14 @@ type OwnershipConfirmation =
   | { kind: "transfer"; target: string; keepAsCoOwner: boolean }
   | { kind: "delete" }
 
+const sameName = (left: string, right: string) => left.trim().toLocaleLowerCase() === right.trim().toLocaleLowerCase()
+/** A name like channel-4 that no other channel has yet. */
+function freeName(word: string, channels: CommunityChannel[]) {
+  let number = channels.length + 1
+  while (channels.some(channel => sameName(channel.name, `${word}-${number}`))) number++
+  return `${word}-${number}`
+}
+
 function CommunitySettings({ api, community, displayName, initialTab = "about", onClose, onCompleted }: {
   api: CommunityApi; community: CommunityRecord; displayName: (pub: string) => string
   initialTab?: SettingsTab; onClose: () => void; onCompleted: (message: string) => void
@@ -173,6 +181,7 @@ function CommunitySettings({ api, community, displayName, initialTab = "about", 
   const reports = api.model.reports.filter(item => item.communityId === community.id)
   const successors = community.effectiveMembers.filter(pub => pub !== community.owner)
   const validSuccessor = successors.includes(successor)
+  const repeated = channels.find((item, index) => item.name.trim() && channels.findIndex(other => sameName(other.name, item.name)) !== index)
   const updateChannel = (id: string, changes: Partial<CommunityChannel>) => setChannels(current => current.map(item => item.id === id ? { ...item, ...changes } : item))
   const ask = (value: OwnershipConfirmation) => { setError(""); setNotice(""); setDeleteName(""); setConfirmation(value) }
   const confirm = async (event: FormEvent) => {
@@ -226,10 +235,11 @@ function CommunitySettings({ api, community, displayName, initialTab = "about", 
               <select aria-label={`Who can ${channel.kind === "voice" ? "join" : "post in"} ${channel.name}`} value={channel.posting} onChange={event => updateChannel(channel.id, { posting: event.target.value as CommunityChannel["posting"] })}><option value="members">{channel.kind === "voice" ? "All members can join" : "Everyone can post"}</option><option value="moderators">{channel.kind === "voice" ? "Owners and moderators only" : "Announcements"}</option></select>
               <button type="button" className="thread-action" aria-label={`Remove channel ${channel.name}`} title="Remove channel" disabled={channels.length <= 1 || busy} onClick={() => setChannels(current => current.filter(item => item.id !== channel.id))}><Trash2 /></button>
             </div>)}
-            <div className="community-actions my-3"><Button type="button" variant="outline" size="sm" disabled={channels.length >= 8 || busy} onClick={() => setChannels(current => [...current, { id: crypto.randomUUID(), name: `channel-${current.length + 1}`, posting: "members", kind: "text" }])}><Hash className="size-4" />Add text channel</Button><Button type="button" variant="outline" size="sm" disabled={channels.length >= 8 || busy} onClick={() => setChannels(current => [...current, { id: crypto.randomUUID(), name: `voice-${current.length + 1}`, posting: "members", kind: "voice" }])}><Volume2 className="size-4" />Add voice channel</Button></div>
+            <div className="community-actions my-3"><Button type="button" variant="outline" size="sm" disabled={channels.length >= 8 || busy} onClick={() => setChannels(current => [...current, { id: crypto.randomUUID(), name: freeName("channel", current), posting: "members", kind: "text" }])}><Hash className="size-4" />Add text channel</Button><Button type="button" variant="outline" size="sm" disabled={channels.length >= 8 || busy} onClick={() => setChannels(current => [...current, { id: crypto.randomUUID(), name: freeName("voice", current), posting: "members", kind: "voice" }])}><Volume2 className="size-4" />Add voice channel</Button></div>
             <p className="community-note">Voice channels are live, with no recording or message history. Removed channels disappear from navigation.</p>
+            {repeated && <p role="alert">Two channels are called “{repeated.name.trim()}”. Give each one its own name.</p>}
           </fieldset>
-          <Button type="submit" className="justify-self-start" disabled={busy || settingsConflict || !name.trim() || channels.some(channel => !channel.name.trim())}>{busy && <Loader2 className="size-4 animate-spin" />}{owner ? "Save settings" : "Request settings update"}</Button>
+          <Button type="submit" className="justify-self-start" disabled={busy || settingsConflict || !name.trim() || !!repeated || channels.some(channel => !channel.name.trim())}>{busy && <Loader2 className="size-4 animate-spin" />}{owner ? "Save settings" : "Request settings update"}</Button>
         </form> : <div className="community-form">
           <p className="whitespace-pre-wrap break-words">{community.description || "No description yet."}</p>
           <p className="community-note">{community.admission === "approval" ? "Joining requires approval." : "Anyone with a valid invite may request admission."} {community.joiningPaused && "New memberships are paused."} New members see messages sent after they join.</p>
@@ -289,7 +299,7 @@ function CommunitySettings({ api, community, displayName, initialTab = "about", 
         <section className="community-section"><h3>Co-owners</h3><p className="community-note">Co-owners can manage settings, channels, moderators, and members. Their changes wait for you to have Serotine open. Only you can assign co-owners, transfer ownership, delete the community, generate invitations, and complete admissions.</p><Button size="sm" variant="outline" className="justify-self-start" onClick={() => setTab("members")}><Users className="size-4" />Manage co-owners</Button></section>
         <section className="community-section"><h3>Transfer ownership</h3>
           {successors.length > 0 ? <>
-            <div className="community-field"><Label htmlFor="community-successor">New primary owner</Label><select id="community-successor" value={validSuccessor ? successor : ""} onChange={event => setSuccessor(event.target.value)}><option value="" disabled>Choose a current member</option>{successors.map(pub => <option key={pub} value={pub}>{displayName(pub)} · {shortAddress(pub)}</option>)}</select></div>
+            <div className="community-field"><Label htmlFor="community-successor">New primary owner</Label><select id="community-successor" value={validSuccessor ? successor : ""} onChange={event => setSuccessor(event.target.value)}><option value="" disabled>Choose a current member</option>{successors.map(pub => <option key={pub} value={pub}>{displayName(pub)}{displayName(pub) !== shortAddress(pub) && ` · ${shortAddress(pub)}`}</option>)}</select></div>
             {validSuccessor && <p className="break-all font-mono text-xs text-muted-foreground" aria-label="New owner public address">{successor}</p>}
             <label className="community-check"><input type="checkbox" checked={keepAsCoOwner} onChange={event => setKeepAsCoOwner(event.target.checked)} />Keep me as a co-owner</label>
             <p className="community-note">Channels, members, and existing message history stay in place. Previous invitations are revoked. {keepAsCoOwner ? "You keep co-owner permissions." : "You become a regular member and can leave afterward."} The new primary owner must open Serotine to receive the transfer and manage the community.</p>
@@ -420,7 +430,8 @@ export function CommunityHub() {
     consumeInvite(); window.addEventListener("hashchange", consumeInvite)
     return () => window.removeEventListener("hashchange", consumeInvite)
   }, [api.identity, api.ready, api.model.communities, owner, selectionOwner])
-  useEffect(() => { setSettingsOpen(false) }, [key])
+  const communityId = community?.id
+  useEffect(() => { setSettingsOpen(false) }, [owner, communityId])
   if (!api.ready || !api.identity || selectionOwner !== owner) return <div className="community"><p role="status" className="community-loading"><Loader2 className="animate-spin" />Loading communities…</p></div>
   const notices = <>
     {(error || api.error) && <div className="thread-alert"><p role="alert">{error || api.error}</p>{error && <button type="button" className="thread-action" aria-label="Dismiss community error" title="Dismiss" onClick={() => setError("")}><X /></button>}</div>}
@@ -436,7 +447,7 @@ export function CommunityHub() {
       <aside ref={panel} id="community-panel" className="community-panel" aria-label="Community">
         <div className="community-head">
           <DropdownMenu>
-            <DropdownMenuTrigger asChild><button type="button" className="community-switch" aria-label="Choose community" aria-describedby="community-name" title={community.name}><CommunityAvatar id={community.id} name={community.name} size={36} /><span id="community-name">{community.name}</span><ChevronDown aria-hidden="true" /></button></DropdownMenuTrigger>
+            <DropdownMenuTrigger asChild><button type="button" className="community-switch" aria-label="Choose community" aria-describedby="community-current" title={community.name}><CommunityAvatar id={community.id} name={community.name} size={36} /><span id="community-current">{community.name}</span><ChevronDown aria-hidden="true" /></button></DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-64">
               {communities.length > 1 && <>{communities.map(item => <DropdownMenuItem key={item.id} aria-current={item.id === community.id || undefined} className="min-h-11" onSelect={() => { setSelectedId(item.id); setChannelId(""); setPendingCommunityId("") }}>
                 <CommunityAvatar id={item.id} name={item.name} size={28} /><span className="min-w-0 flex-1 truncate">{item.name}</span>{item.id === community.id ? <Check /> : item.unreadCount > 0 && <span className="count-badge" aria-label={`${item.unreadCount} unread`} data-muted={item.notificationMode === "muted" || undefined}>{item.unreadCount > 99 ? "99+" : item.unreadCount}</span>}

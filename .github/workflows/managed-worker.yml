@@ -39,11 +39,11 @@ jobs:
           cache: npm
       - uses: dtolnay/rust-toolchain@1.101.0
       - run: npm ci
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
       - run: npm run build:client
       - run: cargo build --locked -p serotine-server
-      - run: rustup target add wasm32-unknown-unknown
       - run: cargo build --manifest-path managed-worker/Cargo.toml --target wasm32-unknown-unknown --release --features wasm
-      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
       - name: Generate local WASM policy binding
         run: |
           dir="$(cargo metadata --no-deps --format-version 1 --manifest-path managed-worker/Cargo.toml | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"

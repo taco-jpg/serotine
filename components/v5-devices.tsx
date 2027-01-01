@@ -7,7 +7,7 @@ import { importKey } from "@/lib/crypto"
 import type { Identity } from "@/lib/identity"
 import { checkFullBackup, exportFullBackup } from "@/lib/full-backup"
 import { saveDownload } from "@/lib/save-download"
-import { witnessed } from "@/lib/v5/witness"
+import { v5Migration, witnessed } from "@/lib/v5/witness"
 import { linkV5, manageV5 } from "@/lib/v5/vault"
 
 export function V5Devices({ identity, onBusyChange }: { identity: Identity; onBusyChange?: (busy: boolean) => void }) {
@@ -42,9 +42,9 @@ export function V5Devices({ identity, onBusyChange }: { identity: Identity; onBu
       setBusy(false); onBusyChange?.(false)
     }
   }
-  return <section className="set" aria-label="V5 preview">
-    <h3>V5 preview</h3>
-    <p className="help">Use test accounts only. This experimental protocol has no independent audit. Sync pending chats on all devices first. After enrollment this account requires v5. Contacts must also enroll.</p>
+  return <section className="set" aria-label={v5Migration ? "V5 devices" : "V5 preview"}>
+    <h3>{v5Migration ? "V5 devices" : "V5 preview"}</h3>
+    {!v5Migration && <p className="help">Use test accounts only. This experimental protocol has no independent audit. Sync pending chats on all devices first. After enrollment this account requires v5. Contacts must also enroll.</p>}
     <p className="help">{witnessed ? "Messages require fresh signatures from independent directory witnesses." : "No witnesses configured. This build allows v5 only on localhost."}</p>
     {devices ? <>
       <p role="status">V5 linked on this device</p>
@@ -56,7 +56,7 @@ export function V5Devices({ identity, onBusyChange }: { identity: Identity; onBu
           <Button type="button" variant="ghost" disabled={busy} onClick={() => setRemove("")}>Cancel</Button></>
           : <Button type="button" variant="secondary" disabled={busy} onClick={() => setRemove(device)}>Remove device</Button>}
       </div>)}
-    </> : <>
+    </> : !v5Migration && <>
       <p className="help">Keep your address and local history. A verified encrypted backup downloads before enrollment. Restore it on another installation and link that installation separately.</p>
       <Input type="password" autoComplete="new-password" aria-label="V5 backup password" placeholder="Backup password (12+ characters)" value={password} disabled={busy} onChange={e => setPassword(e.target.value)} />
       <Input type="password" autoComplete="new-password" aria-label="Confirm v5 backup password" placeholder="Repeat password" value={confirm} disabled={busy} onChange={e => setConfirm(e.target.value)} />

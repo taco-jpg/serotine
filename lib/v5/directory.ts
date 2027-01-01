@@ -2,7 +2,7 @@ import { ml_dsa87 } from "@noble/post-quantum/ml-dsa.js"
 import { apiFetch } from "../../native/shared/transport"
 import { arrayBufferToBase64 as b64, arrayBufferToHex as hex, hexToArrayBuffer } from "../encoding"
 import { deviceFor, recipientKeys, PeerKeyError } from "../pq-peer"
-import { localPreview, witnessed, verifyWitnesses } from "./witness"
+import { localPreview, witnessed, verifyWitnesses, v5Migration } from "./witness"
 import { bundleId, decode, encoder, ecSignature, exactFields } from "../pq-public"
 import { createRequestProof } from "../request-auth"
 import { PUBLIC_KEY_PATTERN } from "../protocol"
@@ -50,7 +50,7 @@ const changeText = (owner: string, d: Omit<Change, keyof Signature>) =>
 const keyText = (owner: string, device: string, k: Omit<Offer, keyof Signature>) =>
   ["Serotine-V5-Prekey", owner, device, k.id, k.expires, k.bundle]
 
-export async function directory(key: CryptoKey, address: string, pins: Pins, management = false): Promise<Roster> {
+export async function directory(key: CryptoKey, address: string, pins: Pins, management = false, joining = false): Promise<Roster> {
   requireV5(PUBLIC_KEY_PATTERN.test(address))
   requireV5(witnessed || localPreview(), "This preview needs pinned directory witnesses outside localhost.")
   const { changes, witnesses } = await request<{ changes: string[]; witnesses: string[] }>(key, "directory", { address })
@@ -79,10 +79,20 @@ export async function directory(key: CryptoKey, address: string, pins: Pins, man
   }
   // A new head is allowed to be registered before observers see it. Message
   // traffic requires fresh receipts for the head and the complete key binding.
-  if (!management && witnessed && revision) {
+  if (!management && witnessed && (revision || joining)) {
     const binding = await bundleId(await recipientKeys(key, address))
-    requireV5(await verifyWitnesses({ address, revision, head, binding }, witnesses),
-      "Waiting for independent witnesses to confirm the current device list. Please retry.")
+    const checkpoint = { address, revision, head, binding }
+    let proofs = witnesses
+    // A quiet address might have no fresh observations. Wait for the pinned
+    // operators, never accepting receipts for a different history.
+    for (let attempt = 0; !await verifyWitnesses(checkpoint, proofs); attempt++) {
+      requireV5(v5Migration && attempt < 12,
+        "Waiting for independent witnesses to confirm the current device list. Please retry.")
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      const updated = await request<{ changes: string[]; witnesses: string[] }>(key, "directory", { address })
+      requireV5(JSON.stringify(updated.changes) === JSON.stringify(changes), "Device list changed. Please retry.")
+      proofs = updated.witnesses
+    }
   }
   if (revision) pins[address] = { head, revision }
   return { devices, changes: history, head, revision }

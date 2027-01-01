@@ -1,5 +1,6 @@
 import { PEER_ONLY, PEER_LIMITS } from "./peer-mode"
 import { maintainV5, releaseV5, v5Required } from "./v5/vault"
+import { v5Migration } from "./v5/witness"
 import { sendId, receiveId } from "./v5/packets"
 import { rustClient } from "./rust-client"
 import { enrollDevice, KeyStorageError, PeerKeyError } from "./pq-peer"
@@ -649,6 +650,19 @@ export class MessagingEngine {
   private assertActive() { if (this.disposed) throw new Error("Your identity changed. Reopen this conversation before continuing.") }
   private emit() { if (!this.disposed) this.listeners.forEach(listener => listener()) }
   private fail(error: unknown) { if (this.disposed) return; this.error = error instanceof Error ? error.message : "Messages could not be synchronized."; this.status = "offline"; this.emit() }
+  // One-time inbox drain after the relay has stopped accepting v4 sends.
+  // Keep the local outbox for v5 delivery. No receipts, automatic replies,
+  // notifications, legacy deletes or transport startup during this import.
+  async collectForUpgrade() {
+    const owner = this.identity.publicKey
+    if (!v5Migration || v5Required(owner)) return
+    this.key = await importKey(this.identity.privateKey, "encryption", "private")
+    await migrateLegacyHistory(owner)
+    await this.migrateLocalHistory()
+    await this.refresh()
+    await this.readFeed(true)
+    await this.readLegacyInbox(true)
+  }
   async start() {
     this.assertActive()
     this.key = await importKey(this.identity.privateKey, "encryption", "private")
@@ -1414,7 +1428,7 @@ export class MessagingEngine {
       })
     } catch { /* Missing storage, revoked consent or companion failure must not disrupt delivery. */ }
   }
-  private async readFeed() {
+  private async readFeed(importing = false) {
     this.assertActive()
     const owner = this.identity.publicKey
     let after = await getSyncCursor(owner)
@@ -1457,6 +1471,9 @@ export class MessagingEngine {
         this.assertActive()
         let event: MessagingEvent
         try {
+          // A linked installation may already be receiving v5. Never move
+          // the cursor beyond an unread v5 packet before vault enrollment.
+          if (importing && JSON.parse(packet.encryptedData)?.version === 5) return
           const peer = packet.senderPubKey === owner ? packet.recipientPubKey : packet.senderPubKey
           event = JSON.parse(await decryptFromPeer(packet.encryptedData, this.key!, peer, packet.senderPubKey === owner ? "outgoing" : "incoming", packet.id)) as MessagingEvent
           if (!await validateMessagingEvent(event, packet) || event.route === "direct-only") continue
@@ -1478,6 +1495,12 @@ export class MessagingEngine {
         if (!existing && event.author !== owner && (VISIBLE_KINDS.has(event.kind) || (event.kind === "community" && ["message", "attachment", "poll"].includes(event.payload.community?.type ?? ""))) && packet.createdAt >= this.initializedAt) notifications.push(event.id)
       }
       if (changed) await this.refresh()
+      if (importing) {
+        after = result.nextCursor
+        await saveSyncCursor(owner, after)
+        hasMore = result.hasMore
+        continue
+      }
       await this.respondPluginCapabilities()
       if (admissionChanged) await this.refreshGroupAdmissions(true)
       this.assertActive()
@@ -1583,13 +1606,13 @@ export class MessagingEngine {
     await this.sendReceipts(targets, "delivered")
 
   }
-  private async readLegacyInbox() {
+  private async readLegacyInbox(importing = false) {
     this.assertActive()
     const owner = this.identity.publicKey
     let existing: Map<string, StoredEvent> | undefined
     let changed = false
     let after: { createdAt: number; id: string; senderPubKey: string } | undefined
-    for (let page = 0; page < 10 && !this.disposed; page++) {
+    for (let page = 0; (importing || page < 10) && !this.disposed; page++) {
       const data = after ? { after } : {}
       const proof = await createRequestProof("message:inbox", data, this.identity.privateKey, owner)
       this.assertActive()
@@ -1606,14 +1629,24 @@ export class MessagingEngine {
           if (!isEnvelope(envelope, packet.senderPubKey, owner) || envelope.id !== packet.id) continue
           await this.persistLegacyEvents(await legacyMessageEvents(envelope), false, packet.createdAt, existing)
           changed = true
+          if (importing) continue
           this.assertActive()
           const ack = { id: packet.id, senderPubKey: packet.senderPubKey }
           const ackProof = await createRequestProof("message:ack", ack, this.identity.privateKey, owner)
           this.assertActive()
           await deleteMessage(ack, ackProof)
-        } catch { if (this.disposed) return; /* Keep unpersisted legacy messages at the relay. */ }
+        } catch (error) {
+          if (importing) throw error
+          if (this.disposed) return
+          // Keep unpersisted legacy messages at the relay.
+        }
       }
       if (!result.nextCursor) break
+      if (importing && after && (result.nextCursor.createdAt < after.createdAt ||
+        (result.nextCursor.createdAt === after.createdAt && (result.nextCursor.id < after.id ||
+          (result.nextCursor.id === after.id && result.nextCursor.senderPubKey <= after.senderPubKey))))) {
+        throw new Error("Older messages stopped syncing. Retry before upgrading.")
+      }
       after = result.nextCursor
     }
     return changed

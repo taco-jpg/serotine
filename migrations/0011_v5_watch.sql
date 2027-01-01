@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS V5Watch (
+  owner TEXT PRIMARY KEY NOT NULL,
+  expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS v5_watch_expiry ON V5Watch(expires);

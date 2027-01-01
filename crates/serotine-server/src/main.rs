@@ -55,6 +55,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config: Config {
             v5_witness_keys: std::env::var("SEROTINE_V5_WITNESS_KEYS").ok(),
             v5_preview: std::env::var("SEROTINE_V5_PREVIEW").as_deref() == Ok("1"),
+            v5_migration: std::env::var("SEROTINE_V5_MIGRATION").as_deref() == Ok("1"),
             giphy_api_key: std::env::var("NEXT_PUBLIC_GIPHY_API_KEY").ok(),
             stun_urls,
             ..Config::default()

@@ -72,6 +72,7 @@ impl std::error::Error for Error {}
 #[derive(Debug, Clone, Default)]
 pub struct Config {
     pub v5_preview: bool,
+    pub v5_migration: bool,
     pub v5_witness_keys: Option<String>,
     pub giphy_api_key: Option<String>,
     pub summary_enabled: bool,

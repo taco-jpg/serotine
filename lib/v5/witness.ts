@@ -2,7 +2,9 @@ import { verifyRequestProofResult } from "../request-auth"
 import type { RequestProof } from "../protocol"
 
 declare const __SEROTINE_V5_WITNESS_KEYS__: string[]
-const keys = typeof __SEROTINE_V5_WITNESS_KEYS__ === "undefined" ? [] : __SEROTINE_V5_WITNESS_KEYS__
+declare const __SEROTINE_V5_MIGRATION__: boolean
+export const v5Migration = typeof __SEROTINE_V5_MIGRATION__ !== "undefined" && __SEROTINE_V5_MIGRATION__
+export const keys = typeof __SEROTINE_V5_WITNESS_KEYS__ === "undefined" ? [] : __SEROTINE_V5_WITNESS_KEYS__
 export const witnessed = keys.length > 0
 export const localPreview = () => ["127.0.0.1", "[::1]", "localhost"].includes(location.hostname)
 

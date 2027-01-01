@@ -10,7 +10,8 @@ module.exports = async function checkRelay(origin) {
   const witnesses = JSON.parse(process.env.SEROTINE_TEST_WITNESSES || '[]')
   const trusted = (process.env.SEROTINE_V5_WITNESS_KEYS || '').split(',').filter(Boolean)
   assert.ok(witnesses.length === 2 && trusted.length === 2, 'The test needs two synthetic observers')
-  const { observe } = await import('./v5-witness.mjs')
+  const { observe, pollWitness } = await import('./v5-witness.mjs')
+  const migration = process.env.SEROTINE_V5_MIGRATION === '1'
   const bundle = buildSync({
     absWorkingDir: root, stdin: { contents: [
       'export * from "./lib/crypto.ts"', 'export * from "./lib/request-auth.ts"',
@@ -18,7 +19,8 @@ module.exports = async function checkRelay(origin) {
       'export { request } from "./lib/v5/directory.ts"', 'export { receiveId } from "./lib/v5/packets.ts"',
     ].join('\n'), resolveDir: root },
     define: { 'import.meta.url': JSON.stringify(require('node:url').pathToFileURL(path.join(root,'client-core/pkg/web/client.js')).href),
-      __SEROTINE_V5_PREVIEW__: 'true', __SEROTINE_V5_WITNESS_KEYS__: JSON.stringify(trusted) },
+      __SEROTINE_V5_PREVIEW__: 'true', __SEROTINE_V5_MIGRATION__: JSON.stringify(migration),
+      __SEROTINE_V5_WITNESS_KEYS__: JSON.stringify(trusted) },
     inject: [path.join(root, 'client-core/pkg/web/engine.mjs')], loader: { '.wasm': 'binary' },
     bundle: true, platform: 'node', format: 'cjs', write: false,
   })
@@ -37,15 +39,50 @@ module.exports = async function checkRelay(origin) {
   new Function('module', 'exports', 'require', 'window', 'location', 'localStorage', 'fetch', bundle.outputFiles[0].text)(
     module, module.exports, require, { location, localStorage: storage, crypto, navigator }, location, storage, api)
   const client = module.exports
-  const make = async () => {
+  const make = async (testUnavailable = false) => {
     const pair = await client.generateEncryptionKeyPair()
     const address = await client.exportPublicKeyToHex(pair.publicKey)
     const key = pair.privateKey, jwk = await client.exportKey(key)
     const proof = (action,data) => client.createRequestProof(action, data, jwk, address)
-    const device = await client.linkV5(key)
+    if (migration) {
+      await assert.rejects(client.request(key,'work',{after:''}), /Only configured witnesses/)
+      await assert.rejects(client.request(key,'prepare',{witnesses:[...trusted].reverse()}), /Different migration settings/)
+      const packet = { id: crypto.randomUUID(), recipientPubKey: address, encryptedData: JSON.stringify({ version:4, recipient:address }) }
+      const refused = await client.storeEncryptedEvent(packet, await proof('event:send',packet))
+      assert.equal(refused.success, false)
+      assert.match(refused.error, /complete the v5 upgrade/)
+      await assert.rejects(client.encryptForPeer('old', key, address), /Complete the v5 upgrade/)
+      await client.prepareUpgrade(key)
+      const first = await pollWitness(witnesses[0], origin)
+      assert.equal(first.failed, 0)
+      const stage = await client.request(key,'directory',{address})
+      assert.equal(stage.changes.length,0)
+      assert.equal(stage.witnesses.length,1)
+      assert.equal(await client.needsMigration(address),true)
+      if (testUnavailable) {
+        await assert.rejects(client.linkV5(key), /Waiting for independent witnesses/)
+        assert.equal(client.v5Required(address),false)
+        assert.equal((await client.request(key, 'directory', {address})).changes.length,0)
+        assert.equal((await pollWitness(witnesses[0], origin)).failed,0)
+      }
+      const second = await pollWitness(witnesses[1], origin)
+      assert.equal(second.failed, 0)
+    }
+    let device
+    if (migration) {
+      const link = client.linkV5(key)
+      for (let i = 0; i < 20; i++) {
+        const roster = await client.request(key, 'directory', {address})
+        if (roster.changes.length) break
+        await new Promise(resolve => setTimeout(resolve, 250))
+      }
+      for (const dir of witnesses) assert.equal((await pollWitness(dir, origin)).failed, 0)
+      device = await link
+      assert.equal(await client.needsMigration(address),false)
+    } else device = await client.linkV5(key)
     return { address, key, proof, device }
   }
-  const a = await make(), b = await make()
+  const a = await make(migration), b = await make()
   const { changes } = await client.request(a.key, 'directory', { address: a.address })
   const entry = JSON.parse(changes[0])
   const invalid = Buffer.alloc(4627).toString('base64')
@@ -58,10 +95,12 @@ module.exports = async function checkRelay(origin) {
   }), /Invalid v5 request/)
   const id = crypto.randomUUID(), plain = 'synthetic-' + id
   const seal = () => client.encryptForPeer(plain, a.key, b.address, id)
-  await assert.rejects(seal, /independent witnesses/)
-  await observe(witnesses[0], origin, [a.address, b.address])
-  await assert.rejects(seal, /independent witnesses/)
-  await observe(witnesses[1], origin, [a.address, b.address])
+  if (!migration) {
+    await assert.rejects(seal, /independent witnesses/)
+    await observe(witnesses[0], origin, [a.address, b.address])
+    await assert.rejects(seal, /independent witnesses/)
+    await observe(witnesses[1], origin, [a.address, b.address])
+  } else process.stdout.write("PASS Migration blocks v4 sends before enrollment, restricts work to pinned observers and confirms both rosters\n")
   const { openDB } = require('idb')
   const db = await openDB('serotine-v5:' + a.address)
   const prior = await db.get('state','head')

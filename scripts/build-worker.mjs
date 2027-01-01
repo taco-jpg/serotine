@@ -3,10 +3,21 @@ import { mkdir, writeFile, readFile } from 'node:fs/promises'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deployRustWorker, onCloudflare, prepareRustTools } from './rust-tools.mjs'
+import { migration, witnesses } from './v5-build-config.mjs'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const out = resolve(root, 'dist/worker')
 const cargo = process.env.CARGO || 'cargo'
-const run = (program, args) => execFileSync(program, args, { cwd: root, stdio: 'inherit', env: process.env })
+// Bind both halves of a migration release to one ordered list of public keys.
+// Never derive the client trust roots from the running relay.
+const pins = migration ? witnesses.join(',') : ''
+const marker = resolve(root, 'dist/client-migration-pins')
+const client = await readFile(marker, 'utf8').catch(error => {
+  if (error.code === 'ENOENT') return ''
+  throw error
+})
+if (pins !== client) throw new Error('Rebuild the browser and Worker together with the same migration settings.')
+const run = (program, args) => execFileSync(program, args, { cwd: root, stdio: 'inherit',
+  env: { ...process.env, SEROTINE_COMPILED_MIGRATION_PINS: pins } })
 await prepareRustTools(cargo)
 run(cargo, ['build', '--locked', '--release', '--target', 'wasm32-unknown-unknown', '-p', 'serotine-worker'])
 const metadata = JSON.parse(execFileSync(cargo, ['metadata', '--no-deps', '--format-version', '1'], { cwd: root, encoding: 'utf8' }))

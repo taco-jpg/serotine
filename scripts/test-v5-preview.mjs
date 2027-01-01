@@ -1,5 +1,5 @@
 /** Synthetic preview only. Private observer keys stay in separate temporary directories. */
-import { mkdtempSync, rmSync } from "node:fs"
+import { cpSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { execFileSync } from "node:child_process"
@@ -15,8 +15,17 @@ try {
     "SEROTINE_RUST_BROWSER_RUNTIME", "SEROTINE_RUST_BROWSER_ARTIFACTS", "SEROTINE_RUST_WORKER_ARTIFACTS"]) delete env[key]
   const run = (program, ...args) => execFileSync(program, args, { env, stdio: "inherit" })
   const worker = process.argv.includes("--worker")
+  const migration = process.argv.includes("--migration")
+  env.SEROTINE_V5_MIGRATION = migration ? "1" : "0"
   env.SEROTINE_V5_RELAY_ONLY = process.argv.includes("--relay-only") ? "1" : "0"
   env.SEROTINE_TEST_INSTALLED = "0"
+  if (migration && !worker && env.SEROTINE_V5_RELAY_ONLY !== "1") {
+    execFileSync(process.execPath, ["scripts/build-client.mjs"], { stdio: "inherit",
+      env: { ...env, SEROTINE_V5_MIGRATION: "0", SEROTINE_V5_PREVIEW: "0" } })
+    env.SEROTINE_TEST_V4_ASSETS = join(tmp, "before")
+    cpSync("dist/client", env.SEROTINE_TEST_V4_ASSETS, { recursive: true })
+  }
+  if (migration && worker) env.SEROTINE_V5_RELAY_ONLY = "1"
   run(process.execPath, "scripts/build-client.mjs")
   if (worker) run(process.execPath, "scripts/build-worker.mjs")
   else run("cargo", "build", "--locked", "-p", "serotine-server")

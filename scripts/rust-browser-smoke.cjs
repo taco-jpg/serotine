@@ -15,6 +15,8 @@ const { runRuntimeProbes } = require('./rust-runtime-perf.cjs')
 const { chooseFromAccount, chooseFromRow, chooseFromStart } = require('./inbox-smoke-support.cjs')
 
 const v5 = process.env.SEROTINE_V5_PREVIEW === '1'
+const migration = process.env.SEROTINE_V5_MIGRATION === '1'
+let beforeMigration = migration && process.env.SEROTINE_V5_RELAY_ONLY !== '1'
 const root = path.resolve(__dirname, '..')
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const artifacts = process.env.SEROTINE_RUST_BROWSER_ARTIFACTS || fs.mkdtempSync(path.join(os.tmpdir(), 'serotine-rust-browser-'))
@@ -38,18 +40,20 @@ async function availablePort() {
   await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()))
   return port
 }
-async function startServer() {
+async function startServer(samePort) {
   const supplied = process.env.SEROTINE_TEST_URL || process.env.SEROTINE_RUST_TEST_ORIGIN
   if (supplied) return localOrigin(supplied)
-  const port = await availablePort()
+  const port = samePort || await availablePort()
   const url = `http://127.0.0.1:${port}`
   const executable = process.env.SEROTINE_RUST_SERVER || path.join(process.env.CARGO_TARGET_DIR || path.join(root, 'target'), 'debug', process.platform === 'win32' ? 'serotine-server.exe' : 'serotine-server')
   assert.ok(fs.existsSync(executable), 'Build the native server first, or set SEROTINE_TEST_URL to an isolated running local instance.')
   assert.ok(fs.existsSync(path.join(root, 'dist/client/index.html')), 'Build the static browser first: node scripts/build-client.mjs')
   serverLog = fs.openSync(path.join(artifacts, 'server.log'), 'w')
   server = spawn(executable, ['--listen', `127.0.0.1:${port}`, '--public-origin', url,
-    '--database', path.join(artifacts, 'relay.sqlite3'), '--objects', path.join(artifacts, 'objects'), '--assets', path.join(root, 'dist/client')],
-  { cwd: root, env: { ...process.env, SUMMARY_AI_ENABLED: 'false' }, stdio: ['ignore', serverLog, serverLog] })
+    '--database', path.join(artifacts, 'relay.sqlite3'), '--objects', path.join(artifacts, 'objects'),
+    '--assets', beforeMigration ? process.env.SEROTINE_TEST_V4_ASSETS : path.join(root, 'dist/client')],
+  { cwd: root, env: { ...process.env, SUMMARY_AI_ENABLED: 'false',
+    ...(beforeMigration ? { SEROTINE_V5_MIGRATION: '0', SEROTINE_V5_PREVIEW: '0', SEROTINE_V5_WITNESS_KEYS: '' } : {}) }, stdio: ['ignore', serverLog, serverLog] })
   server.on('error', error => errors.push(`Server launch: ${error.message}`))
   return url
 }
@@ -83,8 +87,8 @@ async function newPage() {
       const body = request.postDataJSON()
       if (body.action !== 'event:send') return
       const packet = JSON.parse(body.data.encryptedData)
-      assert.equal(packet.version, v5 ? 5 : 4, 'unexpected Serotine protocol')
-      if (v5) {
+      assert.equal(packet.version, v5 && !beforeMigration ? 5 : 4, 'unexpected Serotine protocol')
+      if (v5 && !beforeMigration) {
         assert.equal(JSON.parse(packet.header).version, 5)
         assert.equal(packet.id, body.data.id)
         assert.equal(packet.recipient, body.data.recipientPubKey)
@@ -357,10 +361,89 @@ async function exercisePreview() {
   assert.deepEqual(apiFailures, [])
 }
 
+async function exerciseMigration() {
+  assert.ok(server && beforeMigration, 'Migration must start on an isolated v4 installation')
+  const a = await newPage(), b = await newPage()
+  const alice = await createIdentity(a), bob = await createIdentity(b)
+  await addContact(a,bob,'Bob')
+  await addContact(b,alice,'Alice')
+  const prior = 'Rust browser smoke plaintext before upgrade ' + Date.now()
+  await send(a, prior)
+  await waitMessage(b, prior)
+  await a.getByText(/^(Delivered|Read)$/).last().waitFor()
+  await b.goto('about:blank')
+  const retained = prior + ' while away'
+  const accepted = a.waitForResponse(response => response.url().endsWith('/api/relay')
+    && response.request().postDataJSON()?.action === 'event:send')
+  await send(a, retained)
+  assert.equal((await (await accepted).json()).success, true)
+  await a.goto('about:blank')
+  passed('Two real v4 browser identities, saved history and a retained delivery')
+  const exited = once(server, 'exit')
+  server.kill('SIGINT')
+  await exited
+  fs.closeSync(serverLog)
+  beforeMigration = false
+  assert.equal(await startServer(Number(new URL(origin).port)),origin)
+  await waitForServer()
+  const dirs = JSON.parse(process.env.SEROTINE_TEST_WITNESSES)
+  const { pollWitness } = await import('./v5-witness.mjs')
+  let observing = true
+  async function observeBoth() {
+    try {
+      for (const dir of dirs) {
+        const page = await pollWitness(dir,origin)
+        if (page.failed) errors.push('Witness failed to verify the migration')
+      }
+    } catch (e) { errors.push(e.message) }
+    if (observing) observerTimer = setTimeout(observeBoth,1200)
+  }
+  await observeBoth()
+  try {
+    async function upgrade(page, owner, peer) {
+      await page.goto(origin + '/chat/' + peer)
+      await page.getByRole('heading',{name:'Upgrade to Serotine v5'}).waitFor()
+      const password = randomBytes(20).toString('hex')
+      await page.getByLabel('Backup password',{exact:true}).fill(password)
+      await page.getByLabel('Confirm backup password',{exact:true}).fill(password)
+      const download = page.waitForEvent('download', {timeout: 90000})
+      await page.getByRole('button',{name:'Save encrypted backup'}).click()
+      const file = await (await download).path()
+      const picker = page.getByLabel('Saved recovery file')
+      const finish = page.getByRole('button',{name:'Verify and upgrade this device'})
+      await picker.setInputFiles({ name: 'wrong.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
+      await finish.click()
+      await page.getByText(/This copy differs/).waitFor()
+      const marker = 'serotine_v5_required:' + owner
+      assert.equal(await page.evaluate(k => localStorage.getItem(k), marker), null)
+      await picker.setInputFiles(file)
+      await finish.click()
+      await page.locator('[title="Inbox connected"]').waitFor({ timeout: 120000 })
+      assert.equal(await page.evaluate(k => localStorage.getItem(k), marker), '5:linked')
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('serotine_identity_v2')).publicKey), owner)
+      await waitMessage(page, prior)
+    }
+    await upgrade(b, bob, alice)
+    await waitMessage(b, retained)
+    await upgrade(a, alice, bob)
+    passed('Mismatched file refused, both addresses preserved and offline v4 inbox recovered')
+    await send(a,prior + ' after')
+    await waitMessage(b,prior + ' after')
+    await b.reload()
+    await b.locator('[title="Inbox connected"]').waitFor()
+    await send(b,prior + ' reply')
+    await waitMessage(a,prior + ' reply')
+    passed('Bidirectional v5 messages and durable enrollment across reload with automatic witness polling')
+    assert.deepEqual(errors, [])
+    assert.deepEqual(apiFailures, [])
+  } finally { observing = false; clearTimeout(observerTimer) }
+}
+
 async function main() {
   origin = await startServer()
   await waitForServer()
   if (v5 && process.env.SEROTINE_V5_RELAY_ONLY === '1') return require('./v5-relay-check.cjs')(origin)
+  if (migration) { browser = await launchBrowser(); return exerciseMigration() }
   if (v5 && process.env.SEROTINE_TEST_INSTALLED === '1') {
     const child = spawn(process.execPath, [path.join(root,'scripts/native-smoke.cjs')], { cwd: root, stdio: 'inherit',
       env: { ...process.env, SEROTINE_NATIVE_TEST_URL: origin } })

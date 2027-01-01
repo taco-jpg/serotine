@@ -1,5 +1,5 @@
-/** Independent observer for explicitly named preview accounts. Use a separate
- * process, state directory and P-256 key on each witness host. */
+/** Serve the authenticated migration queue or observe named preview accounts.
+ * Use a separate process, state directory and P-256 key on each witness host. */
 import { createHash, createPublicKey, generateKeyPairSync, randomUUID, sign, verify } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
@@ -34,8 +34,8 @@ export function initWitness(dir) {
   return publicPoint(privateKey)
 }
 
-export function validateHistory(address, bundle, changes, pin) {
-  check(point.test(address) && bundle?.address === address && Array.isArray(changes) && changes.length >= 1 && changes.length <= 64)
+export function validateHistory(address, bundle, changes, pin, preparing = false) {
+  check(point.test(address) && bundle?.address === address && Array.isArray(changes) && (preparing || changes.length >= 1) && changes.length <= 64)
   const raw = Buffer.from(address, "hex")
   const key = createPublicKey({ format: "jwk", key: { kty: "EC", crv: "P-256",
     x: raw.subarray(1, 33).toString("base64url"), y: raw.subarray(33).toString("base64url") } })
@@ -69,10 +69,11 @@ export function validateHistory(address, bundle, changes, pin) {
   return { address, revision, head, binding }
 }
 
-export async function observe(dir, host, addresses) {
+async function processQueue(dir, host, addresses, after = "") {
   const origin = new URL(host).origin
   check(host === origin && (origin.startsWith("https://") || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(origin)), "Use an HTTPS origin or loopback")
-  check(addresses.length > 0 && addresses.every(a => point.test(a)), "Supply explicit account addresses")
+  const pulling = addresses === undefined
+  if (!pulling) check(addresses.length > 0 && addresses.every(a => point.test(a)), "Supply explicit account addresses")
   const file = resolve(dir, "witness.pem")
   check(!(statSync(file).mode & 0o077) && !(statSync(dir).mode & 0o077), "Restrict witness state to its owner")
   const key = readFileSync(file)
@@ -107,31 +108,66 @@ export async function observe(dir, host, addresses) {
   const db = new DatabaseSync(fileName)
   try {
     db.exec("PRAGMA synchronous=FULL")
-    for (const address of new Set(addresses)) {
-      const { bundle } = await request("keys:read", { address })
-      const { changes } = await request("v5:directory", { address })
-      db.exec("BEGIN IMMEDIATE")
-      let claim
-      try {
-        const pin = db.prepare("SELECT * FROM pins WHERE origin=? AND address=?").get(origin, address)
-        claim = validateHistory(address, bundle, changes, pin)
-        db.prepare("INSERT OR REPLACE INTO pins VALUES(?,?,?,?,?)").run(origin, address, claim.revision, claim.head, claim.binding)
-        db.exec("COMMIT")
-      } catch (error) {
-        db.exec("ROLLBACK")
-        throw error
-      }
-      // Persist the observation before issuing the signed statement.
-      await request("v5:attest", claim)
+    if (pulling) {
+      const page = await request("v5:work", { after })
+      check(Array.isArray(page.addresses) && page.addresses.length <= 16 && page.addresses.every((a, i) =>
+        typeof a === "string" && point.test(a) && a > (i ? page.addresses[i - 1] : after)), "Invalid witness queue")
+      addresses = page.addresses
     }
+    let failed = 0
+    for (const address of new Set(addresses)) {
+      try {
+        const { bundle } = await request("keys:read", { address })
+        const { changes } = await request("v5:directory", { address })
+        db.exec("BEGIN IMMEDIATE")
+        let claim
+        try {
+          const pin = db.prepare("SELECT * FROM pins WHERE origin=? AND address=?").get(origin, address)
+          claim = validateHistory(address, bundle, changes, pin, pulling)
+          db.prepare("INSERT OR REPLACE INTO pins VALUES(?,?,?,?,?)").run(origin, address, claim.revision, claim.head, claim.binding)
+          db.exec("COMMIT")
+        } catch (error) {
+          db.exec("ROLLBACK")
+          throw error
+        }
+        // Persist the observation before issuing the signed statement.
+        await request("v5:attest", claim)
+      } catch (e) {
+        if (!pulling) throw e
+        // One divergent address must never prevent checking unrelated ones.
+        failed++
+      }
+    }
+    return { after: addresses.length === 16 ? addresses.at(-1) : "", checked: addresses.length, failed }
   } finally {
     db.close()
     key.fill(0)
   }
 }
+export const observe = (dir, host, addresses) => {
+  check(Array.isArray(addresses), "Supply explicit account addresses")
+  return processQueue(dir, host, addresses)
+}
+export const pollWitness = (dir, host, after = "") => processQueue(dir, host, undefined, after)
+
+async function serve(dir, host) {
+  let after = ""
+  for (;;) {
+    try {
+      const page = await pollWitness(dir, host, after)
+      after = page.after
+      if (page.failed) process.stderr.write(`Refused or failed ${page.failed} of ${page.checked} directory checks. Inspect the witness host.\n`)
+    } catch (error) {
+      process.stderr.write(`Witness unavailable. ${error.message}\n`)
+      await new Promise(resolve => setTimeout(resolve, 5000))
+    }
+    await new Promise(resolve => setTimeout(resolve, after ? 1000 : 2500))
+  }
+}
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const [mode, dir, origin, ...addresses] = process.argv.slice(2)
   if (mode === "init" && dir && !origin) process.stdout.write(initWitness(dir) + "\n")
+  else if (mode === "serve" && dir && origin && !addresses.length) await serve(dir, origin)
   else if (mode === "observe" && dir && origin) await observe(dir, origin, addresses)
-  else throw new Error("Usage: v5-witness.mjs init NEW_DIR | observe DIR ORIGIN ADDRESS [ADDRESS...]")
+  else throw new Error("Usage: v5-witness.mjs init NEW_DIR | serve DIR ORIGIN | observe DIR ORIGIN ADDRESS [ADDRESS...]")
 }

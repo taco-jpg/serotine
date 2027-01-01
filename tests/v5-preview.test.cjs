@@ -12,6 +12,16 @@ function signer() {
   return { publicKey, signature }
 }
 const hash = b => createHash('sha256').update(b).digest('hex')
+
+test('a migration build requires distinct, valid public points and enables v5 without the test flag', () => {
+  const { spawnSync } = require('node:child_process')
+  const build = keys => spawnSync(process.execPath, ['--input-type=module','-e',
+    "import { migration,preview,witnesses } from './scripts/v5-build-config.mjs'; if (!migration || !preview || witnesses.length!==2) process.exit(2)"],
+  { env:{ ...process.env, SEROTINE_V5_MIGRATION:'1', SEROTINE_V5_PREVIEW:'0', SEROTINE_V5_WITNESS_KEYS:keys } })
+  const a = signer().publicKey, b = signer().publicKey
+  assert.equal(build([a,b].join(',')).status, 0)
+  for (const list of [[],[a],[a,a],[a,'04'+'0'.repeat(128)]]) assert.equal(build(list.join(',')).status, 1)
+})
 const source = buildSync({ entryPoints: ['lib/v5/witness.ts'], bundle: true, platform: 'node', format: 'cjs', write: false })
 const compiled = { exports: {} }
 new Function('module', 'exports', 'require', source.outputFiles[0].text)(compiled, compiled.exports, require)

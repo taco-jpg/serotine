@@ -77,13 +77,20 @@ export async function observe(dir, host, addresses) {
   check(!(statSync(file).mode & 0o077) && !(statSync(dir).mode & 0o077), "Restrict witness state to its owner")
   const key = readFileSync(file)
   const publicKey = publicPoint(key)
-  async function request(action, data) {
+  async function request(action, data, attempt = 0) {
     const proof = { publicKey, timestamp: Date.now(), nonce: randomUUID() }
     const text = encoded(["serotine:request:v2", action, publicKey, proof.timestamp, proof.nonce, data])
     proof.signature = sign("sha256", text, { key, dsaEncoding: "ieee-p1363" }).toString("hex")
     const response = await fetch(origin + "/api/relay", { method: "POST", redirect: "error",
       headers: { Origin: origin, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ action, version: 2, proof, data }), signal: AbortSignal.timeout(15000) })
+    // Retry only transient read failures. Every attempt signs a new nonce.
+    // A refusal to attest, invalid proof or stale history must still stop us.
+    if ((action === "keys:read" || action === "v5:directory") && attempt < 2 && [502,503,504].includes(response.status)) {
+      await response.body?.cancel()
+      await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1) ** 2))
+      return request(action, data, attempt + 1)
+    }
     check(response.ok && response.headers.get("content-type")?.startsWith("application/json"), action + " refused (" + response.status + ")")
     const chunks = []
     let length = 0
@@ -101,7 +108,8 @@ export async function observe(dir, host, addresses) {
   try {
     db.exec("PRAGMA synchronous=FULL")
     for (const address of new Set(addresses)) {
-      const [{ bundle }, { changes }] = await Promise.all([request("keys:read", { address }), request("v5:directory", { address })])
+      const { bundle } = await request("keys:read", { address })
+      const { changes } = await request("v5:directory", { address })
       db.exec("BEGIN IMMEDIATE")
       let claim
       try {

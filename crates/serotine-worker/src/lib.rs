@@ -30,9 +30,13 @@ pub fn variable(env: &Env, key: &str) -> Option<String> {
         .ok()
 }
 pub fn config(env: &Env) -> serotine_core::Config {
+    let pinned = option_env!("SEROTINE_COMPILED_MIGRATION_PINS").filter(|k| !k.is_empty());
     serotine_core::Config {
-        v5_witness_keys: variable(env, "SEROTINE_V5_WITNESS_KEYS"),
+        v5_witness_keys: pinned
+            .map(str::to_owned)
+            .or_else(|| variable(env, "SEROTINE_V5_WITNESS_KEYS")),
         v5_preview: variable(env, "SEROTINE_V5_PREVIEW").as_deref() == Some("1"),
+        v5_migration: pinned.is_some(),
         giphy_api_key: variable(env, "NEXT_PUBLIC_GIPHY_API_KEY"),
         summary_enabled: variable(env, "SUMMARY_AI_ENABLED").as_deref() == Some("true"),
         summary_model: variable(env, "SUMMARY_AI_MODEL"),

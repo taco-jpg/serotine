@@ -162,6 +162,18 @@ function withDeviceKeys(identity: Identity, prior?: Identity): Identity {
   return { ...identity, privateKey: { ...identity.privateKey, serotinePQ: prior?.privateKey.serotinePQ ?? newPrivateSeed() } }
 }
 
+/** Serialize the final local signature with account switching and restoration. */
+export function withCurrentIdentity<T>(expected: Identity, action: () => Promise<T>): Promise<T> {
+  return mutateIdentity(async () => {
+    const current = await readSavedIdentity()
+    if (!current || current.publicKey !== expected.publicKey || !current.privateKey.serotinePQ
+      || current.privateKey.serotinePQ !== expected.privateKey.serotinePQ) {
+      throw new IdentityAccessError("This browser changed identities. Reopen Serotine to continue.")
+    }
+    return action()
+  })
+}
+
 async function readSavedIdentity(): Promise<Identity | null> {
   if (!globalThis.crypto?.subtle) throw new IdentityAccessError("Use an up-to-date browser over HTTPS to open Serotine.")
   const [saved, publicKey, privateKey] = identitySnapshot()

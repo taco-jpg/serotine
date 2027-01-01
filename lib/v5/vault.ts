@@ -1,6 +1,8 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb"
 import { getNativeBridge } from "../../native/shared/bridge"
 import { rustClient } from "../rust-client"
+import { flushNativeStorage } from "../native-persistence"
+import { v5Migration, keys as witnesses } from "./witness"
 import { deviceFor, confirmDeviceEnrollment, KeyStorageError, PeerKeyError } from "../pq-peer"
 import { bytes, requireV5, changeDevice, directory, certify, request, EMPTY, type Pins, type Offer } from "./directory"
 
@@ -13,6 +15,14 @@ export function requireV5OnRestore(owner: string) { localStorage.setItem(marker(
 export function v5Required(owner: string) {
   if (typeof window === "undefined") return false
   return localStorage.getItem(marker(owner)) !== null
+}
+export async function needsMigration(owner: string) {
+  if (!v5Migration) return false
+  // Restoring the minimum protocol alone cannot enroll an installation.
+  if (localStorage.getItem(marker(owner)) !== "5:linked") return true
+  const db = await database(owner)
+  try { return !await db.get("secrets", "key") || !await db.get("state", "head") }
+  finally { db.close() }
 }
 interface Snapshot {
   state: string
@@ -159,11 +169,18 @@ export async function withVault<T>(key: CryptoKey, run: (v: Vault) => Promise<T>
     } finally { db.close() }
   })
 }
-export async function linkV5(key: CryptoKey) {
+export async function prepareUpgrade(key: CryptoKey) {
   await confirmDeviceEnrollment(key)
+  if (v5Migration) {
+    requireV5(witnesses.length >= 2, "Missing migration witnesses.")
+    await request(key, "prepare", { witnesses })
+  }
+}
+export async function linkV5(key: CryptoKey) {
+  await prepareUpgrade(key)
   return withVault(key, async v => {
     const { device, identity, pins } = v.snapshot
-    const roster = await directory(key, v.owner, pins, true)
+    const roster = await directory(key, v.owner, pins, !v5Migration, v5Migration)
     requireV5(!roster.changes.some(c => c.device === device && c.op === "revoke"), "This installation was revoked.")
     if (!roster.devices.has(device)) {
       pins[v.owner] = await changeDevice(key, roster, "add", device, identity)
@@ -172,6 +189,12 @@ export async function linkV5(key: CryptoKey) {
     const available = await v.reconcile()
     await v.commit()
     await v.replenish(available)
+    if (v5Migration) {
+      const signed = await directory(key, v.owner, pins)
+      requireV5(signed.devices.get(device) === identity, "The new device was not confirmed.")
+      localStorage.setItem(marker(v.owner), "5:linked")
+      await flushNativeStorage()
+    }
     return device
   }, true)
 }

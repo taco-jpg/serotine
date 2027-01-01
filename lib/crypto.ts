@@ -4,10 +4,12 @@ export { arrayBufferToHex, hexToArrayBuffer, arrayBufferToBase64, base64ToArrayB
 import { seal, openPacket } from "./pq-envelope"
 import { deviceFor, KeyStorageError } from "./pq-peer"
 import { v5Required } from "./v5/vault"
+import { v5Migration } from "./v5/witness"
 import { sealV5, openV5 } from "./v5/packets"
 
 export async function encryptForPeer(message: string, key: CryptoKey, peer: string, eventId?: string) {
   if (v5Required((await deviceFor(key)).bundle.address)) return sealV5(message, key, peer, eventId)
+  if (v5Migration) throw new KeyStorageError("Complete the v5 upgrade before sending.")
   return seal(message, key, peer)
 }
 export async function decryptFromPeer(packed: string, key: CryptoKey, peer: string, direction?: "incoming" | "outgoing", eventId?: string) {

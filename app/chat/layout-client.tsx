@@ -67,6 +67,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
   const [newAlias, setNewAlias] = useState("")
   const [adding, setAdding] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
+  const [pairOnAdd, setPairOnAdd] = useState(false)
   const [addError, setAddError] = useState("")
   const [query, setQuery] = useState("")
   // Matching chats show on the keystroke; reading through every message may take a moment longer.
@@ -88,7 +89,7 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
   const [profileOpen, setProfileOpen] = useState(false)
   const [addSharing, setAddSharing] = useState<ProfileField[]>([])
   const [acceptSharing, setAcceptSharing] = useState<Record<string, ProfileField[]>>({})
-  useEffect(() => { if (addOpen) setAddSharing([]) }, [addOpen])
+  useEffect(() => { if (addOpen) { setAddSharing([]); setPairOnAdd(false) } }, [addOpen])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [pluginsOpen, setPluginsOpen] = useState(false)
   const [settingsError, setSettingsError] = useState("")
@@ -246,8 +247,10 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
       if (pub !== identity.publicKey) {
         const current = loadContacts(identity.publicKey)
         if (!current.some(contact => contact.pub === pub)) saveContacts(identity.publicKey, [...current, { pub, alias: newAlias.trim().slice(0, 60) }])
+        // Install the direct-only policy before acceptance can register the relationship.
+        if (pairOnAdd) await messaging.setDeliveryMode(pub, "direct-only", "code")
         await messaging.acceptRequest(pub)
-        await messaging.setProfileSharing(pub, addSharing)
+        if (messaging.getDeliveryMode(pub) === "relay") await messaging.setProfileSharing(pub, addSharing)
       }
       setNewPub(""); setNewAlias(""); setAddOpen(false); setQuery(""); setConversationView("inbox"); router.push(conversationHref(pub))
     } catch (cause) { setAddError(errorMessage(cause)) }
@@ -404,7 +407,12 @@ function InboxLayout({ children }: { children: React.ReactNode }) {
 
     <Dialog open={addOpen} onOpenChange={setAddOpen}><DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Add a contact</DialogTitle><DialogDescription>Scan your friend's QR code or paste their public address or invite link. Review it, then choose Add contact.</DialogDescription></DialogHeader><form onSubmit={event => void addContact(event)} className="space-y-4">
       <QrScanner disabled={adding || !addOpen} onScan={address => { setNewPub(address); setAddError("") }} />
-      <div className="space-y-2"><Label htmlFor="contact-address">Address or invite link</Label><Input id="contact-address" placeholder="Scan a QR code or paste their address" value={newPub} onChange={event => setNewPub(event.target.value)} required maxLength={2048} spellCheck={false} autoComplete="off" /></div><div className="space-y-2"><Label htmlFor="contact-name">Name <span className="text-muted-foreground">(optional)</span></Label><Input id="contact-name" placeholder="How you know them" value={newAlias} onChange={event => setNewAlias(event.target.value)} maxLength={60} /></div><ProfileSharingFields owner={identity.publicKey} values={messaging.profile.values} selected={addSharing} onChange={setAddSharing} disabled={adding} />{addError && <p role="alert" className="text-sm text-destructive">{addError}</p>}<DialogFooter><Button type="button" variant="outline" onClick={() => setAddOpen(false)}>Cancel</Button><Button type="submit" disabled={!newPub.trim() || adding}>{adding ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />} Add contact</Button></DialogFooter></form></DialogContent></Dialog>
+      <div className="space-y-2"><Label htmlFor="contact-address">Address or invite link</Label><Input id="contact-address" placeholder="Scan a QR code or paste their address" value={newPub} onChange={event => setNewPub(event.target.value)} required maxLength={2048} spellCheck={false} autoComplete="off" /></div><div className="space-y-2"><Label htmlFor="contact-name">Name <span className="text-muted-foreground">(optional)</span></Label><Input id="contact-name" placeholder="How you know them" value={newAlias} onChange={event => setNewAlias(event.target.value)} maxLength={60} /></div>
+      {!PEER_ONLY && messaging.canPairByCode && <label className="check">
+        <input type="checkbox" disabled={adding} checked={pairOnAdd} onChange={event => setPairOnAdd(event.target.checked)} />
+        Pair by code. Send directly when both devices are online.
+      </label>}
+      {!PEER_ONLY && !pairOnAdd && <ProfileSharingFields owner={identity.publicKey} values={messaging.profile.values} selected={addSharing} onChange={setAddSharing} disabled={adding} />}{addError && <p role="alert" className="text-sm text-destructive">{addError}</p>}<DialogFooter><Button type="button" variant="outline" onClick={() => setAddOpen(false)}>Cancel</Button><Button type="submit" disabled={!newPub.trim() || adding}>{adding ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />} Add contact</Button></DialogFooter></form></DialogContent></Dialog>
 
     <Dialog open={groupOpen} onOpenChange={open => { if (!creating) setGroupOpen(open) }}><DialogContent className="max-h-[90dvh] overflow-y-auto"><DialogHeader><DialogTitle>Create a group chat</DialogTitle><DialogDescription>Choose a name and the people to invite. You will be the group admin.</DialogDescription></DialogHeader><form onSubmit={event => void createGroup(event)} className="space-y-4"><div className="space-y-2"><Label htmlFor="group-name">Group name</Label><Input id="group-name" placeholder="Study group, weekend plans…" value={groupName} onChange={event => setGroupName(event.target.value)} maxLength={80} required /></div><fieldset className="space-y-2"><legend className="mb-2 text-sm font-medium">Add members <span className="font-normal text-muted-foreground">({groupMembers.length} selected)</span></legend><div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-border p-2">{contacts.filter(contact => !preferences.blocked.includes(contact.pub)).map(contact => <label key={contact.pub} className="flex cursor-pointer items-center gap-3 rounded-lg p-2 hover:bg-accent"><input type="checkbox" className="size-4 accent-primary" checked={groupMembers.includes(contact.pub)} onChange={event => setGroupMembers(current => event.target.checked ? [...current, contact.pub] : current.filter(pub => pub !== contact.pub))} /><IdentityIcon pubKey={contact.pub} name={contact.alias} size={36} /><span className="min-w-0"><span className="block truncate text-sm">{contact.alias || shortAddress(contact.pub)}</span><span className="block font-mono text-[10px] text-muted-foreground">{shortAddress(contact.pub)}</span></span></label>)}{contacts.filter(contact => !preferences.blocked.includes(contact.pub)).length === 0 && <p className="p-3 text-sm text-muted-foreground">Add a contact first to invite them to a group.</p>}</div></fieldset>{groupError && <p role="alert" className="text-sm text-destructive">{groupError}</p>}<DialogFooter><Button type="button" variant="outline" disabled={creating} onClick={() => setGroupOpen(false)}>Cancel</Button><Button type="submit" disabled={creating || !groupName.trim() || groupMembers.length === 0}>{creating ? <Loader2 className="size-4 animate-spin" /> : <Users className="size-4" />} Create group</Button></DialogFooter></form></DialogContent></Dialog>
 

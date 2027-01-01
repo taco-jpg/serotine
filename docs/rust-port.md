@@ -1,6 +1,6 @@
 # Rust components and checks
 
-The default build runs the v4 protocol. The [v5 preview](v5-preview.md) is opt-in and intended for disposable identities on a test relay. Building a client never deploys it.
+The default build runs the v4 protocol. The [v5 migration rehearsal](v5-migration.md) uses the same ordered public witness keys in the browser and the Worker. Run `cargo run --locked -p serotine-build -- mode` to inspect the build settings without printing any keys. The [v5 preview](v5-preview.md) is opt-in and intended for disposable identities on a test relay. Building a client never deploys it.
 
 | Area | Rust implementation | Other code still in use |
 | --- | --- | --- |
@@ -37,6 +37,8 @@ npm run native:smoke
 SEROTINE_V5_PREVIEW=1 cargo run --locked -p serotine-build -- test-client
 npm run test:v5-preview
 npm run test:v5-preview -- --installed
+npm run test:v5-preview -- --migration
+npm run test:v5-preview -- --migration --worker
 ```
 
 The client test command builds fresh Node bindings, exercises the original provider against the Rust module and loads the module in each selected application test process. Use `SEROTINE_CHROMIUM_PATH` to specify a local browser executable. The native smoke test uses a synthetic relay. It does not sign binaries or qualify physical devices.

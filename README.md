@@ -2,6 +2,8 @@
 
 Browser-based, end-to-end encrypted messaging with device-local identities. No email address or phone number is required.
 
+**[Pair inside an existing chat](docs/peer-delivery.md#in-the-regular-inbox)** from **More options → Delivery settings → Pair devices**. Both people use their existing identities and exchange setup codes privately. Direct messages and files bypass the relay. Other chats and account sync continue as usual.
+
 **[Use Serotine without a server](docs/peer-delivery.md)** for direct one-to-one messages and files while both people are online. Run `npm run build:portable` for a standalone HTML file or `npm run build:peer` for an assets-only site. Neither build needs Cloudflare or writes to a server database. The regular edition uses an authenticated relay for offline delivery, calls and groups.
 
 **Upgrading an existing address?** Sync pending messages first. The new [post-quantum messaging protocol](docs/post-quantum.md) requires updated clients and a fresh backup from the first upgraded device. Verify contact fingerprints under **Backups and linked devices → Security**.
@@ -11,6 +13,8 @@ Direct voice/video calls, group calls, and community voice channels are describe
 ## V5 test build
 
 The [v5 preview guide](docs/v5-preview.md) covers the Rust session engine, local D1 tests, device recovery and directory witnesses. Use disposable identities. The default build stays on v4.
+
+The [account migration guide](docs/v5-migration.md) covers a coordinated switch to v5 for all regular web users. The rehearsal uses disposable accounts and a separate relay.
 
 ## Rust runtime
 

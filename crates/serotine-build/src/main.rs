@@ -37,7 +37,7 @@ fn node() -> Command {
 }
 
 fn preview() -> bool {
-    env::var("SEROTINE_V5_PREVIEW").as_deref() == Ok("1")
+    config::migration() || env::var("SEROTINE_V5_PREVIEW").as_deref() == Ok("1")
 }
 
 fn wasm(manifest: &str, package: &str, module: &str, dest: &Path, node_target: bool) -> Result<()> {
@@ -49,6 +49,9 @@ fn wasm(manifest: &str, package: &str, module: &str, dest: &Path, node_target: b
         .args(["--release", "--target", TARGET, "-p", package]);
     if manifest == CLIENT && preview() {
         build.args(["--features", "v5-preview"]);
+    }
+    if package == "serotine-worker" {
+        build.env("SEROTINE_COMPILED_MIGRATION_PINS", config::worker_pins()?);
     }
     run(&mut build)?;
     let meta =
@@ -331,7 +334,14 @@ fn render(mode: &str) -> Result<()> {
     }
     fs::create_dir_all(root)?;
     let result = output(config::bundler()?.args(["scripts/build-client.mjs", "--bundle", flag]))
-        .and_then(|m| package(&m, root, mode == "web-download"));
+        .and_then(|m| package(&m, root, mode == "web-download"))
+        .and_then(|_| {
+            if root == Path::new("dist/client") {
+                config::record_browser()
+            } else {
+                Ok(())
+            }
+        });
     if result.is_err() {
         fs::remove_dir_all(root)?;
     }
@@ -342,6 +352,7 @@ fn main() -> Result<()> {
     env::set_current_dir(root)?;
     match env::args().nth(1).as_deref() {
         Some(mode @ ("web" | "web-download" | "peer" | "portable")) => web(mode),
+        Some("mode") => config::mode(),
         Some("client") => client(),
         Some("native") => native::build(true),
         Some("native-release") => native::build(false),
@@ -382,7 +393,7 @@ fn main() -> Result<()> {
                         .filter(|s| !s.is_empty()),
                 ))
         }
-        _ => Err("expected web, web-download, peer, portable, native, native-release, client, worker, route or test-client".into()),
+        _ => Err("expected mode, web, web-download, peer, portable, native, native-release, client, worker, route or test-client".into()),
     }
 }
 

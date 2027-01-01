@@ -24,7 +24,7 @@ def credited (verify : Verify) (c : Claim) (rs : List Receipt) (k : String) : Bo
   rs.any fun r => r.signer == k && verify c r
 
 /-- Count each configured key once, independently of receipt multiplicity.
-The Nodup check comes from scripts/v5-build-config.mjs. -/
+The Nodup check comes from crates/serotine-build/src/config.rs. -/
 def Quorum (trusted : List String) (verify : Verify) (c : Claim) (rs : List Receipt) : Prop :=
   trusted.Nodup ∧ 2 ≤ trusted.length ∧ trusted.length ≤ 8 ∧ rs.length ≤ 8 ∧
   trusted.length < 2 * trusted.countP (credited verify c rs)

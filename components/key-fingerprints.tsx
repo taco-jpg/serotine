@@ -1,5 +1,6 @@
 "use client"
 
+import { hasCodePairing } from "@/lib/direct-policy"
 import { PEER_ONLY } from "@/lib/peer-mode"
 import { useEffect, useId, useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -10,7 +11,7 @@ import { confirmDeviceEnrollment, recipientKeys } from "@/lib/pq-peer"
 import { bundleId } from "@/lib/pq-public"
 
 async function fingerprint(identity: Identity, peer: string) {
-  if (PEER_ONLY && peer !== identity.publicKey) {
+  if (peer !== identity.publicKey && (PEER_ONLY || hasCodePairing(identity.publicKey, peer))) {
     const pin = localStorage.getItem(`serotine_pq_pin:${identity.publicKey}:${peer}`)
     if (!pin || !/^[a-f0-9]{128}$/.test(pin)) throw new Error("Pair with this contact first.")
     return pin.match(/.{8}/g)!.join(" ")

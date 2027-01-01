@@ -12,7 +12,7 @@ const MAX_DIRECT_PACKET = 90_000 + PQ_PACKET_OVERHEAD
 interface Dependencies {
   signal: (signal: DirectSignal) => Promise<void>
   event: (event: MessagingEvent) => Promise<void>
-  allowed: (peer: string) => boolean
+  allowed: (peer: string, manual: boolean) => boolean
   changed: () => void
   createPeerConnection?: (configuration: RTCConfiguration) => RTCPeerConnection
   iceServers?: RTCIceServer[]
@@ -36,7 +36,7 @@ export class DirectTransport {
   constructor(private identity: Identity, private dependencies: Dependencies) {}
   status(peer: string): DirectStatus { return this.connections.get(peer)?.status ?? { state: "idle", reason: "Peer unavailable. Both people must enable Force P2P and connect." } }
   private current(c: Connection) { return !this.disposed && this.connections.get(c.peer) === c }
-  private active(c: Connection) { return !c.stopped && this.current(c) && this.dependencies.allowed(c.peer) }
+  private active(c: Connection) { return !c.stopped && this.current(c) && this.dependencies.allowed(c.peer, !!c.manual) }
   private state(c: Connection, state: DirectStatus["state"], reason: string) { c.status = { state, reason }; this.dependencies.changed() }
   private stop(c: Connection, reason: string, state: DirectStatus["state"] = "failed") {
     if (c.stopped) return
@@ -56,7 +56,7 @@ export class DirectTransport {
     const manual = discovery !== undefined
     if (PEER_ONLY && !manual) throw fail("Exchange a setup code to connect directly.")
     const configuration = directIceConfiguration(manual ? discoveryServer(discovery) : this.dependencies.iceServers)
-    if (!this.dependencies.allowed(peer) || this.disposed) throw fail("Force P2P is available only for accepted contacts who enabled it.")
+    if (!this.dependencies.allowed(peer, manual) || this.disposed) throw fail("Force P2P is available only for accepted contacts who enabled it.")
     const old = this.connections.get(peer); if (old) this.stop(old, "Starting a new direct connection.")
     const pc = this.dependencies.createPeerConnection?.(configuration) ?? new RTCPeerConnection(configuration)
     const c: Connection = { peer, session, pc, manual, status: { state: "connecting", reason: "Connecting directly…" }, stopped: false, receiving: Promise.resolve(), wire: Promise.resolve(), queuedBytes: 0, sending: false }
@@ -109,7 +109,7 @@ export class DirectTransport {
   private async signal(c: Connection, kind: DirectSignal["kind"]) {
     // An explicit close can be signed after local teardown, but never after a
     // replacement session or identity has superseded it.
-    const canSignal = () => kind === "close" ? this.current(c) && this.dependencies.allowed(c.peer) : this.active(c)
+    const canSignal = () => kind === "close" ? this.current(c) && this.dependencies.allowed(c.peer, !!c.manual) : this.active(c)
     if (!canSignal()) throw fail()
     const sdp = c.pc.localDescription?.sdp
     if (kind !== "close" && !validDirectSdp(sdp)) throw fail("Unsupported or relay-containing direct session description.")
@@ -141,7 +141,7 @@ export class DirectTransport {
   }
   private consumed = new Map<string, number>()
   pair = async (peer: string, code: string, discovery: string): Promise<string | undefined> => {
-    if (this.disposed || !this.dependencies.allowed(peer)) throw fail("Add and verify this contact first.")
+    if (this.disposed || !this.dependencies.allowed(peer, true)) throw fail("Add and verify this contact first.")
     const signal = code ? await parsePairingCode(code, peer, this.identity.publicKey) : undefined
     for (const [id, expiry] of this.consumed) if (expiry <= Date.now()) this.consumed.delete(id)
     const id = signal && [peer, signal.session, signal.kind].join(":")
@@ -163,8 +163,10 @@ export class DirectTransport {
     catch (error) { this.stop(c, "Direct setup failed."); throw error }
   }
   receiveSignal = async (signal: DirectSignal) => {
-    if (PEER_ONLY || this.connections.get(signal?.sender)?.manual || !signal || this.disposed || signal.recipient !== this.identity.publicKey || !this.dependencies.allowed(signal.sender) || !await validDirectSignal(signal)) return
-    if (this.disposed || !this.dependencies.allowed(signal.sender)) return
+    if (PEER_ONLY || !signal || this.disposed || signal.recipient !== this.identity.publicKey || !this.dependencies.allowed(signal.sender, false) || !await validDirectSignal(signal)) return
+    if (this.disposed || !this.dependencies.allowed(signal.sender, false)) return
+    const existing = this.connections.get(signal.sender)
+    if (existing?.manual && !existing.stopped) return
     const key = `${signal.sender}:${signal.session}:${signal.kind}`
     if (this.seen.has(key)) return
     if (this.seen.size > 2000) this.seen.clear()

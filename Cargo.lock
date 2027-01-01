@@ -1657,6 +1657,7 @@ version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "hex",
+ "p256",
  "regex",
  "serde_json",
  "sha2",

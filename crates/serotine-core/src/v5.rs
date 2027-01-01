@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 const EMPTY: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+mod migration;
 const ACTIVE: &str = "EXISTS (SELECT 1 FROM V5Change WHERE owner=? AND device=? AND op='add')
  AND NOT EXISTS (SELECT 1 FROM V5Change WHERE owner=? AND device=? AND op='revoke')";
 fn invalid() -> Error {
@@ -139,6 +140,9 @@ async fn change(ctx: &Context<'_>, owner: &str, d: &Value) -> Result<Value> {
         .await?
         .change_head(owner, d)
         .ok_or_else(invalid)?;
+    if ctx.config.v5_migration && op == "add" {
+        migration::require_observed(ctx, owner, previous, &head).await?;
+    }
     let edits=execute(ctx.db,"INSERT OR IGNORE INTO V5Change(owner,revision,head,device,op,entry)
         SELECT ?1,?2,?3,?4,?5,?6 WHERE EXISTS (SELECT 1 FROM PeerEncryptionKey WHERE address=?1)
         AND NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey=?1)
@@ -213,10 +217,12 @@ pub async fn handle(
     d: &Value,
     proof: &RequestProof,
 ) -> Result<Value> {
-    if !ctx.config.v5_preview {
+    if !ctx.config.v5_preview && !ctx.config.v5_migration {
         return Err(Error::new(403, "V5 preview disabled."));
     }
     let rate = match action {
+        "v5:prepare" if ctx.config.v5_migration => 20,
+        "v5:work" if ctx.config.v5_migration => 120,
         "v5:directory" | "v5:status" | "v5:anchor" => 10_000,
         "v5:attest" => 500,
         "v5:change" => 12,
@@ -228,6 +234,14 @@ pub async fn handle(
     auth::limit_writes(ctx, proof, action, rate).await?;
     let owner = proof.public_key.as_str();
     let device = s(d, "device");
+    if ctx.config.v5_migration {
+        let keys = migration::trusted(ctx)?;
+        match action {
+            "v5:prepare" => return migration::prepare(ctx, owner, &keys, d).await,
+            "v5:work" => return migration::work(ctx, owner, &keys, d).await,
+            _ => {}
+        }
+    }
     if action == "v5:attest" {
         let peer = s(d, "address");
         if !ctx
@@ -241,17 +255,21 @@ pub async fn handle(
             || !protocol::public_key(peer)
             || !protocol::hash(s(d, "head"))
             || !protocol::lower_hex(s(d, "binding"), 128)
-            || !(1..=64).contains(&n(d, "revision"))
+            || !protocol::integer(&d["revision"]).is_some_and(|revision| {
+                (1..=64).contains(&revision)
+                    || (ctx.config.v5_migration && revision == 0 && s(d, "head") == EMPTY)
+            })
         {
             return Err(invalid());
         }
         let writes=execute(ctx.db,"INSERT INTO V5Witness(owner,signer,head,observed,proof)
-          SELECT ?1,?2,?3,?4,?5 WHERE ?3=(SELECT head FROM V5Change WHERE owner=?1 ORDER BY revision DESC LIMIT 1)
-          AND ?6=(SELECT MAX(revision) FROM V5Change WHERE owner=?1)
+          SELECT ?1,?2,?3,?4,?5 WHERE ?3=COALESCE((SELECT head FROM V5Change WHERE owner=?1 ORDER BY revision DESC LIMIT 1),?7)
+          AND ?6=COALESCE((SELECT MAX(revision) FROM V5Change WHERE owner=?1),0)
+          AND (?6>0 OR EXISTS(SELECT 1 FROM V5Watch WHERE owner=?1 AND expires>?8))
           AND NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey=?1)
           ON CONFLICT(owner,signer) DO UPDATE SET head=excluded.head, observed=excluded.observed, proof=excluded.proof
           WHERE excluded.observed>observed",
-          vec![json!(peer),json!(owner), d["head"].clone(), json!(proof.timestamp),json!(json!(proof).to_string()), d["revision"].clone()]).await?;
+          vec![json!(peer),json!(owner), d["head"].clone(), json!(proof.timestamp),json!(json!(proof).to_string()), d["revision"].clone(),json!(EMPTY),json!(ctx.now)]).await?;
         if writes != 1 {
             return Err(conflict());
         }
@@ -269,6 +287,12 @@ pub async fn handle(
             vec![json!(peer)],
         )
         .await?;
+        if ctx.config.v5_migration
+            && !entries.is_empty()
+            && !migration::trusted(ctx)?.contains(&owner)
+        {
+            migration::watch(ctx, peer).await?;
+        }
         let witnesses = rows(ctx.db, "SELECT proof FROM V5Witness WHERE owner=? AND observed>? ORDER BY observed DESC LIMIT 8", vec![json!(peer),json!(ctx.now-protocol::AUTH_WINDOW_MS)]).await?;
         return Ok(
             json!({"success":true,"changes":entries.iter().map(|r|&r["entry"]).collect::<Vec<_>>(),
@@ -331,6 +355,13 @@ pub async fn check_packet(ctx: &Context<'_>, sender: &str, data: &Value) -> Resu
     let parsed = serde_json::from_str::<Value>(s(data, "encryptedData")).ok();
     let is_v5 = parsed.as_ref().is_some_and(|p| p["version"] == 5);
     if !is_v5 {
+        if ctx.config.v5_migration {
+            return Err(Error::new(
+                409,
+                "Update Serotine and complete the v5 upgrade on this device before sending.",
+            )
+            .with_code("V5_REQUIRED"));
+        }
         if first(
             ctx.db,
             "SELECT 1 FROM V5Change WHERE owner IN (?,?) LIMIT 1",
@@ -345,7 +376,7 @@ pub async fn check_packet(ctx: &Context<'_>, sender: &str, data: &Value) -> Resu
     }
     let p = parsed.ok_or_else(invalid)?;
     let source = s(&p, "source");
-    if !ctx.config.v5_preview
+    if !(ctx.config.v5_preview || ctx.config.v5_migration)
         || !exact(
             &p,
             &[

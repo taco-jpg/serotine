@@ -127,6 +127,7 @@ jobs:
           npm run test:peer
           npm run build:client -- --with-peer-download
           npm run test:peer -- --portable --download
+          npm run test:peer -- --inbox
       - name: Preserve the static client
         uses: actions/upload-artifact@v4
         with:

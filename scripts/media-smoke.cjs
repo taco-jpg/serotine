@@ -3,20 +3,20 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const assert = require('node:assert/strict')
-const { spawn } = require('node:child_process')
+const { spawnNativeServer } = require('./native-server-support.cjs')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3167'
 assert.match(port, /^\d+$/)
-const origin = `http://localhost:${port}`
+const origin = `http://127.0.0.1:${port}`
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const gifBytes = Buffer.from('R0lGODlhAQABAIAAAP8AAP///yH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64')
 const fakeKey = 'serotine-browser-smoke-not-a-real-key'
 
 async function identity() {
   const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits', 'deriveKey'])
-  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex'), privateKey: await crypto.subtle.exportKey('jwk', pair.privateKey) }
+  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex'), privateKey: { ...await crypto.subtle.exportKey('jwk', pair.privateKey), serotinePQ: Buffer.from(crypto.getRandomValues(new Uint8Array(64))).toString('base64') } }
 }
 
 async function main() {
@@ -25,9 +25,9 @@ async function main() {
   fs.mkdirSync(artifacts, { recursive: true })
   const logPath = path.join(artifacts, 'server.log')
   const log = fs.openSync(logPath, 'w')
-  // Next substitutes this synthetic public key while compiling the client. All
+  // The server hands out this synthetic public key. All
   // provider traffic below is intercepted; no real API credential is needed.
-  const server = spawn(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), 'dev', '--webpack', '--port', port, '--hostname', '127.0.0.1'], { cwd: root, env: { ...process.env, NEXT_PUBLIC_GIPHY_API_KEY: fakeKey }, stdio: ['ignore', log, log] })
+  const server = spawnNativeServer({ root, port, artifacts, log, env: { NEXT_PUBLIC_GIPHY_API_KEY: fakeKey } })
   let browser, page, serverError
   server.on('error', error => { serverError = error })
   try {
@@ -163,20 +163,17 @@ async function main() {
     bank = await openBank()
     await bank.getByRole('button', { name: 'Choose favorite.gif', exact: true }).click()
     await bank.waitFor({ state: 'hidden' })
-    await page.getByRole('button', { name: 'Send file', exact: true }).waitFor()
+    await page.getByRole('list', { name: 'Pending attachments', exact: true }).waitFor()
     assert.equal(await history.getByRole('img', { name: 'favorite.gif', exact: true }).count(), 0, 'bank selection queues without sending')
-    await page.getByRole('button', { name: 'Send file', exact: true }).click()
+    await page.getByRole('button', { name: 'Send message', exact: true }).click()
     const sentGif = history.getByRole('img', { name: 'favorite.gif', exact: true })
     await sentGif.waitFor()
     await sentGif.evaluate(img => img.decode())
     await page.addScriptTag({ content: bundle })
-    assert.equal(await page.evaluate(async owner => {
-      const record = (await SerotineMedia.getStoredEvents(owner)).find(row => row.event.payload.attachment?.name === 'favorite.gif')
-      const rows = await SerotineMedia.getStoredEvents(owner)
-      const chunks = rows.filter(row => row.event.kind === 'attachment-chunk' && row.event.payload.attachmentId === record.event.payload.attachment.id).map(row => ({ index: row.event.payload.index, data: row.event.payload.data }))
-      const file = await SerotineMedia.assembleAttachment(record.event.payload.attachment, chunks)
+    assert.equal(await sentGif.evaluate(async img => {
+      const file = await (await fetch(img.src)).blob()
       return btoa(String.fromCharCode(...new Uint8Array(await file.arrayBuffer())))
-    }, owner.publicKey), gifBytes.toString('base64'), 'saved GIF retains exact bytes through attachment delivery')
+    }), gifBytes.toString('base64'), 'saved GIF retains exact bytes through attachment delivery')
     bank = await openBank()
     await bank.getByRole('button', { name: 'Remove favorite.gif from Backpack', exact: true }).click()
     await bank.getByText('Removed from Backpack. Sent messages are unchanged.', { exact: true }).waitFor()
@@ -187,15 +184,15 @@ async function main() {
     assert.equal(await sentGif.count(), 1, 'deleting bank entry preserves sent message')
     bank = await openBank()
     await bank.getByRole('button', { name: 'Choose notes.txt', exact: true }).click()
-    await page.getByRole('button', { name: 'Send file', exact: true }).waitFor()
+    await page.getByRole('list', { name: 'Pending attachments', exact: true }).waitFor()
     await page.evaluate(other => {
       window.dispatchEvent(new Event('serotine:identity-changing'))
       localStorage.setItem('serotine_identity_v2', JSON.stringify(other))
       window.dispatchEvent(new Event('serotine:identity-changed'))
     }, otherOwner)
-    await page.getByRole('button', { name: 'Send file', exact: true }).waitFor({ state: 'hidden' })
+    await page.getByRole('list', { name: 'Pending attachments', exact: true }).waitFor({ state: 'hidden' })
     await page.goto(`${origin}/chat/${otherOwner.publicKey}`)
-    assert.equal(await page.getByRole('button', { name: 'Send file', exact: true }).count(), 0, 'identity switch clears queued bank files')
+    assert.equal(await page.getByRole('list', { name: 'Pending attachments', exact: true }).count(), 0, 'identity switch clears queued bank files')
     bank = await openBank()
     await bank.getByText('Your Backpack is empty. Add a GIF, image, video, or file to get started.', { exact: true }).waitFor()
     assert.equal(await bank.getByRole('button', { name: 'Choose notes.txt', exact: true }).count(), 0, 'different identity cannot see first bank')
@@ -209,6 +206,7 @@ async function main() {
     console.log('PASS file bank upload, search, rename, reload, explicit queue/send, byte integrity, deletion and identity isolation')
 
     assert.equal(providerRequests.length, 0, 'ordinary images, videos and file bank never contact GIPHY')
+    await page.getByRole('button', { name: 'More message tools', exact: true }).click()
     await page.getByRole('button', { name: 'Search GIFs', exact: true }).click()
     const picker = page.getByRole('dialog', { name: 'Find a GIF', exact: true })
     await picker.waitFor()

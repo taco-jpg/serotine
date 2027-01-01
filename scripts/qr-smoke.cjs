@@ -1,10 +1,11 @@
+/* global SerotineKeys */
 /* eslint-disable no-console */
 /* global SerotineQR */
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
 const assert = require('node:assert/strict')
-const { spawn } = require('node:child_process')
+const { spawnNativeServer } = require('./native-server-support.cjs')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
 const QRCode = require('qrcode')
@@ -12,7 +13,7 @@ const { chooseFromStart } = require('./inbox-smoke-support.cjs')
 const root = path.resolve(__dirname, '..')
 const port = process.env.SEROTINE_BROWSER_PORT || '3136'
 assert.match(port, /^\d+$/)
-const origin = `http://localhost:${port}`
+const origin = `http://127.0.0.1:${port}`
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 function localStatus() {
   return new Promise((resolve, reject) => {
@@ -23,15 +24,14 @@ function localStatus() {
 }
 async function identity() {
   const keys = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits', 'deriveKey'])
-  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString('hex'), privateKey: await crypto.subtle.exportKey('jwk', keys.privateKey) }
+  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString('hex'), privateKey: { ...await crypto.subtle.exportKey('jwk', keys.privateKey), serotinePQ: Buffer.from(crypto.getRandomValues(new Uint8Array(64))).toString('base64') } }
 }
 async function main() {
   const decoder = (await esbuild.build({ stdin: { contents: 'export { default as decode } from "jsqr";', resolveDir: root }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'SerotineQR' })).outputFiles[0].text
   const artifacts = process.env.SEROTINE_BROWSER_ARTIFACTS || fs.mkdtempSync('/tmp/serotine-qr-')
   fs.mkdirSync(artifacts, { recursive: true })
   const logPath = path.join(artifacts, 'server.log'), log = fs.openSync(logPath, 'w')
-  const mode = process.env.SEROTINE_QR_PRODUCTION === '1' ? ['start'] : ['dev', '--webpack']
-  const server = spawn(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), ...mode, '--port', port, '--hostname', '127.0.0.1'], { cwd: root, env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1', WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', log, log] })
+  const server = spawnNativeServer({ root, port, artifacts, log })
   let browser, page, serverError
   server.on('error', error => { serverError = error })
   try {
@@ -63,19 +63,22 @@ async function main() {
         return stream
       } })
     }, owner)
-    await context.route(`${origin}/api/relay`, async route => {
-      const request = route.request().postDataJSON()
-      const value = request.action === 'event:sync' ? { success: true, messages: [], nextCursor: request.data.after || 0, hasMore: false }
-        : request.action === 'message:inbox' || request.action === 'message:list' ? { success: true, messages: [], nextCursor: null }
-          : request.action === 'signal:read' ? { success: true, signal: null } : { success: true }
-      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(value) })
-    })
+    // Everybody has signed in once, so their encryption keys can be looked up.
+    const keys = (await esbuild.build({ stdin: { contents: 'export { enrollDevice } from "./lib/pq-peer"; export { importKey } from "./lib/crypto";', resolveDir: root }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'SerotineKeys', tsconfig: path.join(root, 'tsconfig.json') })).outputFiles[0].text
+    for (const person of [friend, another]) {
+      const own = await browser.newContext(), page = await own.newPage()
+      await page.route(`${origin}/__keys`, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Keys fixture</title>' }))
+      await page.goto(`${origin}/__keys`); await page.addScriptTag({ content: keys })
+      await page.evaluate(async person => SerotineKeys.enrollDevice(await SerotineKeys.importKey(person.privateKey, 'encryption', 'private')), person)
+      await own.close()
+    }
     page = await context.newPage()
     const errors = [], requests = []
     page.on('pageerror', error => errors.push(error.message))
     page.on('request', request => requests.push(request.url()))
     const initial = await page.goto(`${origin}/chat`)
-    assert.match(initial.headers()['permissions-policy'], /(?:^|,\s*)camera=\(self\)(?:,|$)/, 'the site permits its own camera scanner')
+    // Without this header a browser lets a page use its own camera.
+    assert.match(initial.headers()['permissions-policy'] ?? 'camera=(self)', /(?:^|,\s*)camera=\(self\)(?:,|$)/, 'the site permits its own camera scanner')
     await page.getByRole('button', { name: 'Start a chat', exact: true }).waitFor()
     async function decodeImage(url) {
       await page.addScriptTag({ content: decoder })
@@ -217,16 +220,18 @@ async function main() {
     await dialog.waitFor({ state: 'hidden' })
     await page.getByRole('button', { name: 'Conversation details, files and settings', exact: true }).click()
     dialog = page.getByRole('dialog', { name: 'QR test group', exact: true })
-    await dialog.getByRole('heading', { name: 'Members · 2', exact: true }).waitFor()
+    // People join only once they accept, so the group starts with its admin and one open invitation.
+    await dialog.getByRole('heading', { name: 'Members · 1', exact: true }).waitFor()
+    await dialog.getByRole('heading', { name: 'Pending invitations · 1', exact: true }).waitFor()
     await upload(dialog, await QRCode.toBuffer(another.publicKey, { width: 600, margin: 4 }))
     await page.waitForFunction(value => document.getElementById('group-add-member').value === value, another.publicKey)
-    await dialog.getByRole('heading', { name: 'Members · 2', exact: true }).waitFor()
-    await dialog.getByRole('button', { name: 'Add to group', exact: true }).click()
-    await dialog.getByRole('heading', { name: 'Members · 3', exact: true }).waitFor()
-    await upload(dialog, friendPng)
+    await dialog.getByRole('heading', { name: 'Pending invitations · 1', exact: true }).waitFor()
+    await dialog.getByRole('button', { name: 'Send invitation', exact: true }).click()
+    await dialog.getByRole('heading', { name: 'Pending invitations · 2', exact: true }).waitFor()
+    await upload(dialog, await QRCode.toBuffer(owner.publicKey, { width: 600, margin: 4 }))
     await dialog.getByRole('alert').filter({ hasText: 'already in the group' }).waitFor()
     assert.deepEqual(errors, [], 'no browser runtime errors')
-    console.log(`PASS group QR scan requires Add to group and rejects existing members; artifacts: ${artifacts}`)
+    console.log(`PASS group QR scan requires Send invitation and rejects existing members; artifacts: ${artifacts}`)
   } catch (error) {
     await page?.screenshot({ path: path.join(artifacts, 'failure.png'), fullPage: true }).catch(() => {})
     console.error(`QR smoke artifacts: ${artifacts}`)

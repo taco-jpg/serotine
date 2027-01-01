@@ -28,6 +28,8 @@ const chooseFromConversation = (page, name, options) => choose(page, page.locato
 /** A chat's own menu in the list: the button under the pointer, or a long press on a phone. */
 const chooseFromRow = async (page, row, name, { touch = false } = {}) => {
   if (touch) {
+    // Hold the chat where it ends up, not where it was while the inbox was still filling.
+    await page.waitForLoadState('networkidle')
     const box = await row.boundingBox()
     const finger = await page.context().newCDPSession(page)
     await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] })

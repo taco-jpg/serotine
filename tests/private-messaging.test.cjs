@@ -601,3 +601,19 @@ test('code pairing stops pending assisted setup from a different tab and respect
   await assert.rejects(other.setDeliveryMode(bob.publicKey, 'direct-only', 'code'), /requires v5/)
   assert.equal(packets.length, 0)
 })
+
+test('a block shows before it is saved and the last press wins', async t => {
+  const { instance } = await engine(alice, t, false)
+  await instance.acceptRequest(bob.publicKey)
+  const blocked = () => instance.model.conversations.find(item => item.id === bob.publicKey)?.blocked
+  let saved = false
+  const first = new Promise(resolve => { const stop = instance.subscribe(() => { stop(); resolve([blocked(), saved]) }) })
+  const press = instance.blockContact(bob.publicKey).then(() => { saved = true })
+  assert.deepEqual(await first, [true, false], 'shown while it is still being saved')
+  await press
+  await Promise.all([false, true, false].map(value => instance.blockContact(bob.publicKey, value)))
+  assert.equal(blocked(), false)
+  await instance.blockContact(bob.publicKey)
+  await instance.refresh()
+  assert.equal(blocked(), true, 'the saved choice is the shown one')
+})

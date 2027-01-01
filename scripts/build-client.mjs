@@ -11,11 +11,14 @@ import { fileURLToPath } from "node:url"
 import { FIRST_PAINT } from "../lib/first-paint.mjs"
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
-const destination = path.join(root, "dist", "client")
+const portable = process.argv.includes("--portable")
+const peerOnly = portable || process.argv.includes("--peer-only")
+const mode = portable ? "portable" : peerOnly ? "peer" : "web"
+const destination = path.join(root, "dist", peerOnly ? mode : "client")
 const globals = path.join(root, "app", "globals.css")
 // The Rust binary drives the build. This adapter owns the Node plugin APIs.
 if (process.argv[2] !== "--bundle") {
-  await runRustBuild("web")
+  await runRustBuild(mode)
 } else {
   await bundle()
 }
@@ -35,7 +38,7 @@ async function bundle() {
     platform: "browser",
     target: ["es2022"],
     minify: true,
-    splitting: true,
+    splitting: !portable,
     metafile: true,
     sourcemap: false,
     jsx: "automatic",
@@ -49,12 +52,13 @@ async function bundle() {
       "next/navigation": path.join(root, "browser", "navigation.ts"),
     },
     define: {
+      "__SEROTINE_PEER_ONLY__": JSON.stringify(peerOnly),
       ...previewDefines,
       "__SEROTINE_ROUTE_WASM__": JSON.stringify(routeWasm) ?? "undefined",
       "process.env.NODE_ENV": '"production"',
       // This is the existing intentionally public browser key. No other build
       // environment values are copied into the application bundle.
-      "process.env.NEXT_PUBLIC_GIPHY_API_KEY": JSON.stringify(process.env.NEXT_PUBLIC_GIPHY_API_KEY) ?? "undefined",
+      "process.env.NEXT_PUBLIC_GIPHY_API_KEY": JSON.stringify(peerOnly ? undefined : process.env.NEXT_PUBLIC_GIPHY_API_KEY) ?? "undefined",
     },
     inject: [core],
     loader: { ".wasm": "binary", ".module.css": "local-css", ".woff2": "file", ".woff": "file", ".ttf": "file", ".png": "file", ".svg": "file" },

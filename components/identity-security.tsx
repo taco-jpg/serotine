@@ -1,5 +1,6 @@
 "use client"
 
+import { PEER_ONLY } from "@/lib/peer-mode"
 import { V5Devices } from "./v5-devices"
 import { v5Build } from "@/lib/v5/vault"
 import { useId, useState } from "react"
@@ -30,6 +31,7 @@ export function IdentitySecurity({ identity, onBusyChange }: { identity: Identit
       setError(cause instanceof Error ? cause.message : "The identity could not be retired. Reconnect and retry.")
     } finally { setBusy(false); onBusyChange?.(false) }
   }
+  if (PEER_ONLY) return <div className="stack"><KeyFingerprints key={identity.publicKey} identity={identity} /><p className="help">There is no central revocation service here. If a backup leaks, stop using that address and verify a new one with each contact.</p></div>
   return <div className="stack">
     {v5Build && <V5Devices key={identity.publicKey} identity={identity} onBusyChange={onBusyChange} />}
     <KeyFingerprints key={identity.publicKey} identity={identity} />

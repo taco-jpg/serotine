@@ -1,3 +1,4 @@
+import { PEER_ONLY } from "@/lib/peer-mode"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { AppLogo } from "@/components/ui/app-logo"
@@ -17,7 +18,7 @@ export const metadata: Metadata = {
 const limits = [
   ["It hasn’t been audited.", "Serotine has not undergone an independent security audit."],
   ["No forward secrecy yet.", "The protocol does not provide forward secrecy. A stolen device can expose past messages."],
-  ["The relay sees metadata.", "It sees routing addresses and timing, and holds sealed payloads for up to seven days."],
+  PEER_ONLY ? ["Both devices must be online.", "Your contact may see your network address. Direct connections can fail on restrictive networks."] : ["The relay sees metadata.", "It sees routing addresses and timing, and holds sealed payloads for up to seven days."],
   ["Deleting is local.", "Deleting a message does not erase a recipient’s copy."],
 ]
 
@@ -47,9 +48,9 @@ export default function LandingPage() {
         <SealProvider>
           <main id="main" tabIndex={-1}>
             <Opening>
-              <Heading level={1} id="hero-title" className={styles.title}>The server only gets the shadow.</Heading>
+              <Heading level={1} id="hero-title" className={styles.title}>{PEER_ONLY ? "Straight from one device to another." : "The server only gets the shadow."}</Heading>
               <div className={styles.lead}>
-                <Text as="p" display="block">Serotine is a messenger that only the people in a chat can read. Type in the bubble and move the light.</Text>
+                <Text as="p" display="block">{PEER_ONLY ? "Pair with a contact to send encrypted messages and files. The site serves the app. Your devices handle delivery." : "Serotine is a messenger that only the people in a chat can read. Type in the bubble and move the light."}</Text>
                 <CreateIdentity />
               </div>
             </Opening>

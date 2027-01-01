@@ -2,6 +2,7 @@
 
 import { rustClient } from "@/lib/rust-client"
 import { createElement, useContext } from "react"
+import { PEER_ONLY } from "@/lib/peer-mode"
 import Link from "next/link"
 import { InboxContext } from "@/components/chat/inbox-context"
 import { useMessaging } from "@/components/messaging-provider"
@@ -10,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Bookmark, QrCode, Search, UserRoundPlus } from "@/components/ui/icons"
 import { conversationHref } from "@/lib/conversation-route"
 
-const components = { createElement, Link, AppLogo, Button, Bookmark, QrCode, Search, UserRoundPlus }
+const components = { peerOnly: PEER_ONLY, createElement, Link, AppLogo, Button, Bookmark, QrCode, Search, UserRoundPlus }
 
 /** The space beside the inbox while no conversation is open. */
 export default function ChatIndexPage() {
@@ -30,7 +31,7 @@ export default function ChatIndexPage() {
         <li><button type="button" onClick={addContact}><UserRoundPlus />Add contact</button></li>
         <li><button type="button" onClick={search}><Search />Search{shortcut && <kbd>{shortcut}</kbd>}</button></li>
         <li><button type="button" onClick={invite}><QrCode />Invite a friend</button></li>
-        <li><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></li>
+        {!PEER_ONLY && <li><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></li>}
       </ul>
     </div>
   )
@@ -39,11 +40,11 @@ export default function ChatIndexPage() {
     <div className="welcome">
       <AppLogo compact />
       <h1>Start a conversation</h1>
-      <p>Add someone with their address or QR code, or invite a friend with yours.</p>
+      <p>{PEER_ONLY ? "Add each other as contacts, then open the chat and exchange connection codes. Both devices must stay online." : "Add someone with their address or QR code, or invite a friend with yours."}</p>
       <div className="welcome-actions">
         <Button onClick={addContact}><UserRoundPlus />Add contact</Button>
         <Button className={quiet} onClick={invite}><QrCode />Invite a friend</Button>
-        <Button asChild className={quiet}><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></Button>
+        {!PEER_ONLY && <Button asChild className={quiet}><Link href={conversationHref(identity.publicKey)}><Bookmark />Message yourself</Link></Button>}
       </div>
     </div>
   )

@@ -324,3 +324,45 @@ test('outbound direct transport refuses a wrong route, author or recipient befor
   assert.equal(h.frames.length, 0)
   assert.equal(h.peers[0].status(h.bob.publicKey).state, 'connected')
 })
+
+test('manual pairing verifies both key bundles and delivers encrypted text without sending a signal to the server', async t => {
+  const h = await harness(t)
+  const [a, b] = h.peers, alice = h.alice.publicKey, bob = h.bob.publicKey
+  const offer = await a.pair(bob, '', '')
+  await assert.rejects(b.pair(alice, offer.slice(0, -8) + 'AAAAAAAA', ''), /Invalid or expired/)
+  assert.equal(h.pcs.length, 1)
+  const answer = await b.pair(alice, offer, '')
+  await assert.rejects(b.pair(alice, offer, ''), /already used/)
+  await a.pair(bob, answer, '')
+  await until(() => a.status(bob).state === 'connected' && b.status(alice).state === 'connected')
+  await assert.rejects(a.pair(bob, answer, ''), /already used/)
+  assert.equal(h.frames.length, 2)
+  for (const { wire } of h.frames) {
+    assert.deepEqual(Object.keys(JSON.parse(wire).bundle).sort(), ['address', 'binding', 'kem', 'verification'])
+  }
+  const event = await signedEvent(h.alice, h.bob)
+  await a.send(bob, event)
+  assert.deepEqual(h.accepted[1].get(event.id), event)
+  assert.ok(h.frames.every(({ wire }) => !wire.includes(event.payload.content)))
+  a.disconnect(bob)
+  await assert.rejects(a.send(bob, event))
+  assert.deepEqual(h.signals, [])
+})
+
+test('pairing never accepts TURN, URL credentials, an untrusted peer or an answer from another session', async t => {
+  const h = await harness(t)
+  const [a, b] = h.peers, alice = h.alice.publicKey, bob = h.bob.publicKey
+  for (const host of ['turn:host.example:3478','alice@host.example:1234','example.org:65536','example.org:443?transport=tcp']) {
+    await assert.rejects(a.pair(bob, '', host), /STUN/)
+  }
+  h.allowed[0] = false
+  await assert.rejects(a.pair(bob, '', ''), /contact/)
+  h.allowed[0] = true
+  const offer = await a.pair(bob, '', 'stun.example.org:3478')
+  assert.deepEqual(h.pcs[0].configuration.iceServers, [{urls: 'stun:stun.example.org:3478'}])
+  const answer = await b.pair(alice, offer, '')
+  a.disconnect(bob)
+  await a.pair(bob, '', '')
+  await assert.rejects(a.pair(bob, answer, ''), /another connection/)
+  assert.deepEqual(h.signals, [])
+})

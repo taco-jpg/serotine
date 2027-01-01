@@ -1,5 +1,6 @@
 "use client"
 
+import { PEER_ONLY, PEER_LIMITS } from "@/lib/peer-mode"
 import { focusMessageField } from "@/lib/focus"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, AtSign, BarChart3, Ban, Bell, BellOff, Check, ChevronDown, ChevronUp, Copy, KeyRound, ListChecks, Loader2, Mic, MoreHorizontal, Pencil, Pin, PinOff, PinSmall, Plus, Puzzle, Reply, RotateCw, Search, Send, Sparkles, TextFormat, Timer, Trash2, X } from "@/components/ui/icons"
@@ -113,7 +114,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const leftGroup = isGroup && !!conversation && !!group && !activeMembers.includes(myPub)
   const closedGroup = isGroup && !!conversation && !!group && activeMembers.length === 0
   const membershipUpdating = isGroup && !!conversation && !!group && !leftGroup && group.members.length !== activeMembers.length
-  const usable = ready && !blocked && !request && !membershipUpdating && (!isGroup || (!!conversation && !!group && !leftGroup))
+  const usable = (!PEER_ONLY || (!isGroup && !isSelf)) && ready && !blocked && !request && !membershipUpdating && (!isGroup || (!!conversation && !!group && !leftGroup))
   const canCall = !isSelf && !isGroup && !blocked && !request && (contacts.some(contact => contact.pub === conversationId) || preferences.accepted.includes(conversationId))
   const title = isSelf ? nickname || "You" : group?.name || conversation?.name || contacts.find(contact => contact.pub === conversationId)?.alias || (isGroup ? "Group conversation" : ready ? shortAddress(conversationId) : "")
   const contactNames = useMemo(() => new Map(contacts.map(contact => [contact.pub, contact.alias])), [contacts])
@@ -563,13 +564,14 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       </div>
       {pinned.length > 0 && <button type="button" className="thread-pin" aria-label={pinned.length === 1 ? "Go to the pinned message" : `Show ${pinned.length} pinned messages`} onClick={() => { if (pinned.length === 1) jumpToMessage(pinned[0].id); else openInfo("pins") }}><PinSmall />{pinned.length > 1 && <b>{pinned.length}</b>}<span>{displaySummary(pinned.at(-1)!)}</span></button>}
       <div className="thread-actions">
-        {canCall && <CallActions conversationId={conversationId} disabled={!usable} />}
-        {isGroup && group && !group.deleted && !preferences.terminatedGroups?.includes(conversationId) && conversation?.members.includes(myPub) && <RoomCallActions group={group} disabled={!usable || closedGroup} />}
+        {!PEER_ONLY && canCall && <CallActions conversationId={conversationId} disabled={!usable} />}
+        {!PEER_ONLY && isGroup && group && !group.deleted && !preferences.terminatedGroups?.includes(conversationId) && conversation?.members.includes(myPub) && <RoomCallActions group={group} disabled={!usable || closedGroup} />}
         <button type="button" className="thread-action max-sm:hidden" aria-label="Search conversation" title="Search conversation" aria-expanded={searchOpen} onClick={() => { if (searchOpen) closeSearch(); else openSearch() }}><Search /></button>
         {conversation ? <ConversationActions header conversation={conversation} disabled={sending || actionBusy} onError={setSendError} onNotice={setAnnouncement}>{menuItems}</ConversationActions>
           : <DropdownMenu><DropdownMenuTrigger asChild><button type="button" className="thread-action" aria-label="Conversation options" title="More options"><MoreHorizontal /></button></DropdownMenuTrigger><DropdownMenuContent align="end" sideOffset={16}>{menuItems}</DropdownMenuContent></DropdownMenu>}
       </div>
     </header>
+    {PEER_ONLY && (isGroup || isSelf) && <div className="thread-bar"><p role="status">{PEER_LIMITS} This history is read-only.</p></div>}
     {canCall && <DirectDelivery messaging={messaging} conversationId={conversationId} privateMode={privateMode} open={deliveryOpen} onOpenChange={setDeliveryOpen} />}
     {privateMode && <div className="thread-bar"><Timer aria-hidden="true" /><p>{privateSendingPaused ? "Private sending is paused until both people have compatible Private Chat enabled. Existing timers continue." : `New text messages disappear ${privateDurationLabel(privateTtlSeconds)} after sending. Copies may remain with the recipient.`}</p><Button variant="ghost" size="sm" disabled={!usable || sending} onClick={() => setPrivateOpen(true)}>Change</Button></div>}
     {selectedMessages !== null && <MessageSelectionToolbar source={{ conversationId }} messages={messages} selected={selectedMessages} onCancel={() => setSelectedMessages(null)} />}
@@ -631,7 +633,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
                 {!message.secret && <DropdownMenuItem onSelect={async () => { if (message.private && (!message.expiresAt || Date.now() >= message.expiresAt)) return; try { await navigator.clipboard.writeText(message.private ? message.content : messageSummary(message)); clearTimeout(copyTimer.current); setCopiedMessage(message.id); setAnnouncement("Message copied."); copyTimer.current = setTimeout(() => setCopiedMessage(""), 2500) } catch { setSendError("Clipboard access was blocked. Select the message text to copy it.") } }}>{copiedMessage === message.id ? <Check /> : <Copy />}{copiedMessage === message.id ? "Copied" : "Copy"}</DropdownMenuItem>}
                 {!message.secret && !!message.content && !message.shared && !message.poll && <DropdownMenuItem className="touch-only" onSelect={() => { afterMessageMenuClose.current = () => selectMessageText(messageNodes.current.get(message.id)) }}><TextFormat />Select text</DropdownMenuItem>}
                 {canReply && mine && !!message.content && !message.attachment && !message.poll && !message.shared && <DropdownMenuItem disabled={!usable || actionBusy} onSelect={() => { afterMessageMenuClose.current = () => setEditing(message) }}><Pencil />Edit</DropdownMenuItem>}
-                {!message.private && <DropdownMenuItem disabled={!usable || actionBusy} onSelect={() => void act(() => messaging.pinMessage(conversationId, message.id, !message.pinned), message.pinned ? "Message unpinned." : "Message pinned.")}>{message.pinned ? <PinOff /> : <Pin />}{message.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>}
+                {!directOnly && !message.private && <DropdownMenuItem disabled={!usable || actionBusy} onSelect={() => void act(() => messaging.pinMessage(conversationId, message.id, !message.pinned), message.pinned ? "Message unpinned." : "Message pinned.")}>{message.pinned ? <PinOff /> : <Pin />}{message.pinned ? "Unpin" : "Pin"}</DropdownMenuItem>}
                 {!message.secret && <DropdownMenuSeparator />}
                 <DropdownMenuItem variant="destructive" disabled={!ready || sending || deleting} onSelect={() => { afterMessageMenuClose.current = () => { deleteMessageMenu.current = messageNodes.current.get(message.id)?.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]') ?? null; setDeleteError(""); setDeleteTarget(message) } }}><Trash2 />Delete for me…</DropdownMenuItem>
               </MessageActions>

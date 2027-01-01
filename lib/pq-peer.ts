@@ -1,4 +1,5 @@
 import { rustClient } from "./rust-client"
+import { PEER_ONLY } from "./peer-mode"
 import { ml_kem1024_p384 as kem } from "@noble/post-quantum/hybrid.js"
 import { ml_dsa87 as dsa } from "@noble/post-quantum/ml-dsa.js"
 import { arrayBufferToBase64, arrayBufferToHex } from "./encoding"
@@ -104,6 +105,7 @@ export async function checkLocalIdentity(address: string, key: CryptoKey) {
 // Deduplicate in-flight attempts; a user-requested check can repeat a completed
 // enrollment with exactly the same keys and a fresh signed request.
 export async function enrollDevice(key: CryptoKey, refresh = false) {
+  if (PEER_ONLY) throw new PeerKeyError("This edition exchanges public keys directly with the contact.")
   const entry = material(key)
   if (entry.enrollment) return entry.enrollment
   if (entry.enrolled && !refresh) return
@@ -153,6 +155,7 @@ async function resolveKeys(key: CryptoKey, address: string) {
   if (!cache) { cache = new Map(); pending.set(key, cache) }
   const existing = cache.get(address)
   if (existing) return existing
+  if (PEER_ONLY) throw new PeerKeyError("Connect directly to verify this contact’s public keys.")
   const load = async () => {
     await enrollDevice(key)
     const data = { address }
@@ -177,4 +180,20 @@ export async function recipientKeys(key: CryptoKey, address: string) {
     catch (error) { pending.get(key)?.delete(address); throw error }
   }
   return bundle
+}
+
+/** Learn a contact's signed public bundle from an authenticated data channel.
+ * Scope it to this device handle. Never teach the directory or localKeys about
+ * remote input, and never replace an existing fingerprint on a conflict. */
+export async function bindDirectPeer(key: CryptoKey, peer: string, bundle: PublicBundle) {
+  const local = await deviceFor(key)
+  if (local.bundle.address === peer || !await verifyBundle(bundle, peer)) {
+    throw new PeerKeyError("The direct contact's key binding is invalid.")
+  }
+  const id = await bundleId(bundle)
+  await pinKey(local.bundle.address, local.bundle.address, local.id)
+  await pinKey(local.bundle.address, peer, id)
+  let cache = pending.get(key)
+  if (!cache) { cache = new Map(); pending.set(key, cache) }
+  cache.set(peer, Promise.resolve(Object.freeze(bundle)))
 }

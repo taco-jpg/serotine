@@ -1,4 +1,5 @@
 import { rustClient } from "../../lib/rust-client"
+import { PEER_ONLY } from "../../lib/peer-mode"
 import { getNativeBridge, type NativeBridge } from "./bridge"
 import { flushNativeStorage } from "../../lib/native-persistence"
 
@@ -49,6 +50,7 @@ async function bodyBytes(body?: BodyInit | null): Promise<Uint8Array | undefined
 /** Use the browser's original fetch unchanged on the website. Installed builds
  * use only their constrained host-owned HTTPS adapter; failures never replay. */
 export function apiFetch(path: string, init: RequestInit = {}, beforeNativeRequest?: () => void): Promise<Response> {
+  if (PEER_ONLY) return Promise.reject(new Error("This static edition has no relay API."))
   const bridge = getNativeBridge()
   if (!bridge) return fetch(path, init)
   return nativeFetch(bridge, path, init, beforeNativeRequest)

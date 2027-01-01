@@ -1,5 +1,6 @@
 //! Locked WebAssembly builds and packaging for all Serotine renderers.
 //! Never deploys or contacts a relay. Node is the esbuild/PostCSS host.
+mod portable;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -195,10 +196,10 @@ fn forbidden(path: &str) -> bool {
         .windows(2)
         .any(|w| w[0] == "node_modules" && matches!(w[1], "server-only" | "@opennextjs"))
 }
-fn web_path(name: &str) -> Result<String> {
+fn web_path(root: &Path, name: &str) -> Result<String> {
     let name = name.replace('\\', "/");
     let rel = name
-        .strip_prefix("dist/client/")
+        .strip_prefix(&format!("{}/", root.display()))
         .ok_or("unexpected output root")?;
     if !rel.starts_with("assets/")
         || rel.split('/').any(|p| {
@@ -237,12 +238,12 @@ fn package(metadata: &Value, root: &Path) -> Result<()> {
     if !files.contains_key(css) {
         return Err("stylesheet absent from build outputs".into());
     }
-    let js = web_path(js)?;
-    let css = web_path(css)?;
+    let js = web_path(root, js)?;
+    let css = web_path(root, css)?;
     public_assets(Path::new("public"), root)?;
     let mut artifacts = Map::new();
     for name in files.keys() {
-        let web = web_path(name)?;
+        let web = web_path(root, name)?;
         let bytes = fs::read(root.join(&web[1..]))?;
         artifacts.insert(
             web,
@@ -255,13 +256,17 @@ fn package(metadata: &Value, root: &Path) -> Result<()> {
     {
         Some((path, _)) if preview() => format!(
             r#"<meta name="serotine-v5-recovery" content="{}">"#,
-            web_path(path)?
+            web_path(root, path)?
         ),
         None if !preview() => String::new(),
         _ => return Err("v5 backup worker does not match preview setting".into()),
     };
+    let peer = root != Path::new("dist/client");
     let html = include_str!("../../../browser/index.html")
         .replace("{{RECOVERY}}", &recovery)
+        .replace("{{POLICY}}", if peer {r#"<meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">"#} else {""})
+        .replace("{{DESCRIPTION}}",if peer {"Direct one-to-one messaging without a relay."}else{"Private, end-to-end encrypted chats, groups, and file sharing."})
         .replace("{{APP_JS}}", &js)
         .replace("{{APP_CSS}}", &css)
         .replace(
@@ -275,21 +280,32 @@ fn package(metadata: &Value, root: &Path) -> Result<()> {
         root.join("asset-manifest.json"),
         serde_json::to_string_pretty(&manifest)? + "\n",
     )?;
-    fs::write(root.join("index.html"), html)?;
+    if root == Path::new("dist/portable") {
+        portable::assemble(root, html, &js, &css)?
+    } else {
+        fs::write(root.join("index.html"), html)?
+    }
     eprintln!("Packaged {} browser assets", artifacts.len());
     Ok(())
 }
-fn web() -> Result<()> {
+fn web(mode: &str) -> Result<()> {
+    if mode != "web" && preview() {
+        return Err("The v5 preview needs an online directory. Build the peer client with SEROTINE_V5_PREVIEW unset.".into());
+    }
+    let (root, flag) = match mode {
+        "portable" => (Path::new("dist/portable"), "--portable"),
+        "peer" => (Path::new("dist/peer"), "--peer-only"),
+        _ => (Path::new("dist/client"), "--web"),
+    };
     client()?;
     if env::var("SEROTINE_RUST_UI").as_deref() != Ok("0") {
         route()?;
     }
-    let root = Path::new("dist/client");
     if root.exists() {
         fs::remove_dir_all(root)?;
     }
     fs::create_dir_all(root)?;
-    let result = output(node().args(["scripts/build-client.mjs", "--bundle"]))
+    let result = output(node().args(["scripts/build-client.mjs", "--bundle", flag]))
         .and_then(|m| package(&m, root));
     if result.is_err() {
         fs::remove_dir_all(root)?;
@@ -300,7 +316,7 @@ fn main() -> Result<()> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     env::set_current_dir(root)?;
     match env::args().nth(1).as_deref() {
-        Some("web") => web(),
+        Some(mode @ ("web" | "peer" | "portable")) => web(mode),
         Some("client") => client(),
         Some("worker") => worker(),
         Some("route") => route(),
@@ -330,7 +346,7 @@ fn main() -> Result<()> {
                         .filter(|s| !s.is_empty()),
                 ))
         }
-        _ => Err("expected web, client, worker, route or test-client".into()),
+        _ => Err("expected web, peer, portable, client, worker, route or test-client".into()),
     }
 }
 
@@ -359,7 +375,7 @@ mod tests {
     #[test]
     fn output_names() {
         assert_eq!(
-            web_path("dist/client/assets/a-1.js").unwrap(),
+            web_path(Path::new("dist/client"), "dist/client/assets/a-1.js").unwrap(),
             "/assets/a-1.js"
         );
         for name in [
@@ -368,7 +384,7 @@ mod tests {
             "dist/client/assets/\"bad",
             "dist/worker/index.js",
         ] {
-            assert!(web_path(name).is_err());
+            assert!(web_path(Path::new("dist/client"), name).is_err());
         }
     }
 }

@@ -60,6 +60,7 @@ pub fn welcome(components: Js, actions: Js, href: String) -> Result<Js> {
             &["Opening your inbox…".into()],
         );
     }
+    let peer = get(&ui.components, "peerOnly")?.is_truthy();
     let compact = count(&actions, "count")? > 0;
     let unread = count(&actions, "unread")?;
     let logo = ui.tag("AppLogo", &[("compact", true.into())], &[])?;
@@ -105,7 +106,9 @@ pub fn welcome(components: Js, actions: Js, href: String) -> Result<Js> {
             )?;
             items.push(ui.tag("li", &[], &[button])?);
         }
-        items.push(ui.tag("li", &[], &[link])?);
+        if !peer {
+            items.push(ui.tag("li", &[], &[link])?);
+        }
         vec![logo, title, live, ui.tag("ul", &[], &items)?]
     } else {
         let quiet = Js::from_str(
@@ -122,11 +125,15 @@ pub fn welcome(components: Js, actions: Js, href: String) -> Result<Js> {
                 &[("onClick", invite), ("className", quiet.clone())],
                 &[ui.icon("QrCode")?, "Invite a friend".into()],
             )?,
-            ui.tag(
-                "Button",
-                &[("asChild", Js::TRUE), ("className", quiet)],
-                &[link],
-            )?,
+            if peer {
+                Js::NULL
+            } else {
+                ui.tag(
+                    "Button",
+                    &[("asChild", Js::TRUE), ("className", quiet)],
+                    &[link],
+                )?
+            },
         ];
         vec![
             logo,
@@ -135,7 +142,7 @@ pub fn welcome(components: Js, actions: Js, href: String) -> Result<Js> {
                 "p",
                 &[],
                 &[
-                    "Add someone with their address or QR code, or invite a friend with yours."
+                    if peer {"Add each other as contacts, then open the chat and exchange connection codes. Both devices must stay online."} else {"Add someone with their address or QR code, or invite a friend with yours."}
                         .into(),
                 ],
             )?,

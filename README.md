@@ -14,6 +14,8 @@ Direct voice/video calls, group calls, and community voice channels are describe
 
 The [v5 preview guide](docs/v5-preview.md) covers the Rust session engine, local D1 tests, device recovery and directory witnesses. Use disposable identities. The default build stays on v4.
 
+The [account migration guide](docs/v5-migration.md) covers a coordinated switch to v5 for all regular web users. The rehearsal uses disposable accounts and a separate relay.
+
 ## Rust runtime
 
 The regular messenger now has a Rust server, with a native executable and a Cloudflare Worker compiled to WebAssembly. The relay, request authentication, key directory, group admission, retention, files, call and room coordination, direct signaling, WebSocket state, and storage maintenance live in `crates/serotine-core`.

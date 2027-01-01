@@ -1,7 +1,9 @@
 "use client"
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
-import { loadIdentity } from "@/lib/identity"
+import { loadIdentity, type Identity } from "@/lib/identity"
+import { needsMigration } from "@/lib/v5/vault"
+import { V5Upgrade } from "./v5-upgrade"
 import { MessagingEngine } from "@/lib/messaging"
 import { defaultMessagingPreferences } from "@/lib/messaging-store"
 import type { CommunityService } from "@/lib/community-service"
@@ -39,6 +41,7 @@ const empty = {
 } satisfies MessagingContextValue
 
 export function MessagingProvider({ children }: { children: ReactNode }) {
+  const [upgrade, setUpgrade] = useState<Identity | null>(null)
   const [engine, setEngine] = useState<MessagingEngine | null>(null)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -56,11 +59,15 @@ export function MessagingProvider({ children }: { children: ReactNode }) {
     const start = async () => {
       stop()
       const current = generation
+      setUpgrade(null)
       setReady(false); setError(null)
       try {
         const identity = await loadIdentity()
         if (cancelled || current !== generation) return
         if (!identity) { setEngine(null); setReady(true); return }
+        const pending = await needsMigration(identity.publicKey)
+        if (cancelled || current !== generation) return
+        if (pending) { setEngine(null); setUpgrade(identity); return }
         const next = new MessagingEngine(identity)
         active = next
         unsubscribe = next.subscribe(() => { if (!cancelled && current === generation) setRevision(value => value + 1) })
@@ -78,7 +85,8 @@ export function MessagingProvider({ children }: { children: ReactNode }) {
     const changing = () => { stop(); setReady(false) }
     const changed = () => { void start() }
     const storageChanged = (event: StorageEvent) => {
-      if (event.key !== null && !["serotine_identity_v2", "serotine_identity_public_enc", "serotine_identity_private_enc"].includes(event.key)) return
+      if (event.key !== null && !["serotine_identity_v2", "serotine_identity_public_enc", "serotine_identity_private_enc"].includes(event.key)
+        && !(event.key.startsWith("serotine_v5_required:") && event.newValue === "5:linked")) return
       stop(); setReady(false); setEngine(null)
       void start()
     }
@@ -146,6 +154,7 @@ export function MessagingProvider({ children }: { children: ReactNode }) {
     markRead: engine?.markCommunityRead ?? unavailable,
     setNotificationMode: value.setNotificationMode, sync: value.sync, retry: value.retry,
   }), [engine, ready, value])
+  if (upgrade) return <V5Upgrade key={upgrade.publicKey} identity={upgrade} />
   return <MessagingContext.Provider value={value}><CommunityContext.Provider value={communityValue}><CallingProvider messaging={value} communities={communityValue.model.communities}>{children}</CallingProvider></CommunityContext.Provider></MessagingContext.Provider>
 }
 export function useOptionalMessaging() { return useContext(MessagingContext) }

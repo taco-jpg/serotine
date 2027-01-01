@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Build the unchanged browser UI for the Rust service; no Next server runtime. */
-import { previewDefines } from "./v5-build-config.mjs"
+import { migration, preview, previewDefines, witnesses } from "./v5-build-config.mjs"
 import { buildClientCore } from "./build-client-core.mjs"
 import { build } from "esbuild"
 import postcss from "postcss"
@@ -15,12 +15,12 @@ import { FIRST_PAINT } from "../lib/first-paint.mjs"
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const portable = process.argv.includes("--portable")
 const peerOnly = portable || process.argv.includes("--peer-only")
-if (peerOnly && process.env.SEROTINE_V5_PREVIEW === "1") {
+if (peerOnly && preview) {
   throw new Error("The v5 preview needs an online directory. Build the peer client with SEROTINE_V5_PREVIEW unset.")
 }
 // Only advertise a download when this build creates it. Never reuse a prior
 // build or attach a different protocol to an opt-in v5 preview site.
-const includePeer = !peerOnly && process.env.SEROTINE_V5_PREVIEW !== "1" && process.argv.includes("--with-peer-download")
+const includePeer = !peerOnly && !preview && process.argv.includes("--with-peer-download")
 const download = "/downloads/Serotine.html"
 if (includePeer) {
   execFileSync(process.execPath, [fileURLToPath(import.meta.url), "--portable"], { cwd: root, stdio: "inherit" })
@@ -36,7 +36,7 @@ await mkdir(destination, { recursive: true })
 const result = await build({
   absWorkingDir: root,
   entryPoints: { app: path.join(root, "browser", "main.tsx"),
-    ...(process.env.SEROTINE_V5_PREVIEW === "1" ? { recovery: path.join(root, "browser", "v5-recovery.ts") } : {}) },
+    ...(preview ? { recovery: path.join(root, "browser", "v5-recovery.ts") } : {}) },
   outdir: destination,
   bundle: true,
   format: "esm",
@@ -95,7 +95,7 @@ const entry = Object.entries(result.metafile.outputs).find(([, value]) => value.
 if (!entry || !entry[1].cssBundle) throw new Error("The browser entry and stylesheet were not emitted.")
 const browserPath = name => "/" + path.relative(destination, path.resolve(root, name)).split(path.sep).join("/")
 const recovery = Object.entries(result.metafile.outputs).find(([, value]) => value.entryPoint === "browser/v5-recovery.ts")
-if (process.env.SEROTINE_V5_PREVIEW === "1" && !recovery) throw new Error("Missing v5 backup worker")
+if (preview && !recovery) throw new Error("Missing v5 backup worker")
 const javascript = browserPath(entry[0])
 const css = browserPath(entry[1].cssBundle)
 await cp(path.join(root, "public"), destination, { recursive: true })
@@ -143,5 +143,6 @@ for (const output of Object.keys(result.metafile.outputs)) {
   artifacts[browserPath(output)] = { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") }
 }
 await writeFile(path.join(destination, "asset-manifest.json"), JSON.stringify({ version: 1, javascript, css, artifacts }, null, 2) + "\n")
+if (!peerOnly) await writeFile(path.join(root, "dist/client-migration-pins"), migration ? witnesses.join(",") : "")
 process.stdout.write(`Static browser built: ${path.relative(root, destination)} (${Object.keys(artifacts).length} assets)\n`)
 

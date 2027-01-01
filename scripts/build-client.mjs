@@ -31,6 +31,30 @@ const core = await buildClientCore(root)
 const routeWasm = process.env.SEROTINE_RUST_UI !== "0"
   ? (await (await import("./build-route-wasm.mjs")).buildRouteWasm()).toString("base64")
   : undefined
+// The Astryx stylesheet covers all of its components and the landing page draws a handful. Every rule
+// costs time whenever anything on the page changes, so the ones nobody can match stay out.
+const astryxClass = /\.x[0-9a-z]{5,8}\b/g
+const unusedClasses = new Set()
+const drawn = await build({
+  absWorkingDir: root, entryPoints: ["landing-client.tsx", "landing-astryx.tsx"].map(name => path.join(root, "app", name)), bundle: true, write: false, minify: true,
+  format: "esm", platform: "browser", jsx: "automatic", logLevel: "error", tsconfig: path.join(root, "tsconfig.json"),
+  define: { "process.env.NODE_ENV": '"production"' }, outdir: destination,
+  loader: { ".css": "empty", ".module.css": "empty", ".wasm": "empty", ".woff2": "empty", ".png": "empty", ".svg": "empty" },
+  plugins: [{ name: "only-astryx", setup(builder) {
+    builder.onResolve({ filter: /^[^./]/ }, args => args.path.startsWith("@astryxdesign/") || args.importer.includes("/@astryxdesign/") || args.kind === "entry-point" ? undefined : { path: args.path, external: true })
+  } }],
+})
+const usedClasses = new Set(drawn.outputFiles.flatMap(file => file.text.match(/\bx[0-9a-z]{5,8}\b/g) ?? []))
+function withoutUnused(css) {
+  const sheet = postcss.parse(css)
+  sheet.walkRules(rule => {
+    const kept = rule.selectors.filter(selector => (selector.match(astryxClass) ?? []).every(name => usedClasses.has(name.slice(1))))
+    if (kept.length) { rule.selectors = kept; return }
+    for (const name of rule.selector.match(astryxClass)) if (!usedClasses.has(name.slice(1))) unusedClasses.add(name.slice(1))
+    rule.remove()
+  })
+  return sheet.toString()
+}
 await rm(destination, { recursive: true, force: true })
 await mkdir(destination, { recursive: true })
 const result = await build({
@@ -77,6 +101,12 @@ const result = await build({
       builder.onResolve({ filter: /^react-remove-scroll$/ }, args => args.importer === wrapper ? undefined : { path: wrapper })
     },
   }, {
+    name: "serotine-astryx",
+    setup(builder) {
+      builder.onLoad({ filter: /[/\\]@astryxdesign[/\\].*astryx\.css$/ }, async args => (
+        { contents: withoutUnused(await readFile(args.path, "utf8")), loader: "css", resolveDir: path.dirname(args.path) }))
+    },
+  }, {
     name: "serotine-tailwind",
     setup(builder) {
       builder.onLoad({ filter: /[/\\]app[/\\]globals\.css$/ }, async args => {
@@ -97,6 +127,10 @@ const forbidden = Object.keys(result.metafile.inputs).filter(input => {
 if (forbidden.length) {
   await rm(destination, { recursive: true, force: true })
   throw new Error(`Server modules crossed the static browser boundary: ${forbidden.join(", ")}`)
+}
+for (const output of Object.keys(result.metafile.outputs).filter(name => name.endsWith(".js"))) {
+  const missing = ((await readFile(path.join(root, output), "utf8")).match(/\bx[0-9a-z]{5,8}\b/g) ?? []).find(name => unusedClasses.has(name))
+  if (missing) throw new Error(`${output} uses the Astryx class ${missing}, which was left out of the stylesheet.`)
 }
 const entry = Object.entries(result.metafile.outputs).find(([, value]) => value.entryPoint === "browser/main.tsx")
 if (!entry || !entry[1].cssBundle) throw new Error("The browser entry and stylesheet were not emitted.")

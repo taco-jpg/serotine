@@ -275,6 +275,11 @@
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
 
+/* An open menu or dialog turns the pointer off on <body>, which every element inherits: the browser
+   restyled the whole conversation for it. The page keeps its pointer and a clear sheet takes the presses. */
+#root { pointer-events: auto; }
+body[style*="pointer-events: none"]::before { content: ""; position: fixed; z-index: 49; inset: 0; pointer-events: auto; }
+
 .chat-shell {
   height: var(--app-height, 100dvh);
   padding-top: env(safe-area-inset-top);

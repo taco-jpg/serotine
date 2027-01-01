@@ -71,10 +71,10 @@
 .check { display: flex; align-items: flex-start; gap: 10px; min-height: 28px; padding: 4px 0; font-size: .875rem; line-height: 1.25rem; cursor: pointer; }
 
 /* On or off, effective at once. */
-.serotine-dialog input[type="checkbox"]:is(.switch, :has(.nickname) > label > input) { place-items: center start; width: 42px !important; height: 26px !important; margin: 0 !important; padding: 3px; border-radius: 13px; background: color-mix(in oklab, var(--foreground) 24%, var(--popover)); box-shadow: none; }
-.serotine-dialog input[type="checkbox"]:is(.switch, :has(.nickname) > label > input)::before { content: ""; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .22); -webkit-mask: none; mask: none; transition: transform var(--motion-panel) var(--motion-ease); }
-.serotine-dialog input[type="checkbox"]:is(.switch, :has(.nickname) > label > input):checked { background: var(--primary); }
-.serotine-dialog input[type="checkbox"]:is(.switch, :has(.nickname) > label > input):checked::before { background: var(--primary-foreground); transform: translateX(16px); }
+.serotine-dialog input[type="checkbox"]:is(.switch, div:has(> .nickname) > label > input) { place-items: center start; width: 42px !important; height: 26px !important; margin: 0 !important; padding: 3px; border-radius: 13px; background: color-mix(in oklab, var(--foreground) 24%, var(--popover)); box-shadow: none; }
+.serotine-dialog input[type="checkbox"]:is(.switch, div:has(> .nickname) > label > input)::before { content: ""; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .22); -webkit-mask: none; mask: none; transition: transform var(--motion-panel) var(--motion-ease); }
+.serotine-dialog input[type="checkbox"]:is(.switch, div:has(> .nickname) > label > input):checked { background: var(--primary); }
+.serotine-dialog input[type="checkbox"]:is(.switch, div:has(> .nickname) > label > input):checked::before { background: var(--primary-foreground); transform: translateX(16px); }
 
 .serotine-dialog input[type="range"] { width: 100%; height: 28px; margin: 0; appearance: none; background: linear-gradient(var(--press), var(--press)) center / 100% 4px no-repeat; cursor: pointer; }
 .serotine-dialog input[type="range"]::-webkit-slider-thumb { width: 18px; height: 18px; border-radius: 50%; appearance: none; background: var(--primary); box-shadow: 0 0 0 3px var(--popover); }
@@ -263,13 +263,13 @@ label.setting { cursor: pointer; }
 /* ── Dialogs whose markup lives in the chat layout ─────────────────────────── */
 
 /* Notifications and privacy. */
-.serotine-dialog :has(> .nickname) > * { margin: 0 !important; padding: 16px 0 !important; border: 0; }
-.serotine-dialog :has(> .nickname) > :first-child { padding-top: 0 !important; }
-.serotine-dialog :has(> .nickname) > :last-child { padding-bottom: 0 !important; }
-.serotine-dialog :has(> .nickname) > :is(section, label):not(:first-child) { border-top: 1px solid var(--line) !important; }
-.serotine-dialog :has(> .nickname) > [data-slot="button"] { justify-content: flex-start !important; gap: 12px !important; width: calc(100% + 24px); height: 44px !important; margin: -8px -12px 8px !important; padding: 0 12px !important; background: none !important; font-size: var(--t3) !important; font-weight: 400 !important; }
-.serotine-dialog :has(> .nickname) > [data-slot="button"] > svg { width: 20px !important; height: 20px !important; opacity: .8; }
-.serotine-dialog :has(> .nickname) > [data-slot="button"]:hover { background: var(--hover) !important; }
+.serotine-dialog div:has(> .nickname) > * { margin: 0 !important; padding: 16px 0 !important; border: 0; }
+.serotine-dialog div:has(> .nickname) > :first-child { padding-top: 0 !important; }
+.serotine-dialog div:has(> .nickname) > :last-child { padding-bottom: 0 !important; }
+.serotine-dialog div:has(> .nickname) > :is(section, label):not(:first-child) { border-top: 1px solid var(--line) !important; }
+.serotine-dialog div:has(> .nickname) > [data-slot="button"] { justify-content: flex-start !important; gap: 12px !important; width: calc(100% + 24px); height: 44px !important; margin: -8px -12px 8px !important; padding: 0 12px !important; background: none !important; font-size: var(--t3) !important; font-weight: 400 !important; }
+.serotine-dialog div:has(> .nickname) > [data-slot="button"] > svg { width: 20px !important; height: 20px !important; opacity: .8; }
+.serotine-dialog div:has(> .nickname) > [data-slot="button"]:hover { background: var(--hover) !important; }
 .nickname ~ section:not(.set) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 16px; align-items: center; }
 .nickname ~ section:not(.set) > :not([data-slot="button"]) { grid-column: 1; margin: 0 !important; }
 .nickname ~ section:not(.set) > p:not([role="alert"]) { color: var(--muted-foreground); font-size: var(--t2) !important; line-height: 1.125rem !important; }
@@ -290,7 +290,7 @@ label.setting { cursor: pointer; }
 .serotine-dialog:has(#group-name) fieldset > div > label > span > span:first-child { font-size: var(--t3) !important; }
 .serotine-dialog:has(#group-name) fieldset > div > label > span > span + span { font-size: .75rem !important; line-height: 1rem; }
 /* Invite a friend: one field that ends in its button. */
-.serotine-dialog:has(#invite-link) :has(> #invite-link) { position: relative; }
+.serotine-dialog div:has(> #invite-link) { position: relative; }
 .serotine-dialog #invite-link { padding-right: 52px !important; text-overflow: ellipsis; }
 .serotine-dialog #invite-link + [data-slot="button"] { position: absolute; top: 4px; right: 4px; width: 36px; min-width: 0; height: 36px; min-height: 0; padding: 0 !important; border-radius: 10px !important; }
 .serotine-dialog:has(#invite-link) details p { padding: 12px 14px; border-radius: 14px; background: var(--hover); }

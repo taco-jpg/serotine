@@ -68,7 +68,7 @@ function Following({ children }: { children: ReactNode }) { return useDeferredVa
 
 function Application() {
   const location = useLocation()
-  return <ThemeProvider attribute="class" defaultTheme="system" enableSystem enableColorScheme disableTransitionOnChange>
+  return <ThemeProvider attribute="class" defaultTheme="system" enableSystem enableColorScheme>
     <MobileViewport />
     <PageBoundary location={location}><Routes /></PageBoundary>
   </ThemeProvider>

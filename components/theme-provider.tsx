@@ -149,11 +149,11 @@ function PaletteProvider({ children }: { children: React.ReactNode }) {
 }
 
 function BrowserThemeColor() {
-  const { resolvedTheme } = useTheme()
-
   React.useEffect(() => {
     const root = document.documentElement
-    const updateChrome = () => {
+    let frame = 0
+    const readChrome = () => {
+      frame = 0
       const color = getComputedStyle(root).getPropertyValue('--theme-chrome').trim()
       if (!color) return
       // Both media variants must respect an explicit choice over the OS theme.
@@ -161,15 +161,39 @@ function BrowserThemeColor() {
         meta.content = color
       })
     }
+    // Reading a colour styles the whole page, so a switch that touches several attributes reads once.
+    const updateChrome = () => { frame ||= requestAnimationFrame(readChrome) }
 
-    updateChrome()
+    readChrome()
     // Observe the class to avoid effect-order races with next-themes, and to
     // follow cross-tab and system theme changes as well as explicit choices.
     const observer = new MutationObserver(updateChrome)
     observer.observe(root, { attributes: true, attributeFilter: ['class', 'style'] })
-    return () => observer.disconnect()
-  }, [resolvedTheme])
+    return () => { observer.disconnect(); cancelAnimationFrame(frame) }
+  }, [])
 
+  return null
+}
+
+/** New colours arrive all at once instead of fading in piece by piece. The theme library does this too,
+ * but lifts its hold before the first frame, which styles the whole page twice before anything shows. */
+function StillColors() {
+  React.useEffect(() => {
+    const root = document.documentElement
+    let hold: HTMLStyleElement | null = null, frame = 0, timer = 0
+    const release = () => { hold?.remove(); hold = null }
+    const observer = new MutationObserver(() => {
+      if (!hold) {
+        hold = document.createElement('style')
+        hold.textContent = '*,*::before,*::after{transition:none!important}'
+        document.head.append(hold)
+      }
+      cancelAnimationFrame(frame); clearTimeout(timer)
+      frame = requestAnimationFrame(() => { timer = window.setTimeout(release) })
+    })
+    observer.observe(root, { attributes: true, attributeFilter: ['class', 'data-palette'] })
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); clearTimeout(timer); release() }
+  }, [])
   return null
 }
 
@@ -191,6 +215,7 @@ export function ThemeProvider({ children, ...props }: ThemeProviderProps) {
       <PaletteProvider>
         <SavedTheme />
         <BrowserThemeColor />
+        <StillColors />
         {children}
       </PaletteProvider>
     </NextThemesProvider>

@@ -40,7 +40,7 @@ export function ConversationActions({ conversation, disabled = false, header = f
   const cancelDelete = useRef<HTMLButtonElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
-  const returnFocus = usePressMenu(trigger, ".chat-row", () => setOpen(true))
+  const returnFocus = usePressMenu(trigger, ".chat-row", open, () => setOpen(true))
   const restoreLabel = conversation.blocked ? "Unarchive chat" : conversation.request ? "Restore to requests" : "Restore to inbox"
 
   /** The open chat is gone, and its own notice with it: the inbox says what happened. */

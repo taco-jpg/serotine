@@ -10,6 +10,7 @@ export async function buildClientCore(root) {
   await prepareRustTools(cargo)
   const out = resolve(root, "client-core/pkg/web")
   const args = ["--manifest-path", "client-core/Cargo.toml", "--locked"]
+  if (process.env.SEROTINE_V5_PREVIEW === "1") args.push("--features", "v5-preview")
   const run = (program, flags) => execFileSync(program, flags, { cwd: root, stdio: "inherit" })
   run(cargo, ["build", ...args, "--release", "--target", "wasm32-unknown-unknown"])
   const metadata = JSON.parse(execFileSync(cargo, ["metadata", ...args, "--format-version", "1", "--no-deps"], { cwd: root, encoding: "utf8" }))

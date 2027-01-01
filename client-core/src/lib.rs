@@ -1,4 +1,4 @@
-//! Shared browser logic. No networking, storage access or private identity keys.
+//! Shared client logic. Host-owned keys remain opaque WebCrypto and provider handles.
 use serotine_core::{auth, protocol};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha512};
@@ -194,3 +194,8 @@ pub mod relay;
 pub mod validation;
 #[cfg(target_arch = "wasm32")]
 mod keys;
+
+#[path = "../../native/rust-host/policy.rs"]
+pub mod host_policy;
+#[cfg(target_arch = "wasm32")]
+mod ui;

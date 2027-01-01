@@ -65,6 +65,13 @@ jobs:
       - run: npm ci
       - run: npm --prefix native/desktop ci
       - run: node native/scripts/verify-versions.cjs
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client-core
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
       - run: npm run native:build
       - run: npm --prefix native/desktop test
       - name: Check real Windows startup, backup import, and persistence
@@ -115,6 +122,13 @@ jobs:
       - run: npm ci
       - run: npm --prefix native/mobile ci
       - run: node native/scripts/verify-versions.cjs
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client-core
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
       - run: npm run native:build
       - run: npm --prefix native/mobile test
       - run: npm --prefix native/mobile run sync

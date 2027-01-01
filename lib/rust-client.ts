@@ -1,6 +1,10 @@
-/** Only the static bundle injects this module. Legacy clients use the v4
+/** The static and installed renderers inject this module. Legacy clients use the v4
  * WebCrypto path. Failure of any operation after initialization is final. */
 interface RustClient {
+  renderWelcome(components: object, actions: object | null, href: string): React.ReactElement
+  renderRow(components: object, props: object): React.ReactElement
+  nativeRequest(path: string, method: string, headers: string, body?: Uint8Array): string | undefined
+  nativeResponse(status: number, body: string): Uint8Array<ArrayBuffer>
   signText(jwk: JsonWebKey, text: string): Promise<string>
   expandV4(key: CryptoKey, seed: Uint8Array, kem: object, dsa: object): Promise<{
     bundle: import("./pq-public").PublicBundle; id: string; signing: CryptoKey

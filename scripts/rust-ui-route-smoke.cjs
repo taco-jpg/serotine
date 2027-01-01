@@ -49,6 +49,7 @@ async function main() {
     await page.waitForURL(origin + '/chat')
     await page.locator('[title="Inbox connected"]').waitFor()
     await engine(page)
+    await page.locator('main .welcome[data-serotine-view="rust"]').waitFor()
     await page.locator('main').getByRole('button', { name: 'Invite a friend', exact: true }).click()
     const invite = await page.getByLabel('Your invite link', { exact: true }).inputValue()
     const address = new URLSearchParams(new URL(invite).hash.slice(1)).get('invite')

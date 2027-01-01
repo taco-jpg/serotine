@@ -2,7 +2,8 @@
 
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useRef, useState } from "react"
+import { rustClient } from "@/lib/rust-client"
+import { createElement, useRef, useState } from "react"
 import { Archive, ArchiveRestore, ArchiveSmall, Bell, BellOffSmall, CircleAlertSmall, ClockSmall, FileSmall, ImageSmall, Loader2, MicSmall, MoreHorizontal, PollSmall, Ticks, TimerSmall } from "@/components/ui/icons"
 import { CommunityAvatar, GroupAvatar, NoteAvatar } from "@/components/ui/avatars"
 import { IdentityIcon } from "@/components/ui/identity-icon"
@@ -50,6 +51,8 @@ function ListTime({ timestamp }: { timestamp: number }) {
   return <time dateTime={new Date(timestamp).toISOString()} title={`${dayLabel(timestamp)}, ${clockTime(timestamp)}`}>{listTime(timestamp)}</time>
 }
 
+const rowComponents = { createElement, Link, ListTime, ArchiveSmall, BellOffSmall, CircleAlertSmall, ClockSmall, Ticks }
+
 const countLabel = (count: number) => count > 99 ? "99+" : String(count)
 
 export function ConversationRow({ conversation, selected, owner, actions, displayName, collapsed = false, href, avatar: customAvatar, place, notice }: {
@@ -67,6 +70,16 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
     : conversation.kind === "self" ? <NoteAvatar size={size} />
       : <IdentityIcon pubKey={conversation.id} name={name} size={size} />)
   const muted = conversation.notificationMode === "muted"
+  const failed = !!conversation.sendError || (outgoing && last?.delivery === "failed")
+  const author = collapsed || !last || notice || conversation.kind === "self" ? "" : outgoing ? "You" : conversation.kind === "group" && !last.private ? (displayName?.(last.senderPubKey) || "").split(" ")[0] : ""
+  const empty = conversation.kind === "self" ? "Notes, links and files for yourself" : conversation.kind === "group" ? `${conversation.members.length} members` : "No messages yet"
+  if (rustClient) return rustClient.renderRow(rowComponents, {
+    href: href || conversationHref(conversation.id), name, groupStatus, muted, archived: conversation.archived,
+    kind: conversation.kind, avatar, selected, collapsed, unread: conversation.unreadCount, failed, outgoing,
+    author, place, delivery: last?.delivery, timestamp: last?.timestamp, actions,
+    icon: !collapsed && last && !notice ? <PreviewIcon message={last} /> : undefined,
+    preview: collapsed ? undefined : notice || (last ? messagePreview(last, displayName) : empty),
+  })
   if (collapsed) return <Link
     href={href || conversationHref(conversation.id)}
     aria-current={selected ? "page" : undefined}
@@ -77,10 +90,7 @@ export function ConversationRow({ conversation, selected, owner, actions, displa
     {avatar}
     {conversation.unreadCount > 0 && <span aria-hidden="true" className="count-badge" data-muted={muted || undefined}>{countLabel(conversation.unreadCount)}</span>}
   </Link>
-  const failed = !!conversation.sendError || (outgoing && last?.delivery === "failed")
-  const author = !last || notice || conversation.kind === "self" ? "" : outgoing ? "You" : conversation.kind === "group" && !last.private ? (displayName?.(last.senderPubKey) || "").split(" ")[0] : ""
   const prefix = place ? `${author ? `${author} in ` : ""}${place}: ` : author ? `${author}: ` : ""
-  const empty = conversation.kind === "self" ? "Notes, links and files for yourself" : conversation.kind === "group" ? `${conversation.members.length} members` : "No messages yet"
   return <div className="chat-row" data-selected={selected || undefined} data-unread={conversation.unreadCount > 0 || undefined}>
     <Link href={href || conversationHref(conversation.id)} aria-current={selected ? "page" : undefined} className="chat-row-link">
       {avatar}

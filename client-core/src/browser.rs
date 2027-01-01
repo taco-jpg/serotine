@@ -105,3 +105,39 @@ pub fn valid_signed_event(json: &str, transport: &str, now: f64) -> bool {
 pub fn valid_signed_group(json: &str, now: f64) -> bool {
     parse(json).is_ok_and(|g| crate::validation::group(&g, now as i64))
 }
+
+/// The privileged host independently authenticates the caller, fixes the
+/// origin and caps the response. This boundary preserves the signed bytes.
+#[wasm_bindgen(js_name=nativeRequest)]
+pub fn native_request(
+    path: &str,
+    method: &str,
+    headers: &str,
+    body: Option<Vec<u8>>,
+) -> Result<Option<String>, JsValue> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let map: std::collections::BTreeMap<String, String> = parse(headers)?;
+    let pairs: Vec<_> = map.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let approved = crate::host_policy::approve_request(path, method, &pairs, body.as_deref())
+        .map_err(|_| js_sys::Error::new("This native request is not allowed."))?;
+    Ok(approved.body().map(|b| STANDARD.encode(b)))
+}
+
+#[wasm_bindgen(js_name=nativeResponse)]
+pub fn native_response(status: u16, encoded: &str) -> Result<Vec<u8>, JsValue> {
+    use crate::host_policy::MAX_RESPONSE_BYTES;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let invalid =
+        || js_sys::Error::new("The native connection returned invalid or oversized data.");
+    if !(200..600).contains(&status)
+        || (300..400).contains(&status)
+        || encoded.len() > MAX_RESPONSE_BYTES.div_ceil(3) * 4
+    {
+        return Err(invalid().into());
+    }
+    let body = STANDARD.decode(encoded).map_err(|_| invalid())?;
+    if body.len() > MAX_RESPONSE_BYTES || (matches!(status, 204 | 205) && !body.is_empty()) {
+        return Err(invalid().into());
+    }
+    Ok(body)
+}

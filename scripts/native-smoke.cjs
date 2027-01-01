@@ -44,10 +44,11 @@ async function run() {
     for (const deadline = Date.now() + 10000; !(snapshot && contains(snapshot)); await new Promise(resolve => setTimeout(resolve, 50))) assert(Date.now() < deadline, message)
   }
   try {
-    browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
+    browser = await chromium.launch({ executablePath: process.env.SEROTINE_CHROMIUM_PATH, headless: true, args: ['--no-sandbox'] })
     let { context, page } = await open()
     await page.getByRole('button', { name: 'Create my identity' }).click()
     await page.getByRole('main').getByRole('link', { name: 'Message yourself', exact: true }).waitFor()
+    assert.equal(await page.locator("html").getAttribute("data-serotine-client-engine"), "rust-wasm")
     assert(writes > 1 && snapshot.includes('serotine_identity'), 'Created identity must be in native persisted snapshot')
     const publicKey = await page.evaluate(() => JSON.parse(localStorage.getItem('serotine_identity_v2')).publicKey)
     await page.getByRole('main').getByRole('link', { name: 'Message yourself', exact: true }).click()

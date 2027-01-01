@@ -167,7 +167,7 @@ if (config) {
           const body = await fs.readFile(file)
           return new Response(body, { headers: { 'content-type': mimeTypes[path.extname(file)], 'cache-control': 'no-store',
             'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
-            'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.giphy.com; media-src 'self' blob: https://*.giphy.com; font-src 'self' data:; connect-src 'self' blob: data: https://api.giphy.com https://*.giphy.com; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } })
+            'content-security-policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.giphy.com; media-src 'self' blob: https://*.giphy.com; font-src 'self' data:; connect-src 'self' blob: data: https://api.giphy.com https://*.giphy.com; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } })
         } catch { return new Response('Not found', { status: 404 }) }
       })
       const handle = (channel, action) => ipcMain.handle(channel, async (event, value) => {

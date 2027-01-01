@@ -1,4 +1,4 @@
-//! Experimental native-host request policy. Not connected to a live host.
+//! Shared request policy for the installed renderer and native host tests.
 //! The adapter must authenticate its IPC caller BEFORE invoking this module.
 //! This validates decoded bytes, not the base64/JSON decoder or network I/O.
 #![forbid(unsafe_code)]

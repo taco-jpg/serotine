@@ -1,6 +1,7 @@
 "use client"
 
-import { useContext } from "react"
+import { rustClient } from "@/lib/rust-client"
+import { createElement, useContext } from "react"
 import Link from "next/link"
 import { InboxContext } from "@/components/chat/inbox-context"
 import { useMessaging } from "@/components/messaging-provider"
@@ -9,10 +10,14 @@ import { Button } from "@/components/ui/button"
 import { Bookmark, QrCode, Search, UserRoundPlus } from "@/components/ui/icons"
 import { conversationHref } from "@/lib/conversation-route"
 
+const components = { createElement, Link, AppLogo, Button, Bookmark, QrCode, Search, UserRoundPlus }
+
 /** The space beside the inbox while no conversation is open. */
 export default function ChatIndexPage() {
   const { identity, ready } = useMessaging()
   const inbox = useContext(InboxContext)
+  if (rustClient) return rustClient.renderWelcome(components, ready && identity ? inbox : null,
+    identity ? conversationHref(identity.publicKey) : "")
   if (!inbox || !identity || !ready) return <p role="status" className="m-auto text-sm text-muted-foreground">Opening your inbox…</p>
   const { count, unread, addContact, invite, search, shortcut } = inbox
 

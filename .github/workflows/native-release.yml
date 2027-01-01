@@ -82,6 +82,13 @@ jobs:
       - run: npm ci
       - run: npm --prefix native/desktop ci
       - run: npm --prefix native/desktop test
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client-core
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
       - run: npm run native:build -- --release
       - name: Build signed Windows x64 installer
         if: inputs.platform == 'windows'
@@ -168,6 +175,13 @@ jobs:
       - run: npm ci
       - run: npm --prefix native/mobile ci
       - run: npm --prefix native/mobile test
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client-core
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
       - run: npm run native:build -- --release
       - run: npm --prefix native/mobile run sync
       - name: Build with the protected Android release key
@@ -227,6 +241,13 @@ jobs:
       - run: npm ci
       - run: npm --prefix native/mobile ci
       - run: npm --prefix native/mobile test
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client-core
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
       - run: npm run native:build -- --release
       - run: npm --prefix native/mobile run sync
       - name: Sign and export for later TestFlight submission

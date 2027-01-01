@@ -1,3 +1,4 @@
+import { rustClient } from "@/lib/rust-client"
 import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core"
 import { createRoot, type Root } from "react-dom/client"
 import type { NativeBridge, NativeInfo, NativeRequest, NativeResponse } from "../shared/bridge"
@@ -116,6 +117,7 @@ async function start() {
     catch (error) { failure(undefined, error); throw error }
   })
   startupStage = "UI_START"
+  document.documentElement.dataset.serotineClientEngine = rustClient ? "rust-wasm" : "webcrypto"
   const { NativeApp } = await import("./app")
   bridge.onResume(() => {
     window.dispatchEvent(new Event("online"))

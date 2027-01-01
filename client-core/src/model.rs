@@ -75,7 +75,7 @@ fn successor(old: &V, new: &V) -> bool {
     }
     if new["epoch"] == old["epoch"] {
         // Value equality alone discards the order of the signed JSON fields.
-        return new.to_string() == old.to_string();
+        return crate::protocol::js_json(new) == crate::protocol::js_json(old);
     }
     let v2 = old["protocol"] == 2;
     let legacy = if v2 {
@@ -247,10 +247,9 @@ fn control(m: &mut V, original: &V, e: &V, index: usize, owner: &str) {
             for field in ["deliveredTo", "readBy"] {
                 if (field == "deliveredTo" || p["receipt"] == "read")
                     && !contains(&m[field], author)
+                    && let Some(recipients) = m[field].as_array_mut()
                 {
-                    if let Some(recipients) = m[field].as_array_mut() {
-                        recipients.push(json!(author));
-                    }
+                    recipients.push(json!(author));
                 }
             }
             m["delivery"] = json!(if list(&m["readBy"]).is_empty() {
@@ -595,10 +594,10 @@ pub fn reduce(data: &V, now: i64, include_deleted: bool) -> crate::Result<V> {
     let mut output: Vec<_> = messages.into_values().collect();
     for m in &mut output {
         let cid = s(m, "conversationId").to_owned();
-        if private.contains(&(cid.as_str(), s(m, "replyTo"))) {
-            if let Some(obj) = m.as_object_mut() {
-                obj.remove("replyTo");
-            }
+        if private.contains(&(cid.as_str(), s(m, "replyTo")))
+            && let Some(obj) = m.as_object_mut()
+        {
+            obj.remove("replyTo");
         }
         let attachment = &records[n(m, "source") as usize]["event"]["payload"]["attachment"];
         if !attachment.is_null() && attachment["remote"] != true && m["senderPubKey"] == owner {

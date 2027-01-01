@@ -1,3 +1,4 @@
+import { rustClient } from "../../lib/rust-client"
 import { getNativeBridge, type NativeBridge } from "./bridge"
 import { flushNativeStorage } from "../../lib/native-persistence"
 
@@ -76,13 +77,16 @@ async function nativeFetch(bridge: NativeBridge, path: string, init: RequestInit
     const result = await Promise.race([interrupted, (async () => {
       const body = await bodyBytes(init.body)
       if (method === "GET" && body !== undefined) throw new Error("A native GET request cannot have a body.")
+      const bodyBase64 = rustClient
+        ? rustClient.nativeRequest(path, method, JSON.stringify(headers), body)
+        : body === undefined ? undefined : encode(body)
       // Fail closed if identity, outbox, or privacy preferences cannot be made
       // durable. No signed request may outrun its local storage write.
       controller.signal.throwIfAborted()
       await flushNativeStorage()
       controller.signal.throwIfAborted()
       beforeNativeRequest?.()
-      return bridge.request({ path, method, headers, ...(body === undefined ? {} : { bodyBase64: encode(body) }) })
+      return bridge.request({ path, method, headers, ...(bodyBase64 === undefined ? {} : { bodyBase64 }) })
     })()])
     controller.signal.throwIfAborted()
     if (!result || !Number.isInteger(result.status) || result.status < 200 || result.status > 599 || (result.status >= 300 && result.status < 400)) {
@@ -95,7 +99,8 @@ async function nativeFetch(bridge: NativeBridge, path: string, init: RequestInit
       if (typeof value !== "string" || value.length > 32 * 1024 || /[\r\n\0]/.test(value)) throw new Error("Invalid native response headers.")
       responseHeaders.set(name, value)
     }
-    const bytes = decode(result.bodyBase64)
+    if (typeof result.bodyBase64 !== "string") throw new Error("The native connection returned invalid or oversized data.")
+    const bytes = rustClient ? rustClient.nativeResponse(result.status, result.bodyBase64) : decode(result.bodyBase64)
     if ((result.status === 204 || result.status === 205) && bytes.length) throw new Error("Invalid native response body.")
     return new Response(result.status === 204 || result.status === 205 ? null : bytes, { status: result.status, headers: responseHeaders })
   } finally {

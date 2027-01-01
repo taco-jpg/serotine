@@ -100,6 +100,7 @@ async function createIdentity(page, visit = true) {
   await page.getByRole('button', { name: 'Create my identity', exact: true }).click()
   await page.waitForURL(`${origin}/chat`)
   await page.getByRole('heading', { name: 'Start a conversation', exact: true }).waitFor()
+  await page.locator('.welcome[data-serotine-view="rust"]').waitFor()
   await page.locator('[title="Inbox connected"]').waitFor()
   await page.locator('main').getByRole('button', { name: 'Invite a friend', exact: true }).click()
   const invite = await page.getByLabel('Your invite link', { exact: true }).inputValue()
@@ -243,6 +244,7 @@ async function main() {
   await send(b, reply)
   await waitMessage(a, reply)
   assert.ok(transferred.encryptedEvents > 0)
+  await a.locator('.chat-row[data-serotine-view="rust"]').first().waitFor({ state: 'attached' })
   passed('signed v4 encryption and bidirectional messages through the Rust relay')
 
   // SIP-4: actual unread model and UI, not notification permission or a

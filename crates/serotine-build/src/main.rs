@@ -1,5 +1,6 @@
 //! Locked WebAssembly builds and packaging for all Serotine renderers.
 //! Never deploys or contacts a relay. Node is the esbuild/PostCSS host.
+mod native;
 mod portable;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -318,6 +319,8 @@ fn main() -> Result<()> {
     match env::args().nth(1).as_deref() {
         Some(mode @ ("web" | "peer" | "portable")) => web(mode),
         Some("client") => client(),
+        Some("native") => native::build(true),
+        Some("native-release") => native::build(false),
         Some("worker") => worker(),
         Some("route") => route(),
         Some("test-client") => {
@@ -355,7 +358,7 @@ fn main() -> Result<()> {
                         .filter(|s| !s.is_empty()),
                 ))
         }
-        _ => Err("expected web, peer, portable, client, worker, route or test-client".into()),
+        _ => Err("expected web, peer, portable, native, native-release, client, worker, route or test-client".into()),
     }
 }
 

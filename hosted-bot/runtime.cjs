@@ -15,7 +15,9 @@ async function bundle() {
   if (!fs.existsSync(engine)) throw Error('Build the Rust client before starting the hosted endpoint.')
   const result = await esbuild.build({ stdin: { contents: 'export * from "./hosted-bot/client"; export { MessagingEngine } from "./lib/messaging"; export { createIdentity, loadIdentity, saveContacts } from "./lib/identity";', resolveDir: root },
     inject: [engine], loader: { '.wasm': 'binary' }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'SerotineManaged', target: 'es2022', tsconfig: path.join(root, 'tsconfig.json'),
-    define: { 'process.env.NODE_ENV': '"production"' } })
+    // wasm-bindgen also emits an unused async loader. Its relative URL must
+    // never point at the relay. The injected entry initializes embedded bytes.
+    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.url': '"about:blank"' } })
   return result.outputFiles[0].text
 }
 async function isolatedPage(context, origin, source) {

@@ -49,21 +49,7 @@ test('native router refuses external, protocol-relative, backslash and control-c
   assert.equal(h.history.length, 0)
 })
 
-test('native relay build configuration uses bare public HTTPS names and rejects placeholder release origins', async () => {
-  const { validateNativeOrigin } = await import('../scripts/native-config.mjs')
-  assert.equal(validateNativeOrigin('https://relay.serotine.org:443'), 'https://relay.serotine.org')
-  assert.equal(validateNativeOrigin('https://native-development.invalid'), 'https://native-development.invalid')
-  for (const origin of ['http://relay.serotine.org', 'https://relay.serotine.org:8443', 'https://localhost', 'https://dev.localhost', 'https://dev.local',
-    'https://internal', 'https://server.internal', 'https://127.0.0.1', 'https://[::1]', 'https://user:pass@relay.serotine.org', 'https://relay.serotine.org/path',
-    'https://relay.serotine.org?q=x', 'https://relay.serotine.org#x', 'https://-invalid.example', 'https://relay..example']) {
-    assert.throws(() => validateNativeOrigin(origin), /HTTPS|Invalid URL/)
-  }
-  for (const origin of ['https://native-development.invalid', 'https://relay.example.com', 'https://relay.test', 'https://relay.example']) {
-    assert.throws(() => validateNativeOrigin(origin, { development: false }), /release requires/)
-  }
-  assert.equal(validateNativeOrigin('https://relay.serotine.org', { development: false }), 'https://relay.serotine.org')
-})
-
+// The origin and release fixtures run in crates/serotine-build/src/native.rs.
 test('native downloads preserve bytes and cancellation instead of claiming a cancelled export was saved', async () => {
   const calls = [], module = { exports: {} }
   let saved = false

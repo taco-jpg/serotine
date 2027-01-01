@@ -13,7 +13,7 @@ The default build runs the v4 protocol. The [v5 preview](v5-preview.md) is opt-i
 | Interface | `browser/rust-ui/route.rs` dispatches routes. `ui.rs` creates the welcome state and conversation rows | React lifecycle, other screens, navigation adapters, browser APIs and styles |
 | Installed apps | `native/rust-host/policy.rs` is compiled into the renderer for transport checks | Electron, mobile wrappers, OS storage and platform-specific permission checks |
 | Hosted assistant | `assistant.rs` checks disclosure grants, effective membership, message eligibility and rate windows | Browser service host, connector, owner controls and storage |
-| Build | `crates/serotine-build` drives locked compilation, binding generation, asset verification, template substitution, the Worker entry point and test selection | Node bootstrap, esbuild and PostCSS plugins, tests and packaging scripts |
+| Build | `crates/serotine-build` drives locked compilation, binding generation, asset verification, template substitution, installed client packaging, relay and release checks, the Worker entry point and test selection | Node bootstrap, esbuild and PostCSS plugins, tests and packaging scripts |
 
 The hosted bot, legacy endpoints, native shells, remaining TypeScript and JavaScript, and separate experiments have not all moved to Rust. A Rust build command still invokes the tools needed for those components.
 

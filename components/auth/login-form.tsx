@@ -1,6 +1,6 @@
 "use client"
 
-import { PEER_ONLY } from "@/lib/peer-mode"
+import { PEER_ONLY, PEER_DOWNLOAD } from "@/lib/peer-mode"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -74,6 +74,10 @@ export function LoginForm() {
       </div>
       <p className="site-note">Save a backup after joining. Without one, clearing your browser data permanently removes access to your identity.</p>
     </>}
+    {PEER_DOWNLOAD && <p className="site-note">
+      <a className="underline underline-offset-2" download="Serotine.html" href={PEER_DOWNLOAD}>Download the peer edition</a>
+      {" "}for direct messages and files without a server. Each person opens their own copy. Both must be online.
+    </p>}
   </div>
   return <div className="site-panel">
     <h1 className="site-title">{title}</h1>

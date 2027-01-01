@@ -5,6 +5,7 @@ import { buildClientCore } from "./build-client-core.mjs"
 import { build } from "esbuild"
 import postcss from "postcss"
 import tailwind from "@tailwindcss/postcss"
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
@@ -16,6 +17,13 @@ const portable = process.argv.includes("--portable")
 const peerOnly = portable || process.argv.includes("--peer-only")
 if (peerOnly && process.env.SEROTINE_V5_PREVIEW === "1") {
   throw new Error("The v5 preview needs an online directory. Build the peer client with SEROTINE_V5_PREVIEW unset.")
+}
+// Only advertise a download when this build creates it. Never reuse a prior
+// build or attach a different protocol to an opt-in v5 preview site.
+const includePeer = !peerOnly && process.env.SEROTINE_V5_PREVIEW !== "1" && process.argv.includes("--with-peer-download")
+const download = "/downloads/Serotine.html"
+if (includePeer) {
+  execFileSync(process.execPath, [fileURLToPath(import.meta.url), "--portable"], { cwd: root, stdio: "inherit" })
 }
 const destination = path.join(root, "dist", portable ? "portable" : peerOnly ? "peer" : "client")
 const globals = path.join(root, "app", "globals.css")
@@ -49,6 +57,7 @@ const result = await build({
     "next/navigation": path.join(root, "browser", "navigation.ts"),
   },
   define: {
+    "__SEROTINE_PEER_DOWNLOAD__": JSON.stringify(includePeer ? download : ""),
     "__SEROTINE_PEER_ONLY__": JSON.stringify(peerOnly),
     ...previewDefines,
     "__SEROTINE_ROUTE_WASM__": JSON.stringify(routeWasm) ?? "undefined",
@@ -122,6 +131,13 @@ if (portable) {
   await writeFile(path.join(destination, "index.html"), html)
 }
 const artifacts = {}
+if (includePeer) {
+  const data = await readFile(path.join(root, "dist/Serotine.html"))
+  const target = path.join(destination, download)
+  await mkdir(path.dirname(target), { recursive: true })
+  await writeFile(target, data)
+  artifacts[download] = { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") }
+}
 for (const output of Object.keys(result.metafile.outputs)) {
   const data = await readFile(path.resolve(root, output))
   artifacts[browserPath(output)] = { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") }

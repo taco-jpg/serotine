@@ -67,3 +67,47 @@ test("unmatched event IDs, changed bodies and failed writes never release a mess
   receiver.commit = async () => { throw new Error("storage offline") }
   await assert.rejects(wasm.openV5(receiver, alice, wire, "incoming", id), /storage offline/)
 })
+
+test("Rust directory replay binds both signatures, pins, device removal and the claimed offer", async () => {
+  const { ml_dsa87 } = await import("@noble/post-quantum/ml-dsa.js")
+  const { generateKeyPairSync, randomBytes, sign } = await import("node:crypto")
+  const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+  const { x, y } = pair.publicKey.export({ format: "jwk" })
+  const address = "04" + Buffer.from(x, "base64url").toString("hex") + Buffer.from(y, "base64url").toString("hex")
+  const pq = ml_dsa87.keygen()
+  const verification = Buffer.from(pq.publicKey).toString("base64")
+  const raw = randomBytes(33), identity = raw.toString("base64"), device = hash(raw)
+  function signatures(tuple) {
+    const bytes = Buffer.from(JSON.stringify(tuple))
+    return {
+      signature: sign("sha256", bytes, { key: pair.privateKey, dsaEncoding: "ieee-p1363" }).toString("hex"),
+      pqSignature: Buffer.from(ml_dsa87.sign(bytes, pq.secretKey)).toString("base64"),
+    }
+  }
+  function change(revision, previous, op) {
+    const tuple = ["Serotine-V5-Directory", address, revision, previous, op, device, identity]
+    return { entry: { op, device, identity, previous, revision, ...signatures(tuple) }, head: hash(JSON.stringify(tuple)) }
+  }
+  const first = change(1, "0".repeat(64), "add"), removed = change(2, first.head, "revoke")
+  const pin = { revision: 1, head: first.head }
+  function replay(changes, saved) {
+    return JSON.parse(wasm.directoryV5(address, verification, JSON.stringify({ changes: changes.map(e => JSON.stringify(e)), pin: saved })))
+  }
+  assert.deepEqual(replay([first.entry]).devices, { [device]: identity })
+  const next = replay([first.entry, removed.entry], pin)
+  assert.deepEqual(next.devices, {})
+  assert.equal(next.head, removed.head)
+  assert.throws(() => replay([], pin))
+  assert.throws(() => replay([first.entry], { ...pin, head: removed.head }))
+  assert.throws(() => replay([first.entry, removed.entry, change(3, removed.head, "add").entry]))
+  for (const field of ["signature", "pqSignature"]) {
+    assert.throws(() => replay([{ ...first.entry, [field]: removed.entry[field] }]))
+  }
+  const now = Date.now(), bundle = randomBytes(1763).toString("base64"), expires = now + 60_000
+  const signed = { id: 1, expires, bundle, ...signatures(["Serotine-V5-Prekey", address, device, 1, expires, bundle]) }
+  const claim = (d, time, offer = signed) => JSON.parse(wasm.offerV5(address, verification, d, JSON.stringify(offer), time))
+  assert.deepEqual(claim(device, now), signed)
+  assert.throws(() => claim(device, expires))
+  assert.throws(() => claim(removed.head, now))
+  assert.throws(() => claim(device, now, { ...signed, id: 2 }))
+})

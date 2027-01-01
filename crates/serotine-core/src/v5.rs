@@ -24,7 +24,7 @@ fn conflict() -> Error {
 fn digest(bytes: impl AsRef<[u8]>) -> String {
     hex::encode(Sha256::digest(bytes))
 }
-async fn verification_key(ctx: &Context<'_>, owner: &str) -> Result<VerifyingKey<MlDsa87>> {
+async fn verification_key(ctx: &Context<'_>, owner: &str) -> Result<DirectoryVerifier> {
     let record = first(
         ctx.db,
         "SELECT verification FROM PeerEncryptionKey WHERE address=?",
@@ -32,17 +32,84 @@ async fn verification_key(ctx: &Context<'_>, owner: &str) -> Result<VerifyingKey
     )
     .await?
     .ok_or_else(invalid)?;
-    let raw = protocol::decode_base64(s(&record, "verification"), 2592).ok_or_else(invalid)?;
-    let encoded =
-        EncodedVerifyingKey::<MlDsa87>::try_from(raw.as_slice()).map_err(|_| invalid())?;
-    Ok(VerifyingKey::decode(&encoded))
+    DirectoryVerifier::from_binding(s(&record, "verification")).ok_or_else(invalid)
 }
-fn signed(verifier: &VerifyingKey<MlDsa87>, data: &Value, owner: &str, fields: Value) -> bool {
-    let text = protocol::js_json(&fields);
-    protocol::verify_signature(&text, s(data, "signature"), owner)
-        && protocol::decode_base64(s(data, "pqSignature"), 4627)
-            .and_then(|raw| Signature::<MlDsa87>::try_from(raw.as_slice()).ok())
-            .is_some_and(|signature| verifier.verify(text.as_bytes(), &signature).is_ok())
+
+/// A verifier for an already authenticated account binding. Both the relay
+/// and browser use the same field order, encodings and signature checks.
+pub struct DirectoryVerifier(VerifyingKey<MlDsa87>);
+
+impl DirectoryVerifier {
+    pub fn from_binding(value: &str) -> Option<Self> {
+        let raw = protocol::decode_base64(value, 2592)?;
+        let encoded = EncodedVerifyingKey::<MlDsa87>::try_from(raw.as_slice()).ok()?;
+        Some(Self(VerifyingKey::decode(&encoded)))
+    }
+
+    fn signed(&self, data: &Value, owner: &str, fields: &Value) -> bool {
+        let text = protocol::js_json(fields);
+        protocol::verify_signature(&text, s(data, "signature"), owner)
+            && protocol::decode_base64(s(data, "pqSignature"), 4627)
+                .and_then(|raw| Signature::<MlDsa87>::try_from(raw.as_slice()).ok())
+                .is_some_and(|signature| self.0.verify(text.as_bytes(), &signature).is_ok())
+    }
+
+    pub fn change_head(&self, owner: &str, d: &Value) -> Option<String> {
+        let (op, device, identity, previous, rev) = (
+            s(d, "op"),
+            s(d, "device"),
+            s(d, "identity"),
+            s(d, "previous"),
+            n(d, "revision"),
+        );
+        if !exact(
+            d,
+            &[
+                "op",
+                "device",
+                "identity",
+                "previous",
+                "revision",
+                "signature",
+                "pqSignature",
+            ],
+            &[],
+        ) || !matches!(op, "add" | "revoke")
+            || !protocol::hash(previous)
+            || !(1..=64).contains(&rev)
+            || digest(protocol::decode_base64(identity, 33)?) != device
+        {
+            return None;
+        }
+        let fields = json!([
+            "Serotine-V5-Directory",
+            owner,
+            rev,
+            previous,
+            op,
+            device,
+            identity
+        ]);
+        self.signed(d, owner, &fields)
+            .then(|| digest(protocol::js_json(&fields)))
+    }
+
+    pub fn valid_offer(&self, owner: &str, device: &str, key: &Value, now: i64) -> bool {
+        let (id, expires, bundle) = (n(key, "id"), n(key, "expires"), s(key, "bundle"));
+        exact(
+            key,
+            &["id", "expires", "bundle", "signature", "pqSignature"],
+            &[],
+        ) && (1..=u32::MAX as i64).contains(&id)
+            && expires > now
+            && expires <= now.saturating_add(7 * 86_400_000 + 60_000)
+            && protocol::decode_base64(bundle, 1763).is_some()
+            && self.signed(
+                key,
+                owner,
+                &json!(["Serotine-V5-Prekey", owner, device, id, expires, bundle]),
+            )
+    }
 }
 fn binding(owner: &str, device: &str) -> Vec<Value> {
     vec![json!(owner), json!(device), json!(owner), json!(device)]
@@ -62,50 +129,16 @@ async fn active(ctx: &Context<'_>, owner: &str, device: &str) -> Result<()> {
     Ok(())
 }
 async fn change(ctx: &Context<'_>, owner: &str, d: &Value) -> Result<Value> {
-    let (op, device, identity, previous, rev) = (
+    let (op, device, previous, rev) = (
         s(d, "op"),
         s(d, "device"),
-        s(d, "identity"),
         s(d, "previous"),
         n(d, "revision"),
     );
-    if !exact(
-        d,
-        &[
-            "op",
-            "device",
-            "identity",
-            "previous",
-            "revision",
-            "signature",
-            "pqSignature",
-        ],
-        &[],
-    ) || !matches!(op, "add" | "revoke")
-        || !protocol::hash(previous)
-        || !(1..=64).contains(&rev)
-        || digest(protocol::decode_base64(identity, 33).ok_or_else(invalid)?) != device
-    {
-        return Err(invalid());
-    }
-    let fields = json!([
-        "Serotine-V5-Directory",
-        owner,
-        rev,
-        previous,
-        op,
-        device,
-        identity
-    ]);
-    if !signed(
-        &verification_key(ctx, owner).await?,
-        d,
-        owner,
-        fields.clone(),
-    ) {
-        return Err(invalid());
-    }
-    let head = digest(protocol::js_json(&fields));
+    let head = verification_key(ctx, owner)
+        .await?
+        .change_head(owner, d)
+        .ok_or_else(invalid)?;
     let edits=execute(ctx.db,"INSERT OR IGNORE INTO V5Change(owner,revision,head,device,op,entry)
         SELECT ?1,?2,?3,?4,?5,?6 WHERE EXISTS (SELECT 1 FROM PeerEncryptionKey WHERE address=?1)
         AND NOT EXISTS (SELECT 1 FROM RetiredIdentity WHERE publicKey=?1)
@@ -141,22 +174,8 @@ async fn publish(ctx: &Context<'_>, owner: &str, device: &str, d: &Value) -> Res
         vec![json!(ctx.now)],
     )];
     for key in keys {
-        let (id, expires, bundle) = (n(key, "id"), n(key, "expires"), s(key, "bundle"));
-        if !exact(
-            key,
-            &["id", "expires", "bundle", "signature", "pqSignature"],
-            &[],
-        ) || !(1..=u32::MAX as i64).contains(&id)
-            || expires <= ctx.now
-            || expires > ctx.now + 7 * 86_400_000 + 60_000
-            || protocol::decode_base64(bundle, 1763).is_none()
-            || !signed(
-                &verifier,
-                key,
-                owner,
-                json!(["Serotine-V5-Prekey", owner, device, id, expires, bundle]),
-            )
-        {
+        let (id, expires) = (n(key, "id"), n(key, "expires"));
+        if !verifier.valid_offer(owner, device, key, ctx.now) {
             return Err(invalid());
         }
         batch.push(Query::new("INSERT OR IGNORE INTO V5Prekey(owner,device,id,expires,entry)

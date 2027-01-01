@@ -190,7 +190,14 @@ mod tests {
 
     #[test]
     fn reject_privileged_headers_and_duplicate_names() {
-        for name in ["Origin", "Host", "Cookie", "Authorization", "Referer", "Content-Length"] {
+        for name in [
+            "Origin",
+            "Host",
+            "Cookie",
+            "Authorization",
+            "Referer",
+            "Content-Length",
+        ] {
             assert_eq!(
                 approve_request("/api/relay", "POST", &[(name, "x")], None).unwrap_err(),
                 Rejection::Headers

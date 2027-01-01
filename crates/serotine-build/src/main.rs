@@ -334,7 +334,13 @@ fn main() -> Result<()> {
                 "client-core/tests/file-interop.test.mjs",
             ]))?;
             if preview() {
-                run(node().args(["--test", "client-core/tests/v5-packets.test.mjs"]))?;
+                run(node().args([
+                    "--require",
+                    "./client-core/tests/activate.cjs",
+                    "--test",
+                    "client-core/tests/v5-packets.test.mjs",
+                    "tests/v5-preview.test.cjs",
+                ]))?;
             }
             run(node()
                 .args([

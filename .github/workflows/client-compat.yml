@@ -1,4 +1,4 @@
-name: V4 client compatibility
+name: Rust client compatibility
 on:
   pull_request:
     paths:
@@ -61,5 +61,9 @@ jobs:
         run: |
           cargo install wasm-bindgen-cli --version 0.2.131 --locked
           cargo run --locked -p serotine-build -- test-client
+      - name: Verify the opt-in Rust directory and packet transactions with disposable test keys
+        env:
+          SEROTINE_V5_PREVIEW: "1"
+        run: cargo run --locked -p serotine-build -- test-client
       - name: Original enrollment, migration, and downgrade regression
         run: node --test tests/post-quantum.test.cjs

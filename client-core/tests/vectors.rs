@@ -13,7 +13,14 @@ fn browser_request_vector_and_native_proof() {
     let action = v["action"].as_str().unwrap();
     let data = &v["payload"];
     assert_eq!(
-        signing_text(action, data, &proof.public_key, proof.timestamp, &proof.nonce).unwrap(),
+        signing_text(
+            action,
+            data,
+            &proof.public_key,
+            proof.timestamp,
+            &proof.nonce
+        )
+        .unwrap(),
         v["requestText"].as_str().unwrap()
     );
     assert!(verify_proof(action, data, &proof, proof.timestamp).is_ok());
@@ -29,10 +36,28 @@ fn browser_request_vector_and_native_proof() {
     assert!(verify_proof(action, data, &invalid, proof.timestamp).is_err());
     // This scalar belongs exclusively to the synthetic public test vector.
     let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
-    let native_proof = native::sign_at(action, data, &key, &proof.public_key, proof.timestamp, &proof.nonce).unwrap();
+    let native_proof = native::sign_at(
+        action,
+        data,
+        &key,
+        &proof.public_key,
+        proof.timestamp,
+        &proof.nonce,
+    )
+    .unwrap();
     assert!(verify_proof(action, data, &native_proof, proof.timestamp).is_ok());
     let other = SigningKey::from_slice(&[8u8; 32]).unwrap();
-    assert!(native::sign_at(action, data, &other, &proof.public_key, proof.timestamp, &proof.nonce).is_err());
+    assert!(
+        native::sign_at(
+            action,
+            data,
+            &other,
+            &proof.public_key,
+            proof.timestamp,
+            &proof.nonce
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -67,32 +92,68 @@ fn synthetic_restore_planning_never_replaces_a_pinned_seed() {
     let bundle = &v["bundle"];
     let owner = bundle["address"].as_str().unwrap();
     let id = v["bundleId"].as_str().unwrap();
-    let other = hex::encode(SigningKey::from_slice(&[8u8; 32]).unwrap().verifying_key().to_encoded_point(false).as_bytes());
-    assert_eq!(restore_seed_source(owner, true, None, false, Some(id)), Ok(SeedSource::Backup));
-    assert_eq!(restore_seed_source(owner, false, Some(owner), true, Some(id)), Ok(SeedSource::SameOwnerSaved));
-    assert_eq!(restore_seed_source(owner, false, Some(other.as_str()), true, None), Ok(SeedSource::NeedsFreshSeed));
+    let other = hex::encode(
+        SigningKey::from_slice(&[8u8; 32])
+            .unwrap()
+            .verifying_key()
+            .to_encoded_point(false)
+            .as_bytes(),
+    );
+    assert_eq!(
+        restore_seed_source(owner, true, None, false, Some(id)),
+        Ok(SeedSource::Backup)
+    );
+    assert_eq!(
+        restore_seed_source(owner, false, Some(owner), true, Some(id)),
+        Ok(SeedSource::SameOwnerSaved)
+    );
+    assert_eq!(
+        restore_seed_source(owner, false, Some(other.as_str()), true, None),
+        Ok(SeedSource::NeedsFreshSeed)
+    );
     assert!(restore_seed_source(owner, false, Some(other.as_str()), true, Some(id)).is_err());
     assert!(restore_seed_source(owner, false, None, false, Some(id)).is_err());
     assert!(restore_seed_source(owner, true, None, false, Some("corrupt")).is_err());
-    assert_eq!(check_restore_bundle(owner, bundle, Some(id)), Ok(PinDecision::Matches));
+    assert_eq!(
+        check_restore_bundle(owner, bundle, Some(id)),
+        Ok(PinDecision::Matches)
+    );
     assert!(check_restore_bundle(owner, bundle, Some(&"0".repeat(128))).is_err());
     assert!(check_restore_bundle(&other, bundle, None).is_err());
     assert!(check_pin(Some(""), id).is_err());
     // No prior seed and no pin permits planning a new seed, not publication.
-    assert_eq!(restore_seed_source(owner, false, None, false, None), Ok(SeedSource::NeedsFreshSeed));
+    assert_eq!(
+        restore_seed_source(owner, false, None, false, None),
+        Ok(SeedSource::NeedsFreshSeed)
+    );
 }
 
 #[test]
 fn owner_scoped_legacy_composite_key_is_unchanged() {
     let v = fixture();
     let owner = v["proof"]["publicKey"].as_str().unwrap();
-    let peer = hex::encode(SigningKey::from_slice(&[8u8; 32]).unwrap().verifying_key().to_encoded_point(false).as_bytes());
-    let other = hex::encode(SigningKey::from_slice(&[9u8; 32]).unwrap().verifying_key().to_encoded_point(false).as_bytes());
+    let peer = hex::encode(
+        SigningKey::from_slice(&[8u8; 32])
+            .unwrap()
+            .verifying_key()
+            .to_encoded_point(false)
+            .as_bytes(),
+    );
+    let other = hex::encode(
+        SigningKey::from_slice(&[9u8; 32])
+            .unwrap()
+            .verifying_key()
+            .to_encoded_point(false)
+            .as_bytes(),
+    );
     let key = LegacyMessageKey::new(owner, &peer, &peer, "old-message").unwrap();
     assert_eq!(key.database_name(), format!("serotine-messages:{owner}"));
     assert_eq!(key.parts(), [peer.as_str(), peer.as_str(), "old-message"]);
     assert!(LegacyMessageKey::new(owner, &peer, &other, "old-message").is_err());
-    assert_ne!(key, LegacyMessageKey::new(&peer, owner, &peer, "old-message").unwrap());
+    assert_ne!(
+        key,
+        LegacyMessageKey::new(&peer, owner, &peer, "old-message").unwrap()
+    );
     struct ReadOnly;
     impl LegacyHistoryReader for ReadOnly {
         type Error = &'static str;

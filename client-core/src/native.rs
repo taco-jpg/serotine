@@ -19,7 +19,14 @@ pub fn create_request_proof(
         .map_err(|_| "invalid system clock")?
         .as_millis();
     let timestamp = i64::try_from(millis).map_err(|_| "invalid system clock")?;
-    sign_at(action, data, key, expected_address, timestamp, &uuid::Uuid::new_v4().to_string())
+    sign_at(
+        action,
+        data,
+        key,
+        expected_address,
+        timestamp,
+        &uuid::Uuid::new_v4().to_string(),
+    )
 }
 
 /// Explicit metadata entry point for reproducible synthetic interoperability

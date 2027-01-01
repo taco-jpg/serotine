@@ -234,8 +234,30 @@ async function exercisePreview() {
   const dropped = []
   const intercept = async route => {
     const body = route.request().postDataJSON()
+    // A live feed independently confirms the sender's accepted event. Keep
+    // that path offline until the retry so we exercise the persisted packet
+    // instead of racing a successful reconciliation against the retry button.
+    if (sent && dropped.length < 2 && body?.action === 'event:sync') return route.abort('failed')
     if (body?.action !== 'event:send') return route.continue()
     if (!sent) {
+      // Profile sync and receipts use this same endpoint. Correlate by the
+      // durable outbox key without parsing or exposing encrypted wire data.
+      const intended = await a.evaluate(async ({ owner, peer, id, content }) => {
+        const open = indexedDB.open('serotine-events:' + owner)
+        const db = await new Promise((ok, fail) => {
+          open.onsuccess = () => ok(open.result)
+          open.onerror = () => fail(open.error)
+        })
+        try {
+          const read = db.transaction('events').objectStore('events').get([owner, peer, id].join(':'))
+          const row = await new Promise((ok, fail) => {
+            read.onsuccess = () => ok(read.result)
+            read.onerror = () => fail(read.error)
+          })
+          return row?.local && row.event.kind === 'message' && row.event.payload.content === content
+        } finally { db.close() }
+      }, { owner: alice, peer: bob, id: body.data.id, content: message })
+      if (!intended) return route.continue()
       sent = body.data
       const accepted = await route.fetch()
       assert.ok(accepted.ok())

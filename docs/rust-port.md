@@ -7,7 +7,7 @@ The default build runs the v4 protocol. The [v5 preview](v5-preview.md) is opt-i
 | Service | `crates/serotine-core`, `serotine-worker` and `serotine-server` implement the relay, storage services and transport | Cloudflare bindings, static asset loader and compatibility endpoints |
 | Identity and backup | `client-core/src/keys.rs` coordinates key expansion, proof signing, backup derivation and file-part encryption. The v5 worker runs the separate recovery module | Host WebCrypto handles, pinned noble providers, storage and backup file picker |
 | Messaging | `packet.rs` and `envelope.rs` implement the public transcripts, key wrapping, validation, authentication and pin checks. `model.rs` applies membership, deletion rules, controls and private-message cutoffs to authenticated records | TypeScript synchronization, queues, account lifecycle and IndexedDB adapters |
-| V5 preview | `dispatch.rs`, `roster.rs` and `v5.rs` select recipients, bind the routing data, drive packet encryption, enforce journal matches and advance per-device sessions | Directory and witness service clients, storage locks, persistence and recovery worker bootstrap |
+| V5 preview | `directory.rs` checks the signed history against stored pins, verifies prekeys and counts independent fresh witnesses. `dispatch.rs`, `roster.rs` and `v5.rs` select recipients, bind the routing data, drive packet encryption, enforce journal matches and advance per-device sessions | Directory HTTP, observer process, storage locks, persistence and recovery worker bootstrap |
 | Files and calls | `media.rs` checks attachment descriptions, upload receipts, sizes, file names, previews and chunk context. `signaling.rs` validates call state, room participation and selected ICE routes | File streams, HTTP, WebRTC, media capture and device permissions |
 | Communities | `community.rs` and the relay's shared room code check invitations, ownership chains, handoffs and signed state | Community synchronization, moderation and UI |
 | Interface | `browser/rust-ui/route.rs` dispatches routes. `ui.rs` creates the welcome state and conversation rows | React lifecycle, other screens, navigation adapters, browser APIs and styles |
@@ -32,6 +32,7 @@ cargo run --locked -p serotine-build -- worker
 npm run test:rust-worker
 SEROTINE_RELAY_ORIGIN=https://relay.example.com npm run native:build
 npm run native:smoke
+npm run test:v5-preview
 npm run test:v5-preview -- --installed
 ```
 

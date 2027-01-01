@@ -5,6 +5,9 @@ interface RustClient {
   communityText(mode: "state" | "invite" | "handoff" | "token", data: string): string
   communityInvite(token: string, now: number): string | undefined
   validCommunity(mode: "state" | "invite" | "transfers", data: string, address: string, now: number): boolean
+  directoryV5?(address: string, verification: string, input: string): string
+  offerV5?(address: string, verification: string, target: string, raw: string, now: number): string
+  witnessesV5?(input: string, now: number): boolean
   sealV5?(host: object, peer: string, message: Uint8Array, id: string, event: boolean): Promise<string>
   openV5?(host: object, peer: string, packed: string, direction: string, id?: string): Promise<string>
   legacyFileLimit(members: number, group: string): number

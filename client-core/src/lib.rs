@@ -1,6 +1,6 @@
 //! Shared client logic. Host-owned keys remain opaque WebCrypto and provider handles.
-use serotine_core::{auth, protocol};
 use serde_json::{Value, json};
+use serotine_core::{auth, protocol};
 use sha2::{Digest, Sha512};
 
 pub use protocol::RequestProof;
@@ -34,7 +34,9 @@ pub fn signing_text(
 
 /// A cryptographic check, NOT authorization, enrollment or nonce consumption.
 pub fn verify_proof(action: &str, data: &Value, proof: &RequestProof, now: i64) -> Result<()> {
-    if action.is_empty() || !(-protocol::MAX_SAFE_INTEGER..=protocol::MAX_SAFE_INTEGER).contains(&now) {
+    if action.is_empty()
+        || !(-protocol::MAX_SAFE_INTEGER..=protocol::MAX_SAFE_INTEGER).contains(&now)
+    {
         return Err("invalid request metadata");
     }
     auth::verify_request(action, data, proof, now).map_err(|_| "invalid or expired request proof")
@@ -159,12 +161,23 @@ impl LegacyMessageKey {
         {
             return Err("invalid owner-scoped message key");
         }
-        Ok(Self { owner: owner.into(), peer: peer.into(), sender: sender.into(), id: id.into() })
+        Ok(Self {
+            owner: owner.into(),
+            peer: peer.into(),
+            sender: sender.into(),
+            id: id.into(),
+        })
     }
 
-    pub fn owner(&self) -> &str { &self.owner }
-    pub fn database_name(&self) -> String { format!("serotine-messages:{}", self.owner) }
-    pub fn parts(&self) -> [&str; 3] { [&self.peer, &self.sender, &self.id] }
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+    pub fn database_name(&self) -> String {
+        format!("serotine-messages:{}", self.owner)
+    }
+    pub fn parts(&self) -> [&str; 3] {
+        [&self.peer, &self.sender, &self.id]
+    }
 }
 
 /// Native adapter contract for a read-only legacy row. Storage errors MUST NOT
@@ -179,37 +192,40 @@ pub mod native;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
-pub mod packet;
+#[cfg(target_arch = "wasm32")]
+mod browser;
 pub mod events;
 pub mod formatting;
 pub mod history;
 pub mod mentions;
-#[cfg(target_arch = "wasm32")]
-mod browser;
+pub mod packet;
 
 #[cfg(target_arch = "wasm32")]
 mod envelope;
+#[cfg(target_arch = "wasm32")]
+mod keys;
 pub mod model;
 pub mod relay;
 pub mod validation;
-#[cfg(target_arch = "wasm32")]
-mod keys;
 
 #[path = "../../native/rust-host/policy.rs"]
 pub mod host_policy;
+pub mod media;
+pub mod signaling;
 #[cfg(target_arch = "wasm32")]
 mod ui;
-pub mod signaling;
-pub mod media;
 #[cfg(feature = "v5-preview")]
 pub mod v5;
 
 #[cfg(feature = "v5-preview")]
 pub mod recovery;
 
-#[cfg(any(feature = "v5-preview",test))]
-pub mod roster;
-#[cfg(all(feature = "v5-preview",target_arch = "wasm32"))]
-mod dispatch;
-pub mod community;
 pub mod assistant;
+pub mod community;
+#[cfg(all(feature = "v5-preview", target_arch = "wasm32"))]
+mod dispatch;
+#[cfg(any(feature = "v5-preview", test))]
+pub mod roster;
+
+#[cfg(any(feature = "v5-preview", test))]
+pub mod directory;

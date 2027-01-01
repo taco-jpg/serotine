@@ -1,10 +1,11 @@
 import { ml_dsa87 } from "@noble/post-quantum/ml-dsa.js"
 import { apiFetch } from "../../native/shared/transport"
-import { arrayBufferToBase64 as b64, arrayBufferToHex as hex, hexToArrayBuffer } from "../encoding"
+import { arrayBufferToBase64 as b64, arrayBufferToHex as hex } from "../encoding"
 import { deviceFor, recipientKeys, PeerKeyError } from "../pq-peer"
 import { localPreview, witnessed, verifyWitnesses } from "./witness"
-import { bundleId, decode, encoder, ecSignature, exactFields } from "../pq-public"
+import { bundleId, encoder, ecSignature } from "../pq-public"
 import { createRequestProof } from "../request-auth"
+import { rustClient } from "../rust-client"
 import { PUBLIC_KEY_PATTERN } from "../protocol"
 
 export const EMPTY = "0".repeat(64)
@@ -39,12 +40,6 @@ async function sign(key: CryptoKey, fields: unknown[]): Promise<Signature> {
   return { signature: hex(await crypto.subtle.sign(ecSignature, local.signing, data)),
     pqSignature: b64(ml_dsa87.sign(data, local.dsaSecret).buffer) }
 }
-async function verify(key: CryptoKey, address: string, fields: unknown[], sig: Signature) {
-  const keys = await recipientKeys(key, address), data = bytes(fields)
-  const ec = await crypto.subtle.importKey("raw", hexToArrayBuffer(address), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"])
-  requireV5(/^[0-9a-f]{128}$/.test(sig.signature) && await crypto.subtle.verify(ecSignature, ec, hexToArrayBuffer(sig.signature), data)
-    && ml_dsa87.verify(decode(sig.pqSignature, 4627), data, decode(keys.verification, 2592)))
-}
 const changeText = (owner: string, d: Omit<Change, keyof Signature>) =>
   ["Serotine-V5-Directory", owner, d.revision, d.previous, d.op, d.device, d.identity]
 const keyText = (owner: string, device: string, k: Omit<Offer, keyof Signature>) =>
@@ -54,38 +49,27 @@ export async function directory(key: CryptoKey, address: string, pins: Pins, man
   requireV5(PUBLIC_KEY_PATTERN.test(address))
   requireV5(witnessed || localPreview(), "This preview needs pinned directory witnesses outside localhost.")
   const { changes, witnesses } = await request<{ changes: string[]; witnesses: string[] }>(key, "directory", { address })
-  const pin = pins[address]
-  requireV5(Array.isArray(changes) && changes.length <= 64 && changes.length >= (pin?.revision ?? 0), "Device directory rolled back.")
-  const devices = new Map<string, string>(), seen = new Set<string>(), history: Change[] = []
-  let head = EMPTY, revision = 0
-  for (const raw of changes) {
-    requireV5(typeof raw === "string" && raw.length < 8192)
-    const d: Change = JSON.parse(raw)
-    requireV5(exactFields(d, ["revision", "previous", "op", "device", "identity", "signature", "pqSignature"])
-      && d.revision === ++revision && d.previous === head && d.device === await hash(decode(d.identity, 33)))
-    const fields = changeText(address, d)
-    await verify(key, address, fields, d)
-    head = await hash(bytes(fields))
-    if (pin?.revision === revision) requireV5(head === pin.head, "Conflicting signed device history.")
-    if (d.op === "add") {
-      requireV5(!seen.has(d.device) && devices.size < 4)
-      seen.add(d.device)
-      devices.set(d.device, d.identity)
-    } else {
-      requireV5(d.op === "revoke" && devices.get(d.device) === d.identity)
-      devices.delete(d.device)
-    }
-    history.push(d)
+  requireV5(rustClient?.directoryV5)
+  requireV5(Array.isArray(changes) && changes.length <= 64, "Device directory rolled back.")
+  const keys = changes.length ? await recipientKeys(key, address) : undefined
+  let verified: Omit<Roster, "devices"> & { devices: Record<string, string> }
+  try {
+    verified = JSON.parse(rustClient.directoryV5(address, keys?.verification ?? "",
+      JSON.stringify({ changes, pin: pins[address] })))
+  } catch (error) {
+    throw new PeerKeyError(typeof error === "string" ? error : "Invalid v5 proof.")
   }
+  const { head, revision } = verified
   // A new head is allowed to be registered before observers see it. Message
   // traffic requires fresh receipts for the head and the complete key binding.
   if (!management && witnessed && revision) {
-    const binding = await bundleId(await recipientKeys(key, address))
+    requireV5(keys)
+    const binding = await bundleId(keys)
     requireV5(await verifyWitnesses({ address, revision, head, binding }, witnesses),
       "Waiting for independent witnesses to confirm the current device list. Please retry.")
   }
   if (revision) pins[address] = { head, revision }
-  return { devices, changes: history, head, revision }
+  return { devices: new Map(Object.entries(verified.devices)), changes: verified.changes, head, revision }
 }
 
 export async function changeDevice(key: CryptoKey, roster: Roster, op: Change["op"], device: string, identity: string) {
@@ -103,12 +87,10 @@ export async function certify(key: CryptoKey, device: string, id: number, bundle
 }
 export async function claim(key: CryptoKey, device: string, address: string, target: string, identity: string) {
   const result = await request<{ key: string }>(key, "claim", { device, address, target })
-  requireV5(typeof result.key === "string" && result.key.length < 10_000)
-  const offer: Offer = JSON.parse(result.key)
-  requireV5(exactFields(offer, ["id", "expires", "bundle", "signature", "pqSignature"])
-    && Number.isSafeInteger(offer.id) && offer.id > 0 && Number.isSafeInteger(offer.expires)
-    && offer.expires > Date.now() && offer.expires <= Date.now() + 7 * 86_400_000 + 60_000)
-  decode(offer.bundle, 1763)
-  await verify(key, address, keyText(address, target, offer), offer)
-  return { ...offer, identity }
+  requireV5(rustClient?.offerV5 && typeof result.key === "string" && result.key.length < 10_000)
+  const keys = await recipientKeys(key, address)
+  try {
+    const offer: Offer = JSON.parse(rustClient.offerV5(address, keys.verification, target, result.key, Date.now()))
+    return { ...offer, identity }
+  } catch { throw new PeerKeyError("Invalid v5 proof.") }
 }

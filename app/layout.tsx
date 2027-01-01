@@ -6,6 +6,7 @@ import { MobileViewport } from "@/components/mobile-viewport"
 
 export const metadata: Metadata = {
   title: "Serotine | Secure Communication",
+  icons: { icon: { url: "/serotine-icon.svg", type: "image/svg+xml", sizes: "any" } },
   description: "Private, end-to-end encrypted chats, groups, and file sharing.",
 }
 

@@ -21,7 +21,7 @@ function network(t) {
     requests.push(body)
     return POST(new Request(origin + '/api/relay', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
   }
-  async function client(backup, transform) {
+  async function client(backup, transform, legacyIdentity) {
     const storage = new Map(), mod = { exports: {} }
     const localStorage = { getItem: k => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k) }
     async function fetch(url, init) {
@@ -31,7 +31,8 @@ function network(t) {
     }
     new Function('module', 'exports', 'localStorage', 'window', 'fetch', clientSource)(mod, mod.exports, localStorage, new EventTarget(), fetch)
     const api = mod.exports
-    const identity = backup ? await api.restoreIdentityBackup(backup, 'encrypted transfer password') : await api.createIdentity()
+    if (legacyIdentity) storage.set('serotine_identity_v2', JSON.stringify(legacyIdentity))
+    const identity = legacyIdentity ? await api.loadIdentity() : backup ? await api.restoreIdentityBackup(backup, 'encrypted transfer password') : await api.createIdentity()
     const key = await api.importKey(identity.privateKey, 'encryption', 'private')
     return { api, identity, key, address: identity.publicKey, storage, localStorage, enroll: () => api.enrollDevice(key),
       send: (peer, msg) => api.encryptForPeer(msg, key, peer.address),
@@ -126,6 +127,79 @@ test('no key, substituted directory data, replay, retirement and competing enrol
   const retire = { version: 2, action: 'identity:retire', data: {}, proof: await b.api.createRequestProof('identity:retire', {}, b.identity.privateKey, b.address) }
   assert.equal((await (await h.send(retire)).json()).success, true)
   await assert.rejects(a.api.encryptForPeer('hold', fresh, b.address), /retired/)
+})
+
+test('a pre-PQ address migrates in place, publishes, and a held send retries without reloading the sender', async t => {
+  const h = network(t), a = await h.client()
+  // The old release stored only this P-256 JWK and the raw address.
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey', 'deriveBits'])
+  const legacy = { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex'),
+    privateKey: await crypto.subtle.exportKey('jwk', pair.privateKey) }
+  const message = 'Synthetic held message'
+  const id = crypto.randomUUID()
+  const submit = async () => {
+    const encryptedData = await a.send({ address: legacy.publicKey }, message)
+    const data = { id, recipientPubKey: legacy.publicKey, encryptedData }
+    const proof = await a.api.createRequestProof('event:send', data, a.identity.privateKey, a.address)
+    return (await h.send({ version: 2, action: 'event:send', data, proof })).json()
+  }
+  await assert.rejects(submit(), /This contact has no post-quantum keys yet/)
+  assert.equal(h.requests.filter(r => r.action === 'event:send').length, 0)
+  const b = await h.client(null, undefined, legacy)
+  assert.equal(b.address, legacy.publicKey)
+  assert.equal(b.identity.privateKey.d, legacy.privateKey.d)
+  assert.equal(Buffer.from(b.identity.privateKey.serotinePQ, 'base64').length, 64)
+  assert.deepEqual(await b.api.loadIdentity(), b.identity)
+  await b.api.confirmDeviceEnrollment(b.key)
+  assert.equal((await submit()).success, true)
+  const submitted = h.requests.find(r => r.action === 'event:send').data
+  assert.equal(submitted.id, id)
+  assert.equal(JSON.parse(submitted.encryptedData).version, 4)
+  assert.equal(await b.read(a, submitted.encryptedData), message)
+  const reads = h.requests.filter(r => r.action === 'keys:read' && r.proof.publicKey === a.address && r.data.address === b.address)
+  assert.equal(reads.length, 2, 'sender retries the authenticated missing-directory lookup')
+  const backup = await b.api.exportIdentityBackup(b.identity, 'encrypted transfer password')
+  const linked = await h.client(backup)
+  await linked.api.confirmDeviceEnrollment(linked.key)
+  assert.equal(linked.address, legacy.publicKey)
+  assert.equal(await linked.read(a, submitted.encryptedData), message)
+})
+
+test('registration confirmation repeats the same binding with fresh proofs and fails closed on a missing or invalid readback', async t => {
+  const h = network(t)
+  let readback = 'valid'
+  const b = await h.client(null, async (body, response) => {
+    if (body.action === 'keys:read' && readback === 'missing') return Response.json({ success: true, bundle: null })
+    if (body.action === 'keys:read' && readback === 'invalid') {
+      const result = await response.json()
+      result.bundle.kem = corrupt(result.bundle.kem)
+      return Response.json(result)
+    }
+    return response
+  })
+  await b.enroll()
+  const before = h.sqlite.prepare('SELECT * FROM PeerEncryptionKey WHERE address=?').get(b.address)
+  readback = 'missing'
+  await assert.rejects(b.api.confirmDeviceEnrollment(b.key), /did not return your registered keys/)
+  readback = 'invalid'
+  await assert.rejects(b.api.confirmDeviceEnrollment(b.key), /do not match this device/)
+  readback = 'valid'
+  await b.api.confirmDeviceEnrollment(b.key)
+  assert.deepEqual(h.sqlite.prepare('SELECT * FROM PeerEncryptionKey WHERE address=?').get(b.address), before)
+  const writes = h.requests.filter(r => r.action === 'keys:publish')
+  assert.equal(writes.length, 4)
+  assert.equal(new Set(writes.map(r => r.proof.nonce)).size, 4)
+  assert.ok(writes.every(r => r.data.kem === before.kem && r.data.verification === before.verification))
+  const conflicting = await b.api.importKey({ ...b.identity.privateKey, serotinePQ: b.api.newPrivateSeed() }, 'encryption', 'private')
+  await assert.rejects(b.api.confirmDeviceEnrollment(conflicting), /different post-quantum keys/)
+  assert.deepEqual(h.sqlite.prepare('SELECT * FROM PeerEncryptionKey WHERE address=?').get(b.address), before)
+  // Synthetic missing-directory fixture: a locally pinned binding must not
+  // be replaced by an unrelated restored seed even when no relay row exists.
+  h.sqlite.prepare('DELETE FROM PeerEncryptionKey WHERE address=?').run(b.address)
+  await assert.rejects(b.api.confirmDeviceEnrollment(conflicting), /different post-quantum keys/)
+  assert.equal(h.sqlite.prepare('SELECT * FROM PeerEncryptionKey WHERE address=?').get(b.address), undefined)
+  await b.api.confirmDeviceEnrollment(b.key)
+  assert.deepEqual(h.sqlite.prepare('SELECT * FROM PeerEncryptionKey WHERE address=?').get(b.address), before)
 })
 
 test('legacy identity migration is atomic, remains stable across old restores and refuses damaged seeds', async t => {

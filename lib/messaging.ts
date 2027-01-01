@@ -21,6 +21,7 @@ import { directSignaling } from "./direct-signaling"
 import { DIRECT_FILE_BYTES, type DeliveryMode } from "./direct-protocol"
 import { legacyMessageEvents, legacyStoredMessageId, legacyVisibleMessageIds } from "./legacy-messaging"
 import { notifyIncoming, requestMessagingNotifications } from "./message-notifications"
+import { eligibleIncomingWake, emitWake, hasWakeBridge, wakeStatus } from "./wake-bridge"
 import { isPrivateEventExpired, privateDestroyCutoffs } from "./private-messaging"
 import { PRIVATE_CHAT_PLUGIN_ID, PluginNegotiation, PluginRegistry, validPluginCapabilities, type PluginAvailability, type PluginCapabilities } from "./plugins"
 import { sharedMessagesFallback, sharedMessagesFromSelection, validSharedMessages, type SharedMessages, type ShareSource, type ShareDestination } from "./shared-messages"
@@ -282,7 +283,11 @@ export function buildMessagingModel(records: StoredEvent[], owner: string, conta
     sendErrors.set(conversationForEvent(record.event, owner), record.error!)
   }
   const ids = new Set([owner, ...contacts.map(c => c.pub), ...groups.keys(), ...privateSettings.keys(), ...list.map(m => m.conversationId), ...preferences.accepted, ...sendErrors.keys()])
-  const conversations: ConversationRecord[] = [...ids].filter(id => includeDeletedConversations || !preferences.deleted?.[id] || list.some(message => message.conversationId === id)).map((id): ConversationRecord => {
+  // Acceptance is local consent, not an authenticated membership snapshot.
+  // Before the administrator publishes membership, only the invitation below
+  // may represent this group; never synthesize a direct contact from its ID.
+  const conversations: ConversationRecord[] = [...ids].filter(id => !validGroupId(id) || groups.has(id))
+    .filter(id => includeDeletedConversations || !preferences.deleted?.[id] || list.some(message => message.conversationId === id)).map((id): ConversationRecord => {
     const group = groups.get(id)
     const rows = list.filter(m => m.conversationId === id)
     const latest = rows.at(-1)
@@ -297,7 +302,7 @@ export function buildMessagingModel(records: StoredEvent[], owner: string, conta
     if (state === "resolved" || invitation.expiresAt <= now || terminalGroups.has(invitation.groupId) || preferences.blocked.includes(invitation.admin)) continue
     const current = conversations.find(item => item.id === invitation.groupId)
     if (current?.group?.members.includes(owner) && current.group.admissions?.some(a => a.invitation.id === id)) continue
-    if (current && !current.request && current.members.includes(owner)) continue
+    if (current?.group && !current.request && current.members.includes(owner)) continue
     const pending: ConversationRecord = { id: invitation.groupId, kind: "group", name: preview.name, members: [], unreadCount: 0,
       updatedAt: invitation.createdAt, activityAt: invitation.createdAt, notificationMode: "all", blocked: false, request: true, archived: false, invitation: preview, invitationStatus: state === "joining" ? "joining" : "pending" }
     const index = conversations.findIndex(item => item.id === pending.id)
@@ -367,7 +372,7 @@ export class MessagingEngine {
   }
   readonly profiles: ProfileService
   readonly communities: CommunityService
-  constructor(identity: Identity) {
+  constructor(identity: Identity, private readonly hosted?: { allowMessage: (record: StoredEvent) => boolean }) {
     this.identity = identity
     this.pluginRegistry = new PluginRegistry(identity.publicKey)
     this.profiles = new ProfileService({ relationshipBoundary: peer => this.preferences.relationshipBoundaries?.[peer] ?? 0, canSend: peer => this.getDeliveryMode(peer) !== "direct-only", owner: identity.publicKey, trusted: peer => this.trustedPluginPeer(peer), peers: () => [...new Set([...this.contacts.map(contact => contact.pub), ...this.preferences.accepted])].filter(peer => this.trustedPluginPeer(peer)), send: (peer, wire) => this.sendEvent(peer, "profile", { profile: wire }), changed: () => this.emit(), assertActive: () => this.assertActive() })
@@ -614,6 +619,7 @@ export class MessagingEngine {
     await this.updatePreferences(p => ({ ...p, archived: archived ? [...new Set([...(p.archived ?? []), cid])] : (p.archived ?? []).filter(id => id !== cid) }))
   }
   private requestSync() {
+    if (this.hosted) return // Hosted controller serializes fresh relay reads and outbox releases.
     if (this.running) this.syncRequested = true
     else void this.sync()
   }
@@ -630,7 +636,7 @@ export class MessagingEngine {
     await this.migrateLocalHistory()
     if (this.disposed) return
     await this.refresh()
-    if (this.disposed) return
+    if (this.disposed || this.hosted) return
     window.addEventListener("serotine:events", this.storeListener)
     window.addEventListener("serotine:contacts", this.storeListener)
     window.addEventListener("storage", this.storeListener)
@@ -1148,6 +1154,13 @@ export class MessagingEngine {
         await this.refresh()
         for (const group of [...this.model.groups]) if (group.protocol !== 2 && group.admin === this.identity.publicKey && this.model.conversations.some(item => item.id === group.id && item.members.includes(this.identity.publicKey))) await this.migrateLegacyGroup(group)
         await this.refreshGroupAdmissions()
+        if (this.hosted) {
+          // A managed endpoint must apply membership and retention changes before
+          // releasing even a previously queued answer; no autonomous sends.
+          await this.readFeed()
+          await this.refreshGroupAdmissions(true)
+          await this.refresh()
+        }
         // Apply incoming capability revocations before releasing private outbox
         // content. Ordinary messages keep the established fast delivery path.
         if (this.records.some(record => record.local && (record.event.kind === "profile" || record.event.kind === "private-message" || (record.event.kind === "private-settings" && record.event.payload.ttlSeconds)) && record.event.recipients.some(peer => canSendTo(record, peer)))) await this.readFeed()
@@ -1188,7 +1201,8 @@ export class MessagingEngine {
     this.assertActive()
     if (Date.now() < this.outboxRetryAt) return false
     const owner = this.identity.publicKey
-    const eligible = (record: StoredEvent) => record.local && !record.legacy && !this.preferences.closedRetention?.includes(record.event.conversationId) && !isMultiPersonReceipt(record.event) && record.event.route !== "direct-only" && this.getDeliveryMode(record.event.conversationId) !== "direct-only" && (!regularOnly || record.event.kind !== "community")
+    const hostedAllowed = (record: StoredEvent) => !this.hosted || (record.event.kind === "message" ? this.hosted.allowMessage(record) : ["group-accept", "leave", "profile", "receipt"].includes(record.event.kind))
+    const eligible = (record: StoredEvent) => hostedAllowed(record) && record.local && !record.legacy && !this.preferences.closedRetention?.includes(record.event.conversationId) && !isMultiPersonReceipt(record.event) && record.event.route !== "direct-only" && this.getDeliveryMode(record.event.conversationId) !== "direct-only" && (!regularOnly || record.event.kind !== "community")
       && (!skipChunks || !isAttachmentChunk(record.event)) && (record.event.kind !== "profile" || this.profiles.canDeliver(record.event.conversationId, record.event.payload.profile!)) && record.event.recipients.some(peer => canSendTo(record, peer))
     // sync already awaited a current snapshot. Keep its immutable records out
     // of mutable delivery bookkeeping and avoid a second full history read.
@@ -1269,6 +1283,7 @@ export class MessagingEngine {
             // Permanent signed marker plus current cross-tab policy fence: no retry,
             // restore or mode change can release direct content to the relay.
             if (record.event.route === "direct-only" || this.getDeliveryMode(record.event.conversationId) === "direct-only") return
+            if (!hostedAllowed(record)) return
             const result = await storeEncryptedEvent(data, proof, () => {
               // Installed clients may wait for a durable snapshot before native
               // I/O. Recheck live policy after that wait, immediately before send.
@@ -1330,6 +1345,26 @@ export class MessagingEngine {
     }
     return didWork
   }
+  private async maybeWake(record: StoredEvent) {
+    // Never make notification delivery a prerequisite for relay sync.
+    if (!hasWakeBridge() || !navigator.locks) return
+    try {
+      const status = await wakeStatus()
+      if (!status?.active) return
+      const owner = this.identity.publicKey
+      await navigator.locks.request("serotine:preferences:" + owner, async () => {
+        this.assertActive()
+        const preferences = await getMessagingPreferences(owner)
+        this.assertActive()
+        const peer = record.event.author
+        const conversation = this.model.conversations.find(c => c.id === peer)
+        const message = this.model.messages.find(m => m.id === record.event.id && m.senderPubKey === peer && m.conversationId === peer)
+        if (this.getDeliveryMode(peer) === "direct-only" || isDeletedStoredEvent(record, owner, preferences)
+          || !this.authorizedKeys.has(record.key) || !eligibleIncomingWake(record, message, conversation, owner, preferences, loadContacts(owner))) return
+        await emitWake(status, owner, peer, record.event.id, record.receivedAt)
+      })
+    } catch { /* Missing storage, revoked consent or companion failure must not disrupt delivery. */ }
+  }
   private async readFeed() {
     this.assertActive()
     const owner = this.identity.publicKey
@@ -1367,6 +1402,7 @@ export class MessagingEngine {
         this.status = "online"; this.error = null; this.emit()
       }
       const notifications: string[] = []
+      const wakeCandidates: StoredEvent[] = []
       let changed = false, admissionChanged = false
       for (const packet of result.messages) {
         this.assertActive()
@@ -1385,7 +1421,8 @@ export class MessagingEngine {
         const existing = this.records.find(r => r.key === key)
         const record: StoredEvent = { key, event, local: event.author === owner, delivered: event.author === owner ? [packet.recipientPubKey] : [], receivedAt: packet.createdAt, sequence: packet.sequence, error: existing?.error }
         // Persist failures must abort the page before its cursor can advance.
-        await saveStoredEvent(owner, record)
+        const saved = await saveStoredEvent(owner, record)
+        if (saved && !existing && event.kind === "message" && !event.group && event.author !== owner && packet.createdAt >= this.initializedAt && hasWakeBridge()) wakeCandidates.push(record)
         changed = true
         if (GROUP_INVITATION_KINDS.has(event.kind) || event.kind === "group-dissolve") admissionChanged = true
         if (!existing && event.author !== owner && (VISIBLE_KINDS.has(event.kind) || (event.kind === "community" && ["message", "attachment", "poll"].includes(event.payload.community?.type ?? ""))) && packet.createdAt >= this.initializedAt) notifications.push(event.id)
@@ -1410,6 +1447,7 @@ export class MessagingEngine {
           }
         }
       }
+      for (const record of wakeCandidates) void this.maybeWake(record)
       await this.reconcileDepartures()
       await this.sendDeliveryReceipts()
       this.assertActive()

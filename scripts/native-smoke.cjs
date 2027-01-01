@@ -39,6 +39,10 @@ async function run() {
     await page.goto(origin)
     return { context, page }
   }
+  // Saving is delayed on purpose, so wait for the envelope itself rather than for the page.
+  async function saved(contains, message) {
+    for (const deadline = Date.now() + 10000; !(snapshot && contains(snapshot)); await new Promise(resolve => setTimeout(resolve, 50))) assert(Date.now() < deadline, message)
+  }
   try {
     browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
     let { context, page } = await open()
@@ -50,8 +54,7 @@ async function run() {
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('Native durable offline smoke')
     await page.getByRole('button', { name: 'Send message', exact: true }).click()
     await page.getByRole('region', { name: 'Conversation messages', exact: true }).getByText('Native durable offline smoke', { exact: true }).waitFor()
-    await page.waitForFunction(async () => (await window.readNativeSnapshot())?.includes('Native durable offline smoke'), undefined, { timeout: 10000 })
-    assert(snapshot.includes('Native durable offline smoke'), 'Message must be in native snapshot before next process')
+    await saved(value => value.includes('Native durable offline smoke'), 'Message must be in native snapshot before next process')
     await context.close()
     // New browser context has NO WebView storage: native envelope is authoritative.
     ;({ context, page } = await open(390))
@@ -103,11 +106,11 @@ async function run() {
       }
       localStorage.setItem('serotine:migration-smoke', 'capture must survive upgrade')
     }, migrationName)
-    await page.waitForFunction(async name => {
-      const value = JSON.parse(await window.readNativeSnapshot())
-      return value.databases.some(db => db.name === name && db.version === 2)
+    await saved(envelope => {
+      const value = JSON.parse(envelope)
+      return value.databases.some(db => db.name === migrationName && db.version === 2)
         && value.local.some(([key]) => key === 'serotine:migration-smoke')
-    }, migrationName, { timeout: 10000 })
+    }, 'The upgraded database must reach the native snapshot')
     assert.equal(await page.locator('[data-native-error-code]').count(), 0, 'A concurrent upgrade must not freeze the app')
     await context.close()
     ;({ context, page } = await open())

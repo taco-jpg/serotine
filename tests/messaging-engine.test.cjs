@@ -855,7 +855,26 @@ test('a friend invitation stays pending and receives no ordinary group traffic u
   assert.equal(packets.some(packet => packet.id === before && packet.recipientPubKey === bob.publicKey), false)
   await assert.rejects(guest.instance.sendText(cid, 'Not a member yet'), /no longer a member/)
   await guest.instance.acceptRequest(cid)
-  await guest.synchronize(); await admin.synchronize(); await admin.synchronize(); await guest.synchronize()
+  // With the administrator deliberately not syncing, the accepted preference
+  // must not become a phantom direct chat or a usable group membership.
+  assert.ok(guest.instance.preferences.accepted.includes(cid))
+  const assertJoining = () => {
+    const joining = guest.instance.model.conversations.find(c => c.id === cid)
+    assert.equal(joining?.kind, 'group')
+    assert.equal(joining?.request, true)
+    assert.equal(joining?.invitationStatus, 'joining')
+    assert.equal(joining?.invitation?.invitation.id, request.invitation.invitation.id)
+    assert.deepEqual(joining?.members, [])
+    assert.equal(joining?.group, undefined)
+    assert.ok(guest.instance.model.requests.some(c => c.id === cid))
+  }
+  assertJoining()
+  await guest.synchronize()
+  assertJoining()
+  await assert.rejects(guest.instance.sendText(cid, 'Still waiting for signed membership'), /no longer a member/)
+  assert.equal(messaging.buildMessagingModel([], bob.publicKey, [], { ...defaults(), accepted: [cid] }).conversations.some(c => c.id === cid), false,
+    'orphaned acceptance without an invitation or signed group state is not a direct conversation')
+  await admin.synchronize(); await admin.synchronize(); await guest.synchronize()
   assert.ok(admin.instance.model.groups.find(group => group.id === cid).members.includes(bob.publicKey))
   assert.equal(guest.instance.model.requests.some(request => request.id === cid), false)
   const after = await admin.instance.sendText(cid, 'After your explicit acceptance')

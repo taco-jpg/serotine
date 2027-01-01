@@ -128,6 +128,7 @@ export async function registerAttachmentDelivery(identity: Identity, metadata: A
 }
 async function acknowledgeVerifiedAttachment(metadata: AttachmentMeta, identity: Identity) {
   if (!metadata.remote?.messageId) return // Older uploads use their finite TTL.
+  if (metadata.remote.expiresAt !== undefined && metadata.remote.expiresAt <= Date.now()) return
   await transferRequest(identity, "file:received", { uploadId: metadata.id, messageId: metadata.remote.messageId,
     manifestHash: metadata.sha256, capability: metadata.remote.capability })
 }
@@ -239,8 +240,8 @@ export async function downloadRemoteAttachment(metadata: AttachmentMeta, identit
   if (cached) {
     // Retry a lost acknowledgement only on the next explicit/open-preview use,
     // never by introducing polling. Cached bytes remain usable after expiry.
-    await acknowledgeVerifiedAttachment(metadata, identity).catch(() => undefined)
-    return { blob: cached, dispose: async () => undefined }
+    if (cached.receiptReady) await acknowledgeVerifiedAttachment(metadata, identity).catch(() => undefined)
+    return { blob: cached.blob, dispose: async () => undefined }
   }
   await assertRemoteAvailable(metadata, identity)
   if (metadata.size <= MAX_MEMORY_DOWNLOAD_BYTES) {
@@ -252,7 +253,7 @@ export async function downloadRemoteAttachment(metadata: AttachmentMeta, identit
     pieces.length = 0
     // Without a durable local copy (quota/privacy mode), keep the server copy
     // until its finite expiry. A preview alone is never delivery completion.
-    try { await cacheVerifiedAttachment(identity.publicKey, metadata, blob); await acknowledgeVerifiedAttachment(metadata, identity) }
+    try { if (await cacheVerifiedAttachment(identity.publicKey, metadata, blob)) await acknowledgeVerifiedAttachment(metadata, identity) }
     catch { /* Showing a verified in-memory download still works. */ }
     return { blob, dispose: async () => undefined }
   }
@@ -267,7 +268,7 @@ export async function downloadRemoteAttachment(metadata: AttachmentMeta, identit
     const writer = await file.createWritable()
     await streamAttachmentDownload(metadata, identity, writer, options.onProgress, options.signal)
     const blob = (await file.getFile()).slice(0, metadata.size, mime)
-    try { await cacheVerifiedAttachment(identity.publicKey, metadata, blob); await acknowledgeVerifiedAttachment(metadata, identity) }
+    try { if (await cacheVerifiedAttachment(identity.publicKey, metadata, blob)) await acknowledgeVerifiedAttachment(metadata, identity) }
     catch { /* Retain until TTL if the durable cache cannot be committed. */ }
     return { blob, dispose }
   } catch (error) { await dispose(); throw error }

@@ -1,0 +1,117 @@
+name: Rust migration performance parity
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/rust-performance-parity.yml'
+      - 'wrangler.rust.toml'
+      - 'scripts/build-*.mjs'
+      - 'scripts/rust-*.cjs'
+      - 'tests/rust-runtime-perf.test.cjs'
+      - 'crates/**'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - 'package*.json'
+      - 'browser/**'
+      - 'app/**'
+      - 'components/**'
+      - 'hooks/**'
+      - 'lib/**'
+      - 'public/**'
+      - 'native/**'
+      - 'migrations/**'
+      - 'tsconfig.json'
+      - 'postcss.config.mjs'
+permissions:
+  contents: read
+concurrency:
+  group: rust-performance-parity-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CI: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+      WRANGLER_SEND_ERROR_REPORTS: 'false'
+      CLOUDFLARE_CF_FETCH_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Set isolated report paths
+        run: |
+          echo "SEROTINE_RUST_WORKER_ARTIFACTS=$RUNNER_TEMP/serotine-lane4-worker" >> "$GITHUB_ENV"
+          echo "SEROTINE_RUST_BROWSER_ARTIFACTS=$RUNNER_TEMP/serotine-lane4-browser" >> "$GITHUB_ENV"
+      - name: Bounded probe negative and positive fixture tests
+        run: node --test tests/rust-runtime-perf.test.cjs
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Restore existing Rust build outputs
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-bindgen-test-runner
+            ~/.cargo/bin/wasm2es6js
+          key: serotine-lane4-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '**/Cargo.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            serotine-rust-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - run: npm ci
+      - name: Build locked v4 browser and actual Rust Wasm
+        id: build
+        run: |
+          if ! wasm-bindgen --version | grep -Fx 'wasm-bindgen 0.2.131'; then
+            cargo install wasm-bindgen-cli --version 0.2.131 --locked
+          fi
+          npm run build
+      - name: Worker routing comparison, burst and idle, max-chunk and lifecycle
+        run: npm run test:rust-worker
+      - name: Install isolated Chromium
+        id: chromium
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npx playwright install --with-deps chromium
+      - name: Synthetic browser integration against the actual candidate Worker
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.chromium.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$SEROTINE_RUST_BROWSER_ARTIFACTS"
+          state="$(mktemp -d)"
+          node node_modules/wrangler/bin/wrangler.js dev --config wrangler.rust.toml --local \
+            --ip 127.0.0.1 --port 3312 --inspector-port 0 --persist-to "$state" \
+            --var SUMMARY_AI_ENABLED:false --var CALL_TURN_KEY_ID: --var CALL_TURN_API_TOKEN: \
+            > "$SEROTINE_RUST_BROWSER_ARTIFACTS/workerd.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$state"' EXIT
+          ready=false
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent --max-time 2 http://127.0.0.1:3312/healthz; then ready=true; break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then tail -c 16000 "$SEROTINE_RUST_BROWSER_ARTIFACTS/workerd.log"; exit 1; fi
+          SEROTINE_TEST_URL=http://127.0.0.1:3312 SEROTINE_RUST_BROWSER_RUNTIME=worker npm run test:rust-browser
+      - name: Preserve bounded synthetic measurement reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-performance-parity-${{ github.run_id }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/serotine-lane4-worker/asset-routing-comparison.json
+            ${{ runner.temp }}/serotine-lane4-worker/runtime-perf.json
+            ${{ runner.temp }}/serotine-lane4-worker/result.json
+            ${{ runner.temp }}/serotine-lane4-browser/runtime-perf.json
+            ${{ runner.temp }}/serotine-lane4-browser/result.json

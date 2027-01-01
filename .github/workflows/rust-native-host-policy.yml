@@ -1,0 +1,24 @@
+name: Rust native host policy
+on:
+  pull_request:
+    paths:
+      - 'native/rust-host/**'
+      - '.github/workflows/rust-native-host-policy.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'native/rust-host/**'
+      - '.github/workflows/rust-native-host-policy.yml'
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.101.0
+      - name: Compile and run isolated synthetic policy tests
+        run: |
+          rustc --edition=2024 --test -D warnings native/rust-host/policy.rs -o "$RUNNER_TEMP/serotine-host-policy-tests"
+          "$RUNNER_TEMP/serotine-host-policy-tests"

@@ -232,10 +232,11 @@ test('completion follows verified durable cache commit; failed or corrupted down
   const storage = source(path.join(root, 'lib/verified-attachment-cache'))
   const oldWrite = storage.cacheVerifiedAttachment, oldRead = storage.getVerifiedAttachment
   const saved = new Map(), order = []
-  let failCache = false
+  let failCache = false, receiptReady = true
   storage.cacheVerifiedAttachment = async (owner, metadata, blob) => {
     if (failCache) throw new Error('Storage full')
-    saved.set(`${owner}:${metadata.id}`, blob); order.push('cache')
+    saved.set(`${owner}:${metadata.id}`, { blob, receiptReady }); order.push('cache')
+    return receiptReady
   }
   storage.getVerifiedAttachment = async (owner, metadata) => saved.get(`${owner}:${metadata.id}`)
   try {
@@ -262,7 +263,15 @@ test('completion follows verified durable cache commit; failed or corrupted down
     const memoryOnly = await client.downloadRemoteAttachment(metadata, bob, { preview: true })
     assert.equal(await memoryOnly.blob.text(), 'verified local content')
     assert.deepEqual(order, [], 'an in-memory preview with a failed cache commit does not release delivery storage')
-    failCache = false
+    failCache = false; receiptReady = false
+    const relaxed = await client.downloadRemoteAttachment(metadata, bob, { preview: true })
+    assert.equal(await relaxed.blob.text(), 'verified local content')
+    assert.deepEqual(order, ['cache'], 'a non-strict cache commit must not acknowledge')
+    const relaxedReopen = await client.downloadRemoteAttachment(metadata, bob, { preview: true })
+    assert.equal(await relaxedReopen.blob.text(), 'verified local content')
+    assert.deepEqual(order, ['cache'], 'reopening a non-strict cache entry cannot authorize deletion')
+    saved.delete(`${bob.publicKey}:${metadata.id}`)
+    order.length = 0; receiptReady = true
     const result = await client.downloadRemoteAttachment(metadata, bob, { preview: true })
     assert.deepEqual(order, ['cache', 'ack'])
     assert.equal(await result.blob.text(), 'verified local content')
@@ -271,6 +280,10 @@ test('completion follows verified durable cache commit; failed or corrupted down
     const reopened = await client.downloadRemoteAttachment(metadata, bob, { preview: true })
     assert.equal(await reopened.blob.text(), 'verified local content')
     assert.equal(server.requests.filter(item => item.action === 'file:read').length, reads, 'reopened file does not need the removed server bytes')
+    const expired = structuredClone(metadata); expired.remote.expiresAt = Date.now() - 1
+    const requests = server.requests.length
+    assert.equal(await (await client.downloadRemoteAttachment(expired, bob, { preview: true })).blob.text(), 'verified local content')
+    assert.equal(server.requests.length, requests, 'an expired local copy needs neither a download nor another completion')
   } finally { storage.cacheVerifiedAttachment = oldWrite; storage.getVerifiedAttachment = oldRead }
 }))
 
@@ -278,7 +291,7 @@ test('known expiry and authenticated removal stop repeated remote reads while ve
   const storage = source(path.join(root, 'lib/verified-attachment-cache'))
   const prior = { ...storage }, saved = new Map(), unavailable = new Set()
   const key = (owner, metadata) => `${owner}:${metadata.id}:${metadata.sha256}`
-  storage.cacheVerifiedAttachment = async (owner, metadata, blob) => { saved.set(key(owner, metadata), blob) }
+  storage.cacheVerifiedAttachment = async (owner, metadata, blob) => { saved.set(key(owner, metadata), { blob, receiptReady: true }); return true }
   storage.getVerifiedAttachment = async (owner, metadata) => saved.get(key(owner, metadata))
   storage.markAttachmentUnavailable = async (owner, metadata) => { unavailable.add(key(owner, metadata)) }
   storage.isAttachmentUnavailable = async (owner, metadata) => unavailable.has(key(owner, metadata))
@@ -307,7 +320,7 @@ test('known expiry and authenticated removal stop repeated remote reads while ve
     assert.equal(reads, 1)
     await assert.rejects(client.downloadRemoteAttachment(prepared.metadata, recipient, { preview: true }), /no longer available/)
     assert.equal(reads, 1, 'the stored unavailable marker prevents another remote read on revisit')
-    saved.set(key(recipient.publicKey, prepared.metadata), new Blob(['local content']))
+    saved.set(key(recipient.publicKey, prepared.metadata), { blob: new Blob(['local content']), receiptReady: true })
     assert.equal(await (await client.downloadRemoteAttachment(prepared.metadata, recipient, { preview: true })).blob.text(), 'local content')
     assert.equal(reads, 1)
   } finally { Object.assign(storage, prior) }

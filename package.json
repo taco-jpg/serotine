@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "npm run build:client && cargo run --locked -p serotine-server",
-    "build": "npm run build:client && npm run build:worker",
+    "build": "npm run build:client -- --with-peer-download && npm run build:worker",
     "build:next": "next build",
     "build:edge": "npm run build",
     "deploy": "npm run build && npm run deploy:built",

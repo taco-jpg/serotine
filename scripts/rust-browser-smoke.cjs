@@ -229,11 +229,15 @@ async function exercisePreview() {
   await b.context().setOffline(true)
   await witness([alice,bob])
   // Simulate an accepted send whose acknowledgement never reaches the UI.
+  // Other sends (receipts and profile updates) can interleave. Interrupt
+  // only the UUID displayed on the exact optimistic message row.
+  const outgoing = a.locator('div[id^="message-"]').filter({ has: a.getByText(message, { exact: true }) })
   let sent
   const dropped = []
   const intercept = async route => {
     const body = route.request().postDataJSON()
     if (body?.action !== 'event:send') return route.continue()
+    if (await outgoing.getAttribute('id') !== 'message-' + body.data.id) return route.continue()
     if (!sent) {
       sent = body.data
       const accepted = await route.fetch()
@@ -250,7 +254,7 @@ async function exercisePreview() {
   }
   await a.route('**/api/relay', intercept)
   await send(a,message)
-  const retry = a.getByRole('button', { name: 'Failed · Retry', exact: true })
+  const retry = outgoing.getByRole('button', { name: 'Failed · Retry', exact: true })
   for (let i = 0; i < 300 && dropped.length < 2; i++) {
     if (await retry.isVisible()) { await retry.click(); break }
     await pause(100)

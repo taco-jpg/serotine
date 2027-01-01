@@ -8,7 +8,7 @@ import { Check, FolderPlus, Loader2, Mic, Paperclip, Play, RotateCw, Settings2, 
 import { AudioPlayer } from "./audio-player"
 import { MAX_FILE_BYTES, attachmentFileLimit, attachmentPreviewKind, formatFileSize, safeFilename, validateAttachmentFile, type AttachmentCaption, type AttachmentKind, type AttachmentProgress, type PreparedAttachment } from "@/lib/attachments"
 import { bindFileInputEvents } from "./file-input-events"
-import { ignoreClicksFor } from "@/lib/focus"
+import { ignoreDoubleClick } from "@/lib/focus"
 import { compactAttachment } from "@/lib/compact-attachment"
 import { AutoCompactFilesSetting, useAutoCompactFiles } from "./use-auto-compact-files"
 import { closeFromBackdrop } from "./attachment-view"
@@ -390,10 +390,10 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
     }
   }
 
-  function finishRecording() {
+  function finishRecording(event: React.MouseEvent) {
     if (recorder.current?.state !== "recording" || Date.now() - recordingSince.current < DOUBLE_CLICK_MS) return
     recorder.current.stop()
-    ignoreClicksFor(DOUBLE_CLICK_MS)
+    ignoreDoubleClick(event, DOUBLE_CLICK_MS)
   }
 
   function cancelRecording() {

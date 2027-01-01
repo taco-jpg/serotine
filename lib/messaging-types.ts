@@ -30,6 +30,7 @@ export interface ConversationRecord {
   id: string; kind: "direct" | "group" | "self"; name: string; members: string[]
   unreadCount: number; lastMessage?: MessageRecord; updatedAt: number; activityAt?: number; notificationMode: NotificationMode
   blocked: boolean; request: boolean; archived: boolean; group?: GroupState; sendError?: string
+  heldForKeys?: string[]
   invitation?: GroupInvitationPreview
   invitationStatus?: "pending" | "joining"
   privateTtlSeconds?: PrivateTtlSeconds
@@ -72,7 +73,7 @@ export interface MessagingEvent {
 }
 export interface StoredEvent {
   key: string; event: MessagingEvent; local: boolean; delivered: string[]; error?: string; failedRecipients?: string[]
-  receivedAt: number; legacy?: boolean; sequence?: number
+  receivedAt: number; legacy?: boolean; sequence?: number; missingPeerKey?: true
 }
 export interface MessagingSnapshot { version: 3; owner: string; events: StoredEvent[]; preferences: MessagingPreferences; callHistory?: CallHistorySnapshot }
 export interface MessagingModel { conversations: ConversationRecord[]; messages: MessageRecord[]; groups: GroupState[]; requests: ConversationRecord[] }
@@ -126,6 +127,8 @@ export interface MessagingContextValue extends MessagingModel {
   setReadReceipts: (enabled: boolean) => Promise<void>
   requestNotifications: () => Promise<NotificationPermission>
   retry: (messageId?: string) => Promise<void>
+  checkHeldKeys: (peer: string) => Promise<boolean>
+  retryKeyHolds: (peer: string, ids: readonly string[]) => Promise<void>
   sync: () => Promise<void>
   sendEvent: (conversationId: string, kind: EventKind, payload: EventPayload) => Promise<string>
   getAttachmentChunks: (conversationId: string, messageId: string) => Array<{ index: number; data: string }>

@@ -42,6 +42,7 @@ import type { ProfileField } from "@/lib/profiles"
 import { SecretMessage } from "@/components/chat/secret-message"
 import { PluginSettings } from "@/components/chat/plugin-settings"
 import { DirectDelivery } from "@/components/chat/direct-delivery"
+import { KeyHoldAlert } from "@/components/chat/key-hold-alert"
 import { AiSummaryDialog } from "@/components/chat/ai-summary-dialog"
 import { canShareMessage, MAX_SHARED_MESSAGES } from "@/lib/shared-messages"
 import { SharedMessageBundle } from "@/components/chat/shared-message-bundle"
@@ -115,6 +116,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
   const closedGroup = isGroup && !!conversation && !!group && activeMembers.length === 0
   const membershipUpdating = isGroup && !!conversation && !!group && !leftGroup && group.members.length !== activeMembers.length
   const usable = (!PEER_ONLY || (!isGroup && !isSelf)) && ready && !blocked && !request && !membershipUpdating && (!isGroup || (!!conversation && !!group && !leftGroup))
+  const keyHolds = usable && !directOnly && !isGroup && !isSelf ? conversation?.heldForKeys : undefined
   const canCall = !isSelf && !isGroup && !blocked && !request && (contacts.some(contact => contact.pub === conversationId) || preferences.accepted.includes(conversationId))
   const title = isSelf ? nickname || "You" : group?.name || conversation?.name || contacts.find(contact => contact.pub === conversationId)?.alias || (isGroup ? "Group conversation" : ready ? shortAddress(conversationId) : "")
   const contactNames = useMemo(() => new Map(contacts.map(contact => [contact.pub, contact.alias])), [contacts])
@@ -583,6 +585,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
       <button type="button" className="thread-action" aria-label="Close search" title="Close search" onClick={closeSearch}><X /></button>
     </div>}
     {error && <div className="thread-alert" data-sync=""><p role="alert">{error}</p><Button type="button" size="sm" variant="outline" disabled={sending || actionBusy} onClick={() => void act(() => messaging.sync())}><RotateCw /><span>Reconnect<span className="max-md:sr-only"> inbox</span></span></Button></div>}
+    {keyHolds && <KeyHoldAlert key={`${myPub}:${conversationId}`} peer={conversationId} ids={keyHolds} disabled={sending || actionBusy} />}
     {deliveryError && <div role="alert" className="thread-alert"><p><strong>Delivery issue in this conversation</strong><span>{deliveryError}</span></p></div>}
     {sendError && sendError !== deliveryError && sendError !== error && <div className="thread-alert"><p role="alert">{sendError}</p><button type="button" className="thread-action" aria-label="Dismiss conversation error" onClick={() => setSendError("")}><X /></button></div>}
     <span className="sr-only" role="status" aria-live="polite">{announcement}</span>

@@ -157,7 +157,7 @@ To reproduce the Safari engine failure and verify the fix, install WebKit with `
 
 The SIP 8–18 browser suites are `test:sharing`, `test:profiles`, `test:design`, and `test:groups`. Run `test:direct` on a runner that can establish real WebRTC connections; a restricted runner cannot certify direct connectivity. See the [implementation guide](docs/SIP-8-18.md) for scope and deployment checks.
 
-`npm run test:qr` checks exact-address QR display/download, image import, explicit contact/group confirmation, invalid code handling, camera cleanup, and narrow mobile dialogs with synthetic identities. To test the production bundle without starting Cloudflare's development runtime, first run `npm run build:next -- --webpack`, then `SEROTINE_QR_PRODUCTION=1 npm run test:qr`. Camera tests use a controlled video stream; check physical-camera focus and permissions on your target phones before release.
+`npm run test:qr` checks exact-address QR display/download, image import, explicit contact/group confirmation, invalid code handling, camera cleanup, and narrow mobile dialogs with synthetic identities. `test:qr`, `test:media`, `test:cleanup` and `test:recovery` run the built client on the Rust server. They build either one if it is missing; after changing the client, run `npm run build:client` first. Camera tests use a controlled video stream; check physical-camera focus and permissions on your target phones before release.
 
 Run `npm run test:appearance` for theme selection, system-theme changes, sidebar collapse, desktop/mobile layout, message actions, and individual-message deletion.
 

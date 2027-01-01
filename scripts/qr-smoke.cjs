@@ -121,7 +121,9 @@ async function main() {
 
     async function openContact() {
       await chooseFromStart(page, 'Add contact')
-      return page.getByRole('dialog', { name: 'Add a contact', exact: true })
+      const opened = page.getByRole('dialog', { name: 'Add a contact', exact: true })
+      await opened.waitFor()
+      return opened
     }
     async function upload(dialog, buffer, name = 'contact.png', mimeType = 'image/png') {
       if (await dialog.getByRole('button', { name: 'Scan QR code', exact: true }).count()) await dialog.getByRole('button', { name: 'Scan QR code', exact: true }).click()

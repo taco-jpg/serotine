@@ -4,7 +4,8 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
-const { spawn } = require('node:child_process')
+const { execFileSync } = require('node:child_process')
+const { spawnNativeServer } = require('./native-server-support.cjs')
 const { chromium } = require('playwright')
 const esbuild = require('esbuild')
 const root = path.resolve(__dirname, '..')
@@ -13,11 +14,9 @@ assert.match(port, /^\d+$/)
 const origin = `http://127.0.0.1:${port}`
 const fakeKey = 'synthetic-runtime-giphy-key'
 const fakeSecret = 'synthetic-private-binding-must-not-be-exposed'
-const runtimeMode = process.env.SEROTINE_GIPHY_RUNTIME_MODE || 'worker'
-assert.ok(['worker', 'production-context'].includes(runtimeMode))
 const artifacts = process.env.SEROTINE_BROWSER_ARTIFACTS || fs.mkdtempSync('/tmp/serotine-giphy-runtime-')
 fs.mkdirSync(artifacts, { recursive: true })
-const environment = { ...process.env, NEXT_PUBLIC_GIPHY_API_KEY: '', NEXT_TELEMETRY_DISABLED: '1', WRANGLER_SEND_METRICS: 'false' }
+const environment = { ...process.env, NEXT_PUBLIC_GIPHY_API_KEY: '' }
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 function localConfig() {
@@ -32,43 +31,22 @@ function localConfig() {
   })
 }
 
-async function command(script, args, name, extraEnv = {}) {
-  const logPath = path.join(artifacts, `${name}.log`), log = fs.openSync(logPath, 'w')
-  const child = spawn(process.execPath, [path.join(root, script), ...args], { cwd: root, env: { ...environment, ...extraEnv }, stdio: ['ignore', log, log] })
-  try {
-    const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve) })
-    assert.equal(code, 0, `${name} failed: ${logPath}\n${fs.readFileSync(logPath, 'utf8').slice(-4000)}`)
-  } finally { fs.closeSync(log) }
-}
-
 async function identity() {
   const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits', 'deriveKey'])
-  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex'), privateKey: await crypto.subtle.exportKey('jwk', pair.privateKey) }
+  return { version: 2, publicKey: Buffer.from(await crypto.subtle.exportKey('raw', pair.publicKey)).toString('hex'), privateKey: { ...await crypto.subtle.exportKey('jwk', pair.privateKey), serotinePQ: Buffer.from(crypto.getRandomValues(new Uint8Array(64))).toString('base64') } }
 }
 
 async function main() {
-  // Compile without the key, then add it exclusively as a runtime binding.
-  // Webpack also supports checkouts whose installed dependencies are symlinked.
-  if (process.env.SEROTINE_GIPHY_SKIP_BUILD !== '1') {
-    await command('node_modules/next/dist/bin/next', ['build', '--webpack'], 'next-build', { NEXT_PRIVATE_STANDALONE: 'true' })
-    if (runtimeMode === 'worker') await command('node_modules/@opennextjs/cloudflare/dist/cli/index.js', ['build', '--skipNextBuild'], 'worker-build')
-  }
-  const assets = path.join(root, runtimeMode === 'worker' ? '.open-next/assets' : '.next/static')
+  // Build without the key, then give it only to the running server.
+  execFileSync(process.execPath, [path.join(root, 'scripts/build-client.mjs')], { cwd: root, env: environment, stdio: 'ignore' })
+  const assets = path.join(root, 'dist/client')
   for (const filename of fs.readdirSync(assets, { recursive: true })) {
     const fullPath = path.join(assets, filename)
     if (fs.statSync(fullPath).isFile() && /\.(js|html|json)$/.test(filename)) assert.equal(fs.readFileSync(fullPath, 'utf8').includes(fakeKey), false, 'runtime key must not be baked into assets')
   }
   const bundle = (await esbuild.build({ stdin: { contents: 'export * from "./lib/identity"; export * from "./lib/messaging"; export * from "./lib/messaging-store";', resolveDir: root }, bundle: true, write: false, platform: 'browser', format: 'iife', globalName: 'SerotineGifFixture', tsconfig: path.join(root, 'tsconfig.json') })).outputFiles[0].text
-  const logPath = path.join(artifacts, `${runtimeMode}.log`), log = fs.openSync(logPath, 'w')
-  let serverArgs = [path.join(root, 'node_modules/wrangler/bin/wrangler.js'), 'dev', '--local', '--ip', '127.0.0.1', '--port', port, '--var', `NEXT_PUBLIC_GIPHY_API_KEY:${fakeKey}`, '--var', `GIPHY_API_KEY:${fakeSecret}`]
-  if (runtimeMode === 'production-context') {
-    // Portable fallback: exercise the compiled Next route with the same symbol
-    // that OpenNext's Worker entrypoint uses, without mocking the route itself.
-    const preload = path.join(artifacts, 'runtime-context.cjs')
-    fs.writeFileSync(preload, `globalThis[Symbol.for('__cloudflare-context__')] = ${JSON.stringify({ env: { NEXT_PUBLIC_GIPHY_API_KEY: fakeKey, GIPHY_API_KEY: fakeSecret } })}\n`)
-    serverArgs = ['--require', preload, path.join(root, 'node_modules/next/dist/bin/next'), 'start', '--hostname', '127.0.0.1', '--port', port]
-  }
-  const server = spawn(process.execPath, serverArgs, { cwd: root, env: environment, stdio: ['ignore', log, log] })
+  const logPath = path.join(artifacts, 'server.log'), log = fs.openSync(logPath, 'w')
+  const server = spawnNativeServer({ root, port, artifacts, log, env: { ...environment, NEXT_PUBLIC_GIPHY_API_KEY: fakeKey, GIPHY_API_KEY: fakeSecret } })
   let browser, page, startupError
   server.on('error', error => { startupError = error })
   try {
@@ -83,7 +61,7 @@ async function main() {
     assert.deepEqual(JSON.parse(response.body), { apiKey: fakeKey }, 'the endpoint returns only the public binding')
     assert.match(response.headers['cache-control'], /no-store/)
     assert.equal(response.body.includes(fakeSecret), false)
-    console.log(`PASS built without a GIPHY key; ${runtimeMode} returns only runtime public configuration with no-store`)
+    console.log(`PASS built without a GIPHY key; the server returns only runtime public configuration with no-store`)
 
     browser = await chromium.launch({ executablePath: process.env.SEROTINE_CHROMIUM_PATH, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote'], headless: true })
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' })

@@ -2,7 +2,7 @@ import { bindDirectPeer, deviceFor } from "./pq-peer"
 import { discoveryServer, pairingCode, parsePairingCode } from "./peer-pairing"
 import { PEER_ONLY } from "./peer-mode"
 import { decryptFromPeer, encryptForPeer, importKey } from "./crypto"
-import { directIceConfiguration, DIRECT_SIGNAL_TTL, signDirectSignal, validDirectSignal, validDirectSdp, verifiedDirectPair, type DirectSignal, type DirectStatus } from "./direct-protocol"
+import { directIceConfiguration, DIRECT_SIGNAL_TTL, signDirectSignal, validDirectSignal, validDirectSdp, selectedDirectPairState, type DirectSignal, type DirectStatus } from "./direct-protocol"
 import { PQ_PACKET_OVERHEAD } from "./protocol"
 import type { Identity } from "./identity"
 import type { MessagingEvent } from "./messaging-types"
@@ -48,9 +48,22 @@ export class DirectTransport {
     c.channel?.close(); c.pc.close(); this.state(c, state, reason)
   }
   private async route(c: Connection) {
-    if (!this.active(c) || c.channel?.readyState !== "open" || c.pc.connectionState !== "connected") throw fail()
-    const stats = await c.pc.getStats()
-    if (!this.active(c) || c.channel?.readyState !== "open" || c.pc.connectionState !== "connected" || !verifiedDirectPair(stats)) throw fail("A direct candidate pair could not be verified. Sending is blocked; TURN and relay fallback are disabled.")
+    // Chromium can open the data channel before the selected ICE pair settles.
+    // Only wait during manual pairing. No frames may pass until fresh stats
+    // confirm the direct route. Established sessions still fail immediately.
+    const deadline = Date.now() + 1500
+    for (;;) {
+      if (!this.active(c) || c.channel?.readyState !== "open") throw fail()
+      if (c.pc.connectionState === "connected") {
+        const state = selectedDirectPairState(await c.pc.getStats())
+        if (!this.active(c) || c.channel?.readyState !== "open" || c.pc.connectionState !== "connected") throw fail()
+        if (state === "succeeded") return
+        if (state !== "in-progress") break
+      } else if (c.pc.connectionState !== "connecting") throw fail()
+      if (!c.manual || c.status.state !== "connecting" || Date.now() >= deadline) break
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    throw fail("A direct candidate pair could not be verified. Sending is blocked. TURN and relay fallback are disabled.")
   }
   private make(peer: string, session: string, discovery?: string) {
     const manual = discovery !== undefined

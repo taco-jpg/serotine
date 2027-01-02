@@ -366,3 +366,61 @@ test('pairing never accepts TURN, URL credentials, an untrusted peer or an answe
   await assert.rejects(a.pair(bob, answer, ''), /another connection/)
   assert.deepEqual(h.signals, [])
 })
+
+test('manual channels can open before ICE settles, with no frames before route confirmation', async t => {
+  const h = await harness(t)
+  const [a, b] = h.peers, alice = h.alice.publicKey, bob = h.bob.publicKey
+  const offer = await a.pair(bob, '', '')
+  const answer = await b.pair(alice, offer, '')
+  const [left, right] = h.pcs
+  const applyAnswer = left.setRemoteDescription.bind(left)
+  left.setRemoteDescription = description => {
+    const pending = applyAnswer(description)
+    left.connectionState = 'connecting'
+    return pending
+  }
+  right.stats.get('selected').state = 'in-progress'
+  assert.equal(protocol.verifiedDirectPair(right.stats), false)
+  await a.pair(bob, answer, '')
+  await pause(60)
+  assert.equal(h.frames.length, 0)
+  assert.equal(a.status(bob).state, 'connecting')
+  assert.equal(b.status(alice).state, 'connecting')
+  left.connectionState = 'connected'
+  right.stats = stats()
+  await until(() => a.status(bob).state === 'connected' && b.status(alice).state === 'connected')
+  assert.equal(h.frames.length, 2)
+  const event = await signedEvent(h.alice, h.bob)
+  const getStats = left.getStats.bind(left)
+  let checks = 0
+  left.getStats = async () => { checks++; return getStats() }
+  left.stats.get('selected').state = 'in-progress'
+  await assert.rejects(a.send(bob, event), /candidate pair/)
+  assert.equal(checks, 1, 'an established route must never retry an unconfirmed send')
+  assert.equal(h.frames.length, 2)
+})
+
+test('manual setup never sends a bundle after revocation while ICE is pending', async t => {
+  const h = await harness(t)
+  const [a, b] = h.peers, alice = h.alice.publicKey, bob = h.bob.publicKey
+  const answer = await b.pair(alice, await a.pair(bob, '', ''), '')
+  for (const pc of h.pcs) pc.stats.get('selected').state = 'in-progress'
+  await a.pair(bob, answer, '')
+  await pause(50)
+  h.allowed.fill(false)
+  for (const pc of h.pcs) pc.stats = stats()
+  await until(() => h.pcs.every(pc => pc.connectionState === 'closed'))
+  assert.equal(h.frames.length, 0)
+})
+
+test('manual setup stops when a selected direct pair never succeeds', async t => {
+  const h = await harness(t)
+  const [a, b] = h.peers, alice = h.alice.publicKey, bob = h.bob.publicKey
+  const answer = await b.pair(alice, await a.pair(bob, '', ''), '')
+  for (const pc of h.pcs) pc.stats.get('selected').state = 'in-progress'
+  await a.pair(bob, answer, '')
+  await until(() => h.pcs.every(pc => pc.connectionState === 'closed'))
+  assert.equal(h.frames.length, 0)
+  assert.equal(a.status(bob).state, 'failed')
+  assert.equal(b.status(alice).state, 'failed')
+})

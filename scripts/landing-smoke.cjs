@@ -11,7 +11,7 @@ async function main() {
   const url = process.env.SEROTINE_LANDING_URL || "http://localhost:3000"
   const screenshots = process.env.SEROTINE_LANDING_SCREENSHOTS
   if (screenshots) fs.mkdirSync(screenshots, { recursive: true })
-  const browser = await chromium.launch({ executablePath: process.env.SEROTINE_CHROMIUM_PATH || undefined })
+  const browser = await chromium.launch({ executablePath: process.env.SEROTINE_CHROMIUM_PATH || undefined, args: ["--enable-unsafe-swiftshader"] })
   const errors = []
   const open = async (options, javaScriptEnabled = true) => {
     const context = await browser.newContext({ ...options, javaScriptEnabled })
@@ -24,7 +24,8 @@ async function main() {
   }
   const noOverflow = async (page, label) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${label}: horizontal overflow`)
   try {
-    for (const theme of ["light", "dark"]) for (const [width, height] of viewports) {
+    const sizes = ["light", "dark"].flatMap(theme => viewports.map(([width, height]) => ({ theme, width, height })))
+    while (sizes.length) await Promise.all(sizes.splice(0, 3).map(async ({ theme, width, height }) => {
       const label = `${theme} ${width}x${height}`
       const { context, page } = await open({ viewport: { width, height }, colorScheme: theme })
       await page.evaluate(() => document.fonts.ready)
@@ -40,7 +41,7 @@ async function main() {
       assert.equal(view.landing, view.body, `${label}: the landing page uses the app background`)
       if (screenshots && [390, 1440].includes(width)) await page.screenshot({ path: path.join(screenshots, `landing-${theme}-${width}.png`), fullPage: true, animations: "disabled" })
       await context.close()
-    }
+    }))
 
     const { context, page } = await open({ viewport: { width: 1280, height: 800 }, colorScheme: "light" })
     const output = page.locator("[data-seal-output]")
@@ -51,12 +52,16 @@ async function main() {
     const after = await output.textContent()
     assert.match(after, /^[0-9a-f]{2}( [0-9a-f]{2})+$/)
     assert.ok(!after.includes("bridge"), "the shadow never shows the typed text")
-    // The shadow lies on the floor and follows the light.
+    // The shadow lies on the floor and follows the lamp, which never hangs over the words.
     const shadow = () => page.locator("[data-seal-output]").evaluate(node => node.style.transform)
-    await page.mouse.move(200, 120); await page.waitForTimeout(700)
-    const left = await shadow()
-    await page.mouse.move(1100, 120); await page.waitForTimeout(700)
-    assert.match(left, /^matrix3d/); assert.notEqual(left, await shadow(), "moving the light moves the shadow")
+    const lamp = () => page.locator("[data-lamp]").first().evaluate(node => node.dataset.lamp.split(" ").map(Number))
+    await page.mouse.move(200, 160); await page.waitForTimeout(1200)
+    const left = await shadow(), hung = await lamp()
+    const words = await page.locator("[data-words]").first().boundingBox()
+    assert.ok(hung[0] > words.x + words.width || hung[1] > words.y + words.height, "the lamp stays clear of the words")
+    await page.mouse.move(1100, 120); await page.waitForTimeout(1200)
+    assert.ok((await lamp())[0] > hung[0] + 50, "the lamp follows the pointer")
+    if (!await page.locator("[data-drawn]").count()) { assert.match(left, /^matrix3d/); assert.notEqual(left, await shadow(), "moving the light moves the shadow") }
     await input.press("Enter")
     await page.locator("[data-seal-recipient]").waitFor()
     // The same message, byte by byte: one changed byte and it no longer opens.
@@ -66,7 +71,18 @@ async function main() {
     await page.waitForFunction(() => document.querySelector("[data-tamper-message]").textContent === "meet me at the bridge")
     await bytes.nth(20).click(); await page.locator("[data-tamper][data-refused]").waitFor()
     assert.equal(await message.getAttribute("data-fallen"), "true")
+    assert.equal(await page.locator("[data-tamper] [data-lit]").count(), 20, "the light stops at the byte that moved")
     await bytes.nth(20).click(); await page.locator("[data-tamper]:not([data-refused])").waitFor()
+    // A pin can be pulled as well, drops back into place close to home, and answers the arrow keys.
+    const pin = await bytes.nth(30).boundingBox(), x = pin.x + pin.width / 2, y = pin.y + 60
+    await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y + 12, { steps: 3 }); await page.mouse.move(x, y - 12, { steps: 3 })
+    await page.locator("[data-tamper][data-refused]").waitFor()
+    await page.mouse.move(x, y + 1, { steps: 3 }); await page.mouse.up(); await page.locator("[data-tamper]:not([data-refused])").waitFor()
+    await bytes.nth(0).focus(); await page.keyboard.press("End"); await page.keyboard.press("Enter"); await page.locator("[data-tamper][data-refused]").waitFor()
+    assert.equal(await bytes.last().getAttribute("aria-pressed"), "true")
+    await page.keyboard.press("Enter"); await page.locator("[data-tamper]:not([data-refused])").waitFor()
+    const record = await page.locator("[data-relay-record]").innerText()
+    assert.match(record, new RegExp(`${12 + "meet me at the bridge".length + 16} bytes`)); assert.ok(!record.includes("bridge"), "the relay's record never shows the typed text")
     await input.fill("x".repeat(400))
     assert.equal((await input.inputValue()).length, 90, "the note is capped")
     await noOverflow(page, "long note")
@@ -97,9 +113,13 @@ async function main() {
     assert.equal(await page.getByRole("link", { name: "Open app", exact: true }).getAttribute("href"), "/chat")
     await context.close()
 
-    const noScript = await open({ viewport: { width: 390, height: 844 } }, false)
-    assert.match(await noScript.page.locator("[data-seal-output]").textContent(), /^[0-9a-f]{2} /, "without JavaScript the shadow's bytes still render")
-    await noScript.context.close()
+    // Only the server-rendered edition has a page to show without JavaScript; the static one says what it needs.
+    const rendered = (await (await fetch(url)).text()).includes("hero-title")
+    if (rendered) {
+      const noScript = await open({ viewport: { width: 390, height: 844 } }, false)
+      assert.match(await noScript.page.locator("[data-seal-output]").textContent(), /^[0-9a-f]{2} /, "without JavaScript the shadow's bytes still render")
+      await noScript.context.close()
+    }
 
     const calm = await open({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" })
     await calm.page.waitForTimeout(900)
@@ -109,8 +129,26 @@ async function main() {
     assert.equal(first, await still(), "the light stands still when motion is reduced")
     await calm.context.close()
 
+    // The same two scenes as a graphics card draws them. Here the processor has to, which the page would decline.
+    const drawn = await browser.newContext({ viewport: { width: 700, height: 640 }, reducedMotion: "reduce" }), lit = await drawn.newPage()
+    lit.on("pageerror", error => errors.push(error.message))
+    await lit.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, options) { return get.call(this, kind, kind === "webgl2" ? { ...options, failIfMajorPerformanceCaveat: false, preserveDrawingBuffer: true } : options) } })
+    await lit.goto(url, { waitUntil: "domcontentloaded" }); await lit.locator("[data-seal-input]:read-write").waitFor()
+    const card = await lit.evaluate(() => Boolean(document.createElement("canvas").getContext("webgl2")))
+    if (card) {
+      assert.equal(await lit.locator("section[data-drawn]").count(), 2, "both scenes compile and draw")
+      await lit.evaluate(() => scrollTo(0, 1e6)); await lit.waitForTimeout(400)
+      // Somewhere on the floor in front of the door the light falls, and it changes when the keyhole becomes a code.
+      const floor = () => lit.evaluate(() => { const canvas = document.querySelector("[data-pane]").closest("section").querySelector("[data-light]"), gl = canvas.getContext("webgl2"), high = Math.round(canvas.height * .3), pixels = new Uint8Array(canvas.width * high * 4); gl.readPixels(0, 0, canvas.width, high, gl.RGBA, gl.UNSIGNED_BYTE, pixels); let bright = 0; for (let at = 0; at < pixels.length; at += 4) if (pixels[at] > 110) bright++; return bright })
+      const keyhole = await floor()
+      assert.ok(keyhole > 200, "light from the keyhole reaches the floor")
+      await lit.locator("[data-address-maker]").click(); await lit.locator("[data-address]").waitFor(); await lit.waitForTimeout(500)
+      assert.ok(await floor() > keyhole * 1.2, "the whole pane lets more light through")
+    }
+    await drawn.close()
+
     assert.deepEqual(errors, [])
-    console.log(`PASS landing: ${viewports.length * 2} viewports, light and shadow, changed bytes, the working app, palettes, an address, theme toggle, reduced motion and no-JavaScript render`)
+    console.log(`PASS landing: ${viewports.length * 2} viewports, light and shadow, changed bytes, the relay's record, the working app, palettes, an address, theme toggle, reduced motion, ${card ? "both drawn scenes" : "no WebGL here, so flat shadows only"}${rendered ? " and no-JavaScript render" : ""}`)
   } finally {
     await browser.close()
   }

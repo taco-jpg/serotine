@@ -15,7 +15,8 @@ export const prefersCalm = () => matchMedia("(prefers-reduced-motion: reduce)").
 
 /* ── One channel for the whole page ─────────────────────────────────────────── */
 
-type Sent = { text: string; packet: Uint8Array }
+type Sent = { text: string; packet: Uint8Array; at?: string }
+const clock = () => new Date().toLocaleTimeString("en-GB")
 const Seal = createContext<{ channel: Channel | null; sent: Sent; send: (text: string) => Promise<void> } | null>(null)
 const FIRST: Sent = { text: DEFAULT_SEAL_TEXT, packet: placeholderPacket(DEFAULT_SEAL_TEXT) }
 
@@ -32,7 +33,7 @@ export function SealProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true
     // Without a secure connection a browser offers no encryption; the page then keeps its stand-in.
-    createChannel().then(async made => { const packet = await made.seal(DEFAULT_SEAL_TEXT); if (active) { setChannel(made); setSent({ text: DEFAULT_SEAL_TEXT, packet }) } }).catch(() => {})
+    createChannel().then(async made => { const packet = await made.seal(DEFAULT_SEAL_TEXT); if (active) { setChannel(made); setSent({ text: DEFAULT_SEAL_TEXT, packet, at: clock() }) } }).catch(() => {})
     return () => { active = false }
   }, [])
   const value = useMemo(() => ({
@@ -40,7 +41,7 @@ export function SealProvider({ children }: { children: ReactNode }) {
     send: async (text: string) => {
       const packet = channel ? await channel.seal(text) : placeholderPacket(text)
       // The same words stay the same packet, so bytes somebody is already changing are not swapped under them.
-      setSent(prior => prior.text === text ? prior : { text, packet })
+      setSent(prior => prior.text === text ? { ...prior, at: clock() } : { text, packet, at: clock() })
     },
   }), [channel, sent])
   return <Seal.Provider value={value}>{children}</Seal.Provider>

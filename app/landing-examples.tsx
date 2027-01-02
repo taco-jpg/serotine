@@ -1,12 +1,12 @@
 "use client"
 
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react"
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react"
 import { AppLogo } from "@/components/ui/app-logo"
-import { FIGURE } from "@/components/ui/figure"
+import { Pawn } from "@/components/ui/figure"
 import { FileTile } from "@/components/ui/file-tile"
 import { ArrowUp, CheckSmall, ChevronLeft, Lock, Mic, Phone, PhoneOff, PollSmall, Search, Ticks } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
-import { createAddress } from "./landing-seal"
+import { toHex } from "./landing-seal"
 import { useHydrated, useSeal } from "./landing-client"
 import styles from "./landing.module.css"
 
@@ -19,69 +19,88 @@ function fullest(count: number, least: number, most: number) {
   return best
 }
 
+/** How far a byte's pin can travel: a little up against its spring, or down. */
+const UP = 26, DOWN = 42, NONCE = 12, TAG = 16
+const travel = (from: number, to: number) => from === to ? 0 : to > from ? Math.max(7, (to - from) / 255 * DOWN) : Math.min(-7, (to - from) / 255 * UP)
+
 export function Tamper() {
   const { channel, sent } = useSeal()
   return <TamperBlock key={sent.packet.join()} text={sent.text} packet={sent.packet} open={channel?.open} />
 }
 
+/** The packet as a lock: a pin for every byte, and a light that gets through only where none has moved. */
 function TamperBlock({ text, packet, open }: { text: string; packet: Uint8Array; open?: (packet: Uint8Array) => Promise<string | null> }) {
   const [changed, setChanged] = useState<Record<number, number>>({})
   const [refused, setRefused] = useState(false)
-  const [active, setActive] = useState(0)
-  const grid = useRef<HTMLDivElement>(null)
-  const count = Object.keys(changed).length
-  const press = async (index: number) => {
-    const next = { ...changed }
-    if (index in next) delete next[index]; else next[index] = packet[index] ^ (1 + Math.floor(Math.random() * 255))
-    setChanged(next); setActive(index)
+  const [active, setActive] = useState(0), [held, setHeld] = useState<number | null>(null)
+  const grid = useRef<HTMLDivElement>(null), turn = useRef(0), drag = useRef<{ index: number; from: number; y: number; moved: boolean } | null>(null), latest = useRef(changed)
+  const count = Object.keys(changed).length, stopped = Math.min(packet.length, ...Object.keys(changed).map(Number))
+  const put = async (index: number, value: number) => {
+    const next = { ...latest.current }, mine = turn.current += 1
+    if (value === packet[index]) delete next[index]; else next[index] = value
+    latest.current = next; setChanged(next); setActive(index)
     // Not an animation of a failure: the changed bytes really are handed to the other side's key.
-    const arrived = packet.map((byte, at) => next[at] ?? byte)
-    setRefused(await open!(arrived) === null)
+    const answer = await open!(packet.map((byte, at) => next[at] ?? byte))
+    if (mine === turn.current) setRefused(answer === null)
   }
-  const move = (event: KeyboardEvent) => {
-    const columns = getComputedStyle(grid.current!).gridTemplateColumns.split(" ").length
-    const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: columns, ArrowUp: -columns }[event.key]
-    if (!step) return
+  const press = (index: number) => void put(index, index in changed ? packet[index] : packet[index] ^ (1 + Math.floor(Math.random() * 255)))
+  const key = (event: KeyboardEvent) => {
+    const to = { ArrowRight: active + 1, ArrowLeft: active - 1, Home: 0, End: packet.length - 1 }[event.key], step = { ArrowDown: 16, ArrowUp: -16 }[event.key]
+    if (to === undefined && !step) return
     event.preventDefault()
-    const next = Math.min(Math.max(active + step, 0), packet.length - 1)
+    if (step) return void put(active, Math.min(255, Math.max(0, (changed[active] ?? packet[active]) + step)))
+    const next = Math.min(Math.max(to!, 0), packet.length - 1)
     setActive(next); (grid.current!.children[next] as HTMLElement).focus()
   }
-  return <div className={styles.tamper} data-tamper data-refused={refused || undefined} style={{ "--wide-row": fullest(packet.length, 11, 14), "--narrow-row": fullest(packet.length, 7, 9) } as CSSProperties}>
-    <svg key={refused ? `no-${count}` : "yes"} viewBox="0 0 364 496" aria-hidden="true" className={styles.witness}><path d={FIGURE} /></svg>
+  const pull = (event: PointerEvent<HTMLButtonElement>) => {
+    const now = drag.current
+    if (!now) return
+    const moved = event.clientY - now.y
+    if (!now.moved && Math.abs(moved) < 4) return
+    now.moved = true
+    const original = packet[now.index], at = travel(original, now.from) + moved
+    // Close to where it was, the pin drops back into place.
+    void put(now.index, Math.abs(at) < 5 ? original : Math.round(Math.min(255, Math.max(0, original + at / (at > 0 ? DOWN : UP) * 255))))
+  }
+  const words = packet.length - NONCE - TAG
+  return <div className={styles.tamper} data-tamper data-refused={refused || undefined} style={{ "--wide-row": packet.length <= 80 ? packet.length : fullest(packet.length, 48, 74), "--middle-row": fullest(packet.length, 26, 36), "--narrow-row": fullest(packet.length, 14, 18) } as CSSProperties}>
     <div className={styles.shelf}>
       <p className={styles.arrival} data-fallen={refused || undefined} aria-hidden={refused || undefined} data-tamper-message>{text}</p>
       <p className={styles.refusal} role="status" data-shown={refused || undefined}>{refused && <><b>Mara never sees it.</b> {count === 1 ? "One byte was" : `${count} bytes were`} changed, so it won’t open. Press {count === 1 ? "it" : "them"} again to put {count === 1 ? "it" : "them"} back.</>}</p>
+      <div key={refused ? `no-${count}` : "yes"} className={styles.witness}><Pawn id="witness" /></div>
     </div>
-    <div ref={grid} role="group" aria-label="The bytes of your message" className={styles.bytes} onKeyDown={move}>
-      {Array.from(packet, (byte, index) => <button key={index} type="button" tabIndex={index === active ? 0 : -1} disabled={!open} aria-pressed={index in changed} aria-label={`Byte ${index + 1}`} onClick={() => void press(index)}>{(changed[index] ?? byte).toString(16).padStart(2, "0")}</button>)}
+    <div ref={grid} role="group" aria-label="The bytes of your message" className={styles.lock} data-held={held !== null || undefined} onKeyDown={key}>
+      {Array.from(packet, (byte, index) => {
+        const value = changed[index] ?? byte
+        return <button key={index} type="button" tabIndex={index === active ? 0 : -1} disabled={!open} aria-pressed={index in changed} aria-label={`Byte ${index + 1}`} className={styles.pin}
+          data-part={index < NONCE ? "nonce" : index < packet.length - TAG ? "words" : "seal"} data-lit={index < stopped || undefined} data-stops={index === stopped || undefined} data-held={held === index || undefined}
+          style={{ "--deep": byte / 255, "--off": travel(byte, value), "--at": index } as CSSProperties}
+          onPointerDown={event => { if (event.pointerType === "touch" || event.button) return; event.currentTarget.setPointerCapture(event.pointerId); drag.current = { index, from: value, y: event.clientY, moved: false }; setHeld(index) }}
+          onPointerMove={pull} onPointerUp={() => setHeld(null)} onPointerCancel={() => { drag.current = null; setHeld(null) }}
+          onClick={() => { const moved = drag.current?.moved; drag.current = null; if (!moved) press(index) }}>
+          <i className={styles.spring} /><i className={styles.driver} /><i className={styles.bitting} /><span>{value.toString(16).padStart(2, "0")}</span>
+        </button>
+      })}
     </div>
+    <ul className={styles.parts}>
+      <li data-part="nonce"><b>{NONCE} bytes</b> of chance, so the same words never look the same twice</li>
+      <li data-part="words"><b>{words} bytes</b> that are your words</li>
+      <li data-part="seal"><b>{TAG} bytes</b> that give it away if any of the others move</li>
+    </ul>
   </div>
 }
 
-/* ── A new address ──────────────────────────────────────────────────────────── */
+/* ── What the relay keeps ───────────────────────────────────────────────────── */
 
-export function AddressMaker() {
-  const hydrated = useHydrated()
-  const [made, setMade] = useState<{ address: string; rings: string[]; size: number } | null>(null)
-  const [failed, setFailed] = useState(false)
-  const make = async () => {
-    try {
-      const [address, { default: qr }] = await Promise.all([createAddress(), import("qrcode")])
-      const { data, size } = qr.create(address, { errorCorrectionLevel: "M" }).modules, rings: string[] = []
-      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (data[y * size + x]) {
-        const ring = Math.floor(Math.max(Math.abs(x - size / 2), Math.abs(y - size / 2)))
-        rings[ring] = `${rings[ring] ?? ""}M${x} ${y}h1v1h-1z`
-      }
-      setMade({ address, rings, size }); setFailed(false)
-    } catch { setFailed(true) }
-  }
-  return <div className={styles.maker}>
-    <button type="button" className={styles.press} disabled={!hydrated} aria-label={made ? "Make another address" : "Make an address"} data-made={made ? "" : undefined} onClick={() => void make()} data-address-maker>
-      {made ? <svg key={made.address} viewBox={`0 0 ${made.size} ${made.size}`} shapeRendering="crispEdges" aria-hidden="true">{made.rings.map((path, ring) => path && <path key={ring} d={path} style={{ "--ring": ring } as CSSProperties} />)}</svg>
-        : <svg viewBox="0 0 364 496" aria-hidden="true" className={styles.keyhole}><path d={FIGURE} /></svg>}
-    </button>
-    <p className={styles.address} role="status" data-address>{failed ? "This browser can’t make keys on this page." : made?.address ?? ""}</p>
-  </div>
+/** The same fields the relay's own table has, filled in for the message in the opening. */
+export function RelayRecord() {
+  const { channel, sent } = useSeal()
+  const [you, mara] = channel?.addresses ?? [], short = (address?: string) => address ? <><span>{address.slice(0, 8)}</span>…<span>{address.slice(-8)}</span></> : "…"
+  const rows: [string, ReactNode][] = [
+    ["From", short(you)], ["To", short(mara)], ["Arrived", sent.at ?? "…"], ["Size", `${sent.packet.length} bytes`],
+    ["Contents", <span key="sealed" className={styles.sealed}>{toHex(sent.packet)}</span>], ["Deleted", "within seven days"],
+  ]
+  return <dl className={styles.record} aria-label="What the relay would hold for your message" data-relay-record>{rows.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
 }
 
 /* ── The app, small enough to try ───────────────────────────────────────────── */

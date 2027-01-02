@@ -5,6 +5,8 @@ export const DEFAULT_SEAL_TEXT = "Surprise party, Saturday. Not a word to Dad."
 const NONCE = 12, TAG = 16
 
 export type Channel = {
+  /** The two public keys, written as the messenger writes an address. */
+  addresses: [string, string]
   /** What would travel: a nonce, the encrypted text and its seal. */
   seal(text: string): Promise<Uint8Array>
   /** What the other side reads, or null when anything was changed on the way. */
@@ -16,7 +18,9 @@ export async function createChannel(source: Crypto = globalThis.crypto): Promise
   const [you, mara] = await Promise.all([1, 2].map(() => subtle.generateKey(curve, false, ["deriveKey"]) as Promise<CryptoKeyPair>))
   const agree = (mine: CryptoKeyPair, theirs: CryptoKeyPair, use: KeyUsage) => subtle.deriveKey({ name: "ECDH", public: theirs.publicKey }, mine.privateKey, aes, false, [use])
   const [lock, unlock] = await Promise.all([agree(you, mara, "encrypt"), agree(mara, you, "decrypt")])
+  const addresses = await Promise.all([you, mara].map(pair => address(pair, subtle))) as [string, string]
   return {
+    addresses,
     async seal(text) {
       const iv = source.getRandomValues(new Uint8Array(NONCE))
       const body = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv }, lock, new TextEncoder().encode(text)))
@@ -30,10 +34,11 @@ export async function createChannel(source: Crypto = globalThis.crypto): Promise
   }
 }
 
+const address = async (pair: CryptoKeyPair, subtle: SubtleCrypto) => toHex(new Uint8Array(await subtle.exportKey("raw", pair.publicKey))).replaceAll(" ", "")
+
 /** A new address, made exactly as the messenger writes one: an uncompressed P-256 public key in hex. */
 export async function createAddress(source: Crypto = globalThis.crypto): Promise<string> {
-  const pair = await source.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveKey"]) as CryptoKeyPair
-  return toHex(new Uint8Array(await source.subtle.exportKey("raw", pair.publicKey))).replaceAll(" ", "")
+  return address(await source.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveKey"]) as CryptoKeyPair, source.subtle)
 }
 
 /** Stands in until the keys are ready, and for readers without JavaScript. As long as the real thing, and as unreadable. */

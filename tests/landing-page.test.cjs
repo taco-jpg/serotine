@@ -7,7 +7,7 @@ const ts = require("typescript")
 const root = path.resolve(__dirname, "..")
 const read = file => fs.readFileSync(path.join(root, file), "utf8")
 const css = read("app/landing.module.css")
-const code = Object.fromEntries(["page.tsx", "landing-client.tsx", "landing-stage.tsx", "landing-door.tsx", "landing-examples.tsx", "landing-light.ts", "landing-seal.ts"].map(name => [name, read(`app/${name}`)]))
+const code = Object.fromEntries(["page.tsx", "landing-client.tsx", "landing-stage.tsx", "landing-door.tsx", "landing-hinge.ts", "landing-examples.tsx", "landing-light.ts", "landing-seal.ts"].map(name => [name, read(`app/${name}`)]))
 const classes = Object.fromEntries([...css.matchAll(/\.([a-zA-Z_][\w-]*)/g)].map(m => [m[1], m[1]]))
 const compile = (text, name) => ts.transpileModule(text, { fileName: name, compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }, reportDiagnostics: true })
 
@@ -28,6 +28,7 @@ const modules = {
   "@astryxdesign/core/Button": { Button: ({ label, icon, isDisabled, isIconOnly, variant: _variant, ...props }) => React.createElement("button", { ...props, type: "button", disabled: isDisabled, "aria-label": isIconOnly ? label : undefined }, icon, isIconOnly ? null : label) },
   "react-dom": { flushSync: run => run() },
   "next-themes": { useTheme: () => ({ resolvedTheme: undefined, setTheme: () => {} }) },
+  "next/navigation": { useRouter: () => ({ push() {} }) },
   "next/link": { default: props => React.createElement("a", props) },
   "./landing.module.css": { default: classes },
   "@/components/theme-provider": { usePalette: () => ({ palette: { id: "default" }, selectPalette: () => true }) },
@@ -42,7 +43,7 @@ const modules = {
     Link: ({ hasUnderline: _hasUnderline, type: _type, ...props }) => React.createElement("a", props),
   },
 }
-const files = { "@/lib/peer-mode": "lib/peer-mode.ts", "./landing-client": "app/landing-client.tsx", "./landing-stage": "app/landing-stage.tsx", "./landing-door": "app/landing-door.tsx", "./landing-light": "app/landing-light.ts", "./landing-examples": "app/landing-examples.tsx", "./landing-seal": "app/landing-seal.ts", "@/lib/themes": "lib/themes.ts", "@/components/ui/figure": "components/ui/figure.tsx", "@/components/ui/file-tile": "components/ui/file-tile.tsx" }
+const files = { "@/lib/peer-mode": "lib/peer-mode.ts", "./landing-client": "app/landing-client.tsx", "./landing-stage": "app/landing-stage.tsx", "./landing-door": "app/landing-door.tsx", "./landing-hinge": "app/landing-hinge.ts", "@/lib/saved-identity": "lib/saved-identity.ts", "./landing-light": "app/landing-light.ts", "./landing-examples": "app/landing-examples.tsx", "./landing-seal": "app/landing-seal.ts", "@/lib/themes": "lib/themes.ts", "@/components/ui/figure": "components/ui/figure.tsx", "@/components/ui/file-tile": "components/ui/file-tile.tsx" }
 function load(name) {
   if (modules[name]) return modules[name]
   const file = files[name] || (name === "page" ? "app/page.tsx" : undefined)
@@ -113,6 +114,32 @@ test("unique targets, keyboard skip link and real non-prefetching app routes", (
   assert.deepEqual(links.filter(l => l.text === "Open app").map(l => l.props.href), ["/chat"])
   assert.deepEqual(links.filter(l => l.text === "Create your identity").map(l => l.props.href), ["/login", "/login"])
   assert.ok(find("nav").every(nav => nav.props["aria-label"]))
+  // The door's knob is a link as well, so it works without the door turning.
+  const [knob] = withAttribute("data-knob")
+  assert.equal(knob.tag, "a"); assert.equal(knob.props.href, "/login"); assert.equal(knob.props["aria-label"], "Go through the door to join")
+})
+
+test("somebody who already has an identity here is sent to their messages, and only they are", () => {
+  const ask = (saved, blocked) => {
+    const exports = {}
+    const localStorage = { getItem: key => { if (blocked) throw new Error("blocked"); return saved[key] ?? null } }
+    vm.runInNewContext(compile(read("lib/saved-identity.ts"), "saved-identity.ts").outputText, { exports, localStorage })
+    return exports.hasSavedIdentity()
+  }
+  assert.equal(ask({}), false)
+  assert.equal(ask({ serotine_identity_v2: "{}" }), true)
+  assert.equal(ask({ serotine_identity_public_enc: "04", serotine_identity_private_enc: "{}" }), true)
+  assert.equal(ask({ serotine_identity_public_enc: "04" }), false, "half an identity is repaired at /login")
+  assert.equal(ask({ serotine_identity_v2: "{}" }, true), false, "blocked storage is explained at /login")
+
+  // The same page again, as a browser with a saved identity shows it.
+  const { useSyncExternalStore } = hooks, { hasSavedIdentity } = modules["@/lib/saved-identity"], start = elements.length
+  hooks.useSyncExternalStore = (_subscribe, client) => client(); modules["@/lib/saved-identity"].hasSavedIdentity = () => true
+  try { visit(React.createElement(pageExports.default)) } finally { hooks.useSyncExternalStore = useSyncExternalStore; modules["@/lib/saved-identity"].hasSavedIdentity = hasSavedIdentity }
+  const links = elements.splice(start).filter(e => e.tag === "a")
+  assert.deepEqual(links.filter(l => l.text === "Open your messages").map(l => l.props.href), ["/chat", "/chat"])
+  assert.ok(!links.some(l => l.props.href === "/login"))
+  assert.equal(links.find(l => "data-knob" in l.props).props["aria-label"], "Go through the door to your messages")
 })
 
 test("the message in the opening is a labelled, bounded field and its shadow is never the text", () => {

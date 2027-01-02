@@ -113,6 +113,35 @@ async function main() {
     assert.equal(await page.getByRole("link", { name: "Open app", exact: true }).getAttribute("href"), "/chat")
     await context.close()
 
+    // The door. A new visitor goes through it to join, and somebody who has joined to their messages.
+    {
+      const { context, page } = await open({ viewport: { width: 1000, height: 800 } })
+      const door = page.locator('[data-stands="door"]'), at = path => page.waitForURL(address => address.pathname === path, { timeout: 20000 })
+      const angle = () => door.evaluate(node => Number(node.dataset.open ?? 0)), shut = () => page.waitForFunction(() => !Number(document.querySelector('[data-stands="door"]').dataset.open ?? 0))
+      const pull = async (from, far) => {
+        await door.scrollIntoViewIfNeeded()
+        const box = await from.boundingBox(), x = box.x + box.width / 2, y = box.y + box.height / 2
+        await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - far, y, { steps: 4 })
+        await page.waitForFunction(() => Number(document.querySelector('[data-stands="door"]').dataset.open) > .05)
+      }
+      const home = async () => { await page.goto(url, { waitUntil: "domcontentloaded" }); await page.locator("[data-seal-input]:read-write").waitFor() }
+      assert.deepEqual(await page.locator(".site-go").evaluateAll(links => links.map(link => link.getAttribute("href"))), ["/login", "/login"])
+      await pull(page.locator("[data-address-maker]"), 30); assert.ok(await angle() < .4); await page.mouse.up(); await shut()
+      assert.equal(await page.locator("[data-address]").count(), 0, "pulling the door by its pane does not press the keyhole")
+      assert.equal(new URL(page.url()).pathname, "/", "a door let go too soon falls shut")
+      await pull(page.locator("[data-knob]"), 130); await page.mouse.up(); await at("/login")
+      await page.getByRole("heading", { name: "Join Serotine", exact: true }).waitFor()
+      await page.waitForFunction(() => !document.querySelector("[data-door-light]"))
+      await page.getByRole("button", { name: "Create my identity", exact: true }).click(); await at("/chat")
+      await home()
+      const messages = page.getByRole("link", { name: "Open your messages", exact: true })
+      assert.equal(await messages.count(), 2); assert.equal(await page.locator('a[href="/login"]').count(), 0)
+      await messages.first().click(); await at("/chat")
+      await home(); await page.locator("[data-knob]").focus(); await page.keyboard.press("Enter"); await at("/chat")
+      await page.waitForFunction(() => !document.querySelector("[data-door-light]"))
+      await context.close()
+    }
+
     // Only the server-rendered edition has a page to show without JavaScript; the static one says what it needs.
     const rendered = (await (await fetch(url)).text()).includes("hero-title")
     if (rendered) {
@@ -127,6 +156,8 @@ async function main() {
     const still = () => calm.page.locator("[data-seal-output]").evaluate(node => node.style.transform)
     const first = await still(); await calm.page.waitForTimeout(500)
     assert.equal(first, await still(), "the light stands still when motion is reduced")
+    await calm.page.locator("[data-knob]").click(); await calm.page.waitForURL(address => address.pathname === "/login")
+    assert.equal(await calm.page.locator("[data-door-light]").count(), 0, "without motion the door is simply a link")
     await calm.context.close()
 
     // The same two scenes as a graphics card draws them. Here the processor has to, which the page would decline.
@@ -148,7 +179,7 @@ async function main() {
     await drawn.close()
 
     assert.deepEqual(errors, [])
-    console.log(`PASS landing: ${viewports.length * 2} viewports, light and shadow, changed bytes, the relay's record, the working app, palettes, an address, theme toggle, reduced motion, ${card ? "both drawn scenes" : "no WebGL here, so flat shadows only"}${rendered ? " and no-JavaScript render" : ""}`)
+    console.log(`PASS landing: ${viewports.length * 2} viewports, light and shadow, changed bytes, the relay's record, the working app, palettes, an address, the door, theme toggle, reduced motion, ${card ? "both drawn scenes" : "no WebGL here, so flat shadows only"}${rendered ? " and no-JavaScript render" : ""}`)
   } finally {
     await browser.close()
   }

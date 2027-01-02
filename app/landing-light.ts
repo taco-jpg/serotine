@@ -15,8 +15,8 @@ export type View = {
   /** Distance from the lamp to what it shines past. Longer throws longer shadows. */
   reach: number
   slabs: (Box & { radius: number })[]; people: Box[]
-  /** Only at night: the door, and the pane in it the light comes through. */
-  door?: Box & { pane: { left: number; bottom: number; size: number } }
+  /** Only at night: the door, how far it stands open, and the pane in it the light comes through. */
+  door?: Box & { open: number; pane: { left: number; bottom: number; size: number } }
 }
 export type Colors = Record<"wall" | "floor" | "figure" | "glow" | "shade", [number, number, number]>
 export type Stage = {
@@ -184,6 +184,24 @@ float pane(vec2 q, float blur) {
   vec2 out_ = (abs(uv - .5) - .5) * uPane.z;
   return sum / 16. * soft(out_.x, blur * .8) * soft(out_.y, blur * .8);
 }
+float turned(vec2 a, vec2 b) { return a.x * b.y - a.y * b.x; }
+/* What reaches a place on the floor: past the door, or through the pane in it, wherever the door stands.
+   Seen from above the lamp is uReach behind the doorway and the door turns around its left post. */
+float through(float dx, float z) {
+  float t = uReach / (uReach + z), blur = 7. * (1. - t) + .3;
+  vec2 q = vec2(uLight.x + dx * t, uLight.y * (1. - t));
+  if (uDoor.w <= 0.) return pane(q, blur);
+  vec2 leaf = uDoor.y * vec2(cos(uDoor.w), sin(uDoor.w)), ray = vec2(dx, z + uReach), from = vec2(uLight.x - uDoor.x, -uReach);
+  float met = -turned(from, leaf) / turned(ray, leaf), along = turned(from, ray) / turned(leaf, ray), high = uLight.y * (1. - met), stopped = 0., shines = 0.;
+  if (met > 0. && met < 1.03) {
+    float wide = 7. * max(1. - met, 0.) + .3;
+    /* Nothing gets past the hinges, and its foot ends softly where it meets the floor. */
+    stopped = soft((along - 1.) * uDoor.y, wide) * soft(high - uDoor.z, wide) * soft((met - 1.) * (z + uReach), 3.);
+    shines = pane(vec2(uDoor.x + along * uDoor.y, high), wide);
+  }
+  float open = soft(max(uDoor.x - q.x, q.x - uDoor.x - uDoor.y), blur) * soft(q.y - uDoor.z, blur);
+  return max(shines, open * (1. - stopped) * smoothstep(0., .06, uDoor.w));
+}
 void main() {
   vec2 at = vec2(gl_FragCoord.x, uSize.y * uScale - gl_FragCoord.y) / uScale;
   vec3 glow = toLight(uGlow), wall = toLight(uWall), floor_ = toLight(uFloor), c;
@@ -193,7 +211,7 @@ void main() {
   vec2 d = vec2(abs(at.x - mid) - uDoor.y * .5, up - uDoor.z);
   float gap = length(max(d, 0.)) + min(max(d.x, d.y), 0.);
   vec2 pool = vec2(mid + (mid - uLight.x) * .5, uBase + 110.);
-  float bounce = uPower / (1. + pow(length(at - pool) / (.3 * uSize.x), 2.));
+  float wideOpen = sin(min(uDoor.w, 1.57)), bounce = uPower * (1. + 1.5 * wideOpen) / (1. + pow(length(at - pool) / (.3 * uSize.x), 2.));
   if (at.y < uHorizon) {
     c = wall * (.42 + 1.1 * bounce + grain.z * .12 + grain.y * .5 * bounce);
     c += glow * uPower * (exp(-max(gap, 0.) / 2.2) * .34 + exp(-max(gap, 0.) / 26.) * .035) * (1. + grain.x * .8);
@@ -203,20 +221,18 @@ void main() {
     c = floor_ * (.34 + .55 * bounce + grain.z * .06);
     c *= 1. - .4 * exp(-(at.y - uHorizon) / 6.);
     float t = uReach / (uReach + max(z, 0.));
-    vec2 q = vec2(uLight.x + dx * t, uLight.y * (1. - t));
-    float blur = 7. * (1. - t) + .3, lit = pane(q, blur) * step(0., z);
-    float fade = pow(t, 1.5) * uPower;
+    float lit = through(dx, max(z, 0.)) * step(0., z), fade = pow(t, 1.5) * uPower;
     c += (toLight(uFigure) * .5 + glow * .5) * lit * fade * (1.02 + grain.z * .16);
     /* Under the door, and a little around where the pattern falls. */
     float sill = soft(abs(at.x - mid) - uDoor.y * .5 + 3., 5. + max(z, 0.) * .5);
-    c += glow * uPower * sill * step(0., z) * (exp(-z / 7.) * .8 + exp(-z / 60.) * .07);
+    c += glow * uPower * sill * (1. - wideOpen) * step(0., z) * (exp(-z / 7.) * .8 + exp(-z / 60.) * .07);
     for (int i = 0; i < 3; i++) if (uPeople[i].y > 0.) {
       vec2 under = vec2(at.x - uPeople[i].x - uPeople[i].y * .5, (at.y - uBase) * 3.2) / (uPeople[i].y * .5);
       c *= 1. - .6 * exp(-max(length(under) - .8, 0.) * 4.);
     }
   }
   for (int i = 0; i < 3; i++) if (uPeople[i].y > 0.) {
-    vec4 who = standing(at, uPeople[i], vec2(pool.x, -30.), vec3(.17, .19, .22), uPower * 1.15);
+    vec4 who = standing(at, uPeople[i], vec2(pool.x, -30.), vec3(.17, .19, .22) * (1. + wideOpen), uPower * (1.15 + wideOpen));
     c = mix(c, who.rgb, who.a);
   }
   finish(c);
@@ -291,7 +307,7 @@ export function createStage(canvas: HTMLCanvasElement, hour: "dusk" | "night"): 
       gl.uniform2f(at("uLight"), view.light.x, view.light.height); gl.uniform1f(at("uPower"), view.power); gl.uniform1f(at("uReach"), view.reach)
       for (let index = 0; index < 2; index++) { const slab = view.slabs[index]; gl.uniform4f(at(`uSlab[${index}]`), slab?.left ?? 0, slab?.width ?? 0, slab?.height ?? 0, slab?.radius ?? 0) }
       for (let index = 0; index < 3; index++) { const who = view.people[index]; gl.uniform3f(at(`uPeople[${index}]`), who?.left ?? 0, who?.width ?? 0, who?.height ?? 0) }
-      if (view.door) { gl.uniform4f(at("uDoor"), view.door.left, view.door.width, view.door.height, 0); gl.uniform3f(at("uPane"), view.door.pane.left, view.door.pane.bottom, view.door.pane.size) }
+      if (view.door) { gl.uniform4f(at("uDoor"), view.door.left, view.door.width, view.door.height, view.door.open); gl.uniform3f(at("uPane"), view.door.pane.left, view.door.pane.bottom, view.door.pane.size) }
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       return true
     },

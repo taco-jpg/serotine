@@ -20,8 +20,11 @@ async function compareAssetRouting({ root, artifacts, start, stop, getOrigin, si
   // The shim is only used by these two local processes; normal smoke uses index.js.
   fs.writeFileSync(shim, `import worker from './index.js';
 export { RelayRealtimeStore, CallSignalingHub } from './index.js';
-export default { async fetch(...args) {
-  const response = await worker.fetch(...args);
+export default { async fetch(request, ...rest) {
+  // The assets service answers a POST without reading it. Local workerd can then
+  // drop the connection, and wrangler exits, so read the body before passing it on.
+  if (request.body) request = new Request(request, { body: await request.arrayBuffer() });
+  const response = await worker.fetch(request, ...rest);
   const headers = new Headers(response.headers);
   headers.set('${marker}', '1');
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });

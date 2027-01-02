@@ -3,8 +3,9 @@ import { checkLocalIdentity, newPrivateSeed, type DeviceJwk } from "./pq-peer"
 import { PUBLIC_KEY_PATTERN } from "./protocol"
 import { createRequestProof, verifyRequestProof } from "./request-auth"
 import { flushNativeStorage } from "./native-persistence"
+import { IDENTITY_KEYS } from "./saved-identity"
 
-const IDENTITY_KEY = "serotine_identity_v2"
+const [IDENTITY_KEY] = IDENTITY_KEYS
 const ARCHIVED_IDENTITIES_KEY = "serotine_identity_archives_v1"
 export interface Identity { version: 2; publicKey: string; privateKey: DeviceJwk }
 export interface ArchivedIdentity extends Identity { retired?: boolean }
@@ -28,7 +29,7 @@ function mutateIdentity<T>(action: () => Promise<T>): Promise<T> {
   return result
 }
 function identitySnapshot() {
-  try { return [IDENTITY_KEY, "serotine_identity_public_enc", "serotine_identity_private_enc"].map(key => localStorage.getItem(key)) }
+  try { return IDENTITY_KEYS.map(key => localStorage.getItem(key)) }
   catch { throw new IdentityAccessError("Browser storage is blocked. Allow storage for this site, then check again.") }
 }
 function saveIdentity(identity: Identity, expected: (string | null)[]) {

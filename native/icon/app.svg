@@ -1,7 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- The wall, the floor and the shadow go on beyond the tile, for platforms that show more of it. -->
-  <path fill="#02546d" d="M-1024-1024H2048V577H-1024Z"/>
-  <path fill="#ffdcc4" d="M-1024 576H2048V2048H-1024Z"/>
-  <path fill="#02546d" d="M448 576H768L-73.143 2048H-1024Z"/>
-  <path fill="#ffb385" d="M768 576 700.811 418.557A182 182 0 1 0 515.189 418.557L448 576Z"/>
+  <defs>
+    <radialGradient id="wall" gradientUnits="userSpaceOnUse" cx="750" cy="251" r="880"><stop stop-color="#ffb257"/><stop offset=".42" stop-color="#ff8a3a"/><stop offset="1" stop-color="#ef6526"/></radialGradient>
+    <radialGradient id="floor" gradientUnits="userSpaceOnUse" cx="750" cy="700" r="900"><stop stop-color="#ffd69a"/><stop offset=".5" stop-color="#ffc178"/><stop offset="1" stop-color="#f5a455"/></radialGradient>
+    <linearGradient id="shadow" gradientUnits="userSpaceOnUse" x1="560" y1="700" x2="330" y2="1050"><stop stop-color="#012a38"/><stop offset=".5" stop-color="#023c4e"/><stop offset="1" stop-color="#02546d"/></linearGradient>
+    <linearGradient id="person" gradientUnits="userSpaceOnUse" x1="710" y1="85" x2="470" y2="700"><stop stop-color="#025068"/><stop offset=".5" stop-color="#023d50"/><stop offset="1" stop-color="#012a38"/></linearGradient>
+  </defs>
+  <!-- One light, high on the right. The wall, the floor and the shadow go on beyond the tile, for platforms that show more of it.
+       The shadow also starts a little way up, behind the person, so no light shows between them at small sizes. -->
+  <path fill="url(#wall)" d="M-1024-1024H2048V760H-1024Z"/>
+  <path fill="url(#floor)" d="M-1024 700H2048V2048H-1024Z"/>
+  <path fill="url(#shadow)" d="M384 664H736L758.4 700-77.4 2048H-986.4L361.6 700Z"/>
+  <path fill="url(#person)" d="M758.4 700 675.085 504.771A225.68 225.68 0 1 0 444.915 504.771L361.6 700Z"/>
 </svg>

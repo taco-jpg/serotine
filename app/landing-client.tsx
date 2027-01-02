@@ -2,16 +2,30 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react"
 import { flushSync } from "react-dom"
+import Link from "next/link"
 import { useTheme } from "next-themes"
 import { Button } from "@astryxdesign/core/Button"
 import { usePalette } from "@/components/theme-provider"
 import { PRESET_THEMES } from "@/lib/themes"
+import { hasSavedIdentity } from "@/lib/saved-identity"
 import { createChannel, DEFAULT_SEAL_TEXT, placeholderPacket, type Channel } from "./landing-seal"
 import styles from "./landing.module.css"
 
 const subscribe = () => () => {}
 export const useHydrated = () => useSyncExternalStore(subscribe, () => true, () => false)
 export const prefersCalm = () => matchMedia("(prefers-reduced-motion: reduce)").matches
+
+/* ── Where somebody goes from here ──────────────────────────────────────────── */
+
+const onSaved = (changed: () => void) => { addEventListener("storage", changed); return () => removeEventListener("storage", changed) }
+
+/** Straight to their messages if this browser already has an identity, otherwise to make one. */
+export const useWayIn = () => useSyncExternalStore(onSaved, () => hasSavedIdentity() ? "/chat" : "/login", () => "/login")
+
+export function CreateIdentity() {
+  const to = useWayIn()
+  return <Link prefetch={false} href={to} className="site-go">{to === "/chat" ? "Open your messages" : "Create your identity"}</Link>
+}
 
 /* ── One channel for the whole page ─────────────────────────────────────────── */
 

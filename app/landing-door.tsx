@@ -1,9 +1,12 @@
 "use client"
 
 import { useEffect, useRef, useState, type ReactNode } from "react"
+import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { FIGURE } from "@/components/ui/figure"
 import { createAddress } from "./landing-seal"
-import { prefersCalm, useHydrated } from "./landing-client"
+import { prefersCalm, useHydrated, useWayIn } from "./landing-client"
+import { hang } from "./landing-hinge"
 import styles from "./landing.module.css"
 
 type Code = { size: number; dark: (x: number, y: number) => boolean }
@@ -29,6 +32,21 @@ function cut(canvas: HTMLCanvasElement, code: Code | null, progress: number, col
     const left = Math.round((x + MARGIN) * cell), top = Math.round((y + MARGIN) * cell)
     brush.clearRect(left, top, Math.round((x + MARGIN + 1) * cell) - left, Math.round((y + MARGIN + 1) * cell) - top)
   }
+}
+
+/** It opens by its knob or by pulling it anywhere, and leads to the same place as the link beside it. */
+function Door({ children }: { children: ReactNode }) {
+  const router = useRouter(), to = useWayIn(), door = useRef<HTMLDivElement>(null), knob = useRef<HTMLAnchorElement>(null)
+  useEffect(() => hang(door.current!, knob.current!, () => router.push(to)), [router, to])
+  return <div ref={door} data-stands="door" className={styles.door}>
+    <span className={styles.doorway} aria-hidden="true" />
+    <div className={styles.leaf}>
+      {children}
+      <span className={styles.panel} aria-hidden="true" />
+      <Link ref={knob} prefetch={false} href={to} draggable={false} className={styles.knob} data-knob aria-label={to === "/chat" ? "Go through the door to your messages" : "Go through the door to join"} />
+      <span className={styles.edge} aria-hidden="true" />
+    </div>
+  </div>
 }
 
 export function AddressMaker({ words, children }: { words: ReactNode; children: ReactNode }) {
@@ -68,12 +86,11 @@ export function AddressMaker({ words, children }: { words: ReactNode; children: 
       </p>
     </div>
     <div className={styles.ground}>
-      <div data-stands="door" className={styles.door}>
+      <Door>
         <button type="button" className={styles.pane} disabled={!hydrated} aria-label={address ? "Make another address" : "Make an address"} onClick={() => void make()} data-address-maker data-made={address ? "" : undefined}>
           <canvas ref={pane} data-pane width={512} height={512} aria-hidden="true" />
         </button>
-        <span className={styles.panel} aria-hidden="true" /><span className={styles.knob} aria-hidden="true" />
-      </div>
+      </Door>
       {children}
     </div>
   </>

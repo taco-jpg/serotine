@@ -63,7 +63,7 @@ function harness(getUserMedia, options = {}) {
   function view() { cursor = 0; tree = AttachmentComposer({ composerRef, owner: options.owner, scopeKey: options.scopeKey, disabled: options.disabled, maxFileBytes: options.maxFileBytes, onStage: options.onStage, onPublish: options.onPublish, onDiscard: options.onDiscard, onSend: options.onSend || (async (...args) => sends.push(args)) }); while (pendingEffects.length) pendingEffects.shift()(); return tree }
   function walk(node, fn) { if (!node) return; if (Array.isArray(node)) return node.forEach(child => walk(child, fn)); if (typeof node === 'object') { fn(node); walk(node.props?.children, fn) } }
   function label(node) { if (Array.isArray(node)) return node.map(label).join(''); if (typeof node === 'string' || typeof node === 'number') return String(node); return node?.props ? label(node.props.children) : '' }
-  function click(name) { view(); let found; walk(tree, node => { if (node.type === 'button' && (node.props['aria-label'] || label(node)) === name) found = node }); assert.ok(found, 'button: ' + name); assert.ok(!found.props.disabled); found.props.onClick() }
+  function click(name, event) { view(); let found; walk(tree, node => { if (node.type === 'button' && (node.props['aria-label'] || label(node)) === name) found = node }); assert.ok(found, 'button: ' + name); assert.ok(!found.props.disabled); found.props.onClick(event) }
   function select(files) { view(); let found; walk(tree, node => { if (node.type === 'input' && node.props.type === 'file') found = node }); assert.ok(found); assert.ok(!found.props.disabled); found.props.onChange({ target: { files, value: 'files' } }) }
   return { view, click, select, wait(ms) { later += ms }, instances, stops, sends, intervals,
     submit(caption = { content: '' }, onFirstSent = () => {}) { view(); return composerRef.current.sendAll(caption, onFirstSent) },
@@ -83,6 +83,33 @@ test('late microphone permission after cancel closes every track and never start
   assert.equal(stopped, 1)
   assert.equal(h.instances.length, 0)
   assert.doesNotMatch(h.text(), /Recording/)
+  h.unmount()
+})
+
+test('a repeated pointer click after Record cannot accidentally cancel the recording', async () => {
+  let stopped = 0
+  const h = harness(async () => ({ getTracks: () => [{ stop() { stopped++ } }] }))
+  h.click('Record voice message', { clientX: 50, clientY: 100, detail: 1 })
+  await tick(); h.view()
+  h.click('Cancel', { clientX: 52, clientY: 101, detail: 2 })
+  assert.equal(h.instances[0].state, 'recording', 'the second click must not discard the recording')
+  assert.equal(stopped, 0)
+  h.click('Cancel', { clientX: 120, clientY: 100, detail: 1 })
+  assert.equal(h.instances[0].state, 'inactive', 'a deliberate distinct click can still cancel')
+  h.stops.shift()()
+  h.unmount()
+})
+
+test('the external Record control also protects its replacement from the same click', async () => {
+  const h = harness(async () => ({ getTracks: () => [{ stop() {} }] }))
+  h.handle.record({ clientX: 20, clientY: 80, detail: 1 })
+  await tick(); h.view()
+  h.click('Cancel', { clientX: 20, clientY: 80, detail: 2 })
+  assert.equal(h.instances[0].state, 'recording')
+  h.wait(501)
+  h.click('Cancel', { clientX: 20, clientY: 80, detail: 1 })
+  assert.equal(h.instances[0].state, 'inactive')
+  h.stops.shift()()
   h.unmount()
 })
 

@@ -28,3 +28,14 @@ export function ignoreDoubleClick(from: { clientX: number; clientY: number }, mi
   window.addEventListener("click", stop, true)
   setTimeout(() => window.removeEventListener("click", stop, true), milliseconds)
 }
+
+/** Remember a real pointer activation before a control changes position. Keyboard activation is not a pointer repeat. */
+export type PointerPress = { clientX: number; clientY: number; at: number }
+export function rememberPointerPress(event?: { clientX: number; clientY: number; detail: number }): PointerPress | null {
+  return event?.detail ? { clientX: event.clientX, clientY: event.clientY, at: Date.now() } : null
+}
+
+/** A fast repeated pointer in the same place can hit a different control after a layout change. */
+export function isRepeatedPointerPress(from: PointerPress | null, event: { clientX: number; clientY: number }, milliseconds = 500): boolean {
+  return from !== null && Date.now() - from.at < milliseconds && Math.hypot(event.clientX - from.clientX, event.clientY - from.clientY) <= 12
+}

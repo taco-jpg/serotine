@@ -8,7 +8,7 @@ import { Check, FolderPlus, Loader2, Mic, Paperclip, Play, RotateCw, Settings2, 
 import { AudioPlayer } from "./audio-player"
 import { MAX_FILE_BYTES, attachmentFileLimit, attachmentPreviewKind, formatFileSize, safeFilename, validateAttachmentFile, type AttachmentCaption, type AttachmentKind, type AttachmentProgress, type PreparedAttachment } from "@/lib/attachments"
 import { bindFileInputEvents } from "./file-input-events"
-import { ignoreDoubleClick } from "@/lib/focus"
+import { ignoreDoubleClick, isRepeatedPointerPress, rememberPointerPress, type PointerPress } from "@/lib/focus"
 import { compactAttachment } from "@/lib/compact-attachment"
 import { AutoCompactFilesSetting, useAutoCompactFiles } from "./use-auto-compact-files"
 import { closeFromBackdrop } from "./attachment-view"
@@ -43,7 +43,7 @@ const unsent = new Map<string, Pick<PendingFile, "file" | "kind" | "originalByte
 export type AttachmentComposerState = { count: number; unavailable: boolean }
 export type AttachmentComposerHandle = {
   getState: () => AttachmentComposerState
-  record: () => void
+  record: (event?: React.MouseEvent) => void
   sendAll: (caption: AttachmentCaption, onFirstSent: () => void) => Promise<void>
 }
 
@@ -112,6 +112,7 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
   const stream = useRef<MediaStream | null>(null)
   const discardRecording = useRef(false)
   const recordingSince = useRef(0)
+  const recordingStartPress = useRef<PointerPress | null>(null)
   const stopButton = useRef<HTMLButtonElement>(null)
   const requestId = useRef(0)
   const [queue, setQueue] = useState<PendingFile[]>([])
@@ -321,13 +322,14 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
     if (disabled || busy || preparing || recording || requesting) setDragging(false)
   }, [disabled, busy, preparing, recording, requesting])
 
-  async function startRecording() {
+  async function startRecording(event?: React.MouseEvent) {
     if (getState().unavailable || queueRef.current.length) return
     if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setError("Voice recording is not available in this browser. You can attach an audio file instead.")
       return
     }
     const attempt = ++requestId.current
+    recordingStartPress.current = rememberPointerPress(event)
     setError("")
     requestingRef.current = true
     setRequesting(true)
@@ -396,7 +398,11 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
     ignoreDoubleClick(event, DOUBLE_CLICK_MS)
   }
 
-  function cancelRecording() {
+  function cancelRecording(event?: React.MouseEvent) {
+    // A second press on the start button may now be over Cancel. Do not discard
+    // a recording unless the user presses a distinct target or waits.
+    if (event?.detail && isRepeatedPointerPress(recordingStartPress.current, event, DOUBLE_CLICK_MS)) return
+    recordingStartPress.current = null
     requestId.current++
     discardRecording.current = true
     if (recorder.current?.state === "recording") recorder.current.stop()
@@ -467,7 +473,7 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
   // The button that starts a recording can sit outside this component.
   const record = useRef(startRecording)
   record.current = startRecording
-  useImperativeHandle(composerRef, () => ({ getState, sendAll, record: () => { void record.current() } }), [getState, sendAll])
+  useImperativeHandle(composerRef, () => ({ getState, sendAll, record: event => { void record.current(event) } }), [getState, sendAll])
 
   async function saveToBank(file: File) {
     if (!owner || savingToBank) return
@@ -525,7 +531,7 @@ export function AttachmentComposer({ owner = "", scopeKey = "", disabled = false
       <button type="button" className="tool" aria-label="Attach files" disabled={unavailable} onClick={() => input.current?.click()}><Paperclip aria-hidden="true" /><span>Attach files</span></button>
       {onSelectGif && <GifPicker disabled={unavailable} onSelectGif={onSelectGif} />}
       {owner && <FileBankPicker owner={owner} disabled={unavailable} onSelectFile={async file => { if (!await chooseFiles([file])) throw new Error("Unable to queue this file. Send or remove a queued file, then try again.") }} />}
-      {voiceTool && <button type="button" className="tool" aria-label="Record voice message" disabled={unavailable || queue.length > 0} onClick={() => void startRecording()}><Mic aria-hidden="true" /><span>Voice message</span></button>}
+      {voiceTool && <button type="button" className="tool" aria-label="Record voice message" disabled={unavailable || queue.length > 0} onClick={event => void startRecording(event)}><Mic aria-hidden="true" /><span>Voice message</span></button>}
       {extraActions}
       <button type="button" className="tool" data-keep-open="" aria-label="Attachment settings" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(value => !value)}><Settings2 aria-hidden="true" /><span>Attachment settings</span></button>
       <div className={settingsOpen && toolbarVisible ? "tool-settings" : "hidden"}>

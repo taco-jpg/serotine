@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react"
 import { loadIdentity, type Identity } from "@/lib/identity"
+import { IDENTITY_KEYS } from "@/lib/saved-identity"
 import { needsMigration } from "@/lib/v5/vault"
 import { V5Upgrade } from "./v5-upgrade"
 import { MessagingEngine } from "@/lib/messaging"
@@ -86,7 +87,7 @@ export function MessagingProvider({ children }: { children: ReactNode }) {
     const changing = () => { stop(); setReady(false) }
     const changed = () => { void start() }
     const storageChanged = (event: StorageEvent) => {
-      if (event.key !== null && !["serotine_identity_v2", "serotine_identity_public_enc", "serotine_identity_private_enc"].includes(event.key)
+      if (event.key !== null && !IDENTITY_KEYS.includes(event.key)
         && !(event.key.startsWith("serotine_v5_required:") && event.newValue === "5:linked")) return
       stop(); setReady(false); setEngine(null)
       void start()

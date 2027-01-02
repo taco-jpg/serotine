@@ -28,7 +28,7 @@ function useLight(scene: RefObject<HTMLElement | null>, hour: "dusk" | "night") 
     if (!root) return
     const one = <T extends Element>(name: string) => root.querySelector<T>(`[data-${name}]`)
     const canvas = one<HTMLCanvasElement>("light")!, floor = one<HTMLElement>("floor")!, words = one<HTMLElement>("words")!
-    const cable = one<SVGPathElement>("cable"), bulb = one<SVGGElement>("bulb"), pane = one<HTMLCanvasElement>("pane")
+    const cable = one<SVGPathElement>("cable"), bulb = one<SVGGElement>("bulb"), pane = one<HTMLCanvasElement>("pane"), hole = pane?.parentElement
     const calm = prefersCalm(), night = hour === "night"
     const light = { x: root.clientWidth * .7, y: root.clientHeight * .24 }, goal = { ...light }, speed = { x: 0, y: 0 }
     let stage: Stage | null = createStage(canvas, hour), held = 0, frame = 0, visible = false, running = false, last = "", lit = 0, before = 0
@@ -46,7 +46,9 @@ function useLight(scene: RefObject<HTMLElement | null>, hour: "dusk" | "night") 
       const place = (thing: Element): Box => { const box = thing.getBoundingClientRect(); return { left: box.left - frameBox.left, width: box.width, height: base - (box.top - frameBox.top) } }
       const things = [...root.querySelectorAll<HTMLElement>("[data-stands]")].map(thing => ({ thing, name: thing.dataset.stands!, box: place(thing) }))
       const find = (name: string) => things.find(item => item.name === name)
-      const people = things.filter(item => item.thing.dataset.person !== undefined), door = find("door"), paneBox = pane && place(pane)
+      const people = things.filter(item => item.thing.dataset.person !== undefined), door = find("door")
+      // Where the pane is while the door is shut. The renderer turns it with the door.
+      const paneBox = door && hole ? { left: door.box.left + hole.offsetLeft, width: hole.offsetWidth, height: door.box.height - hole.offsetTop } : null, ajar = Number(door?.thing.dataset.open ?? 0)
       const tallest = night ? paneBox?.height ?? 300 : Math.max(...things.map(item => item.box.height), 60)
 
       if (!calm && now > held) {
@@ -96,7 +98,7 @@ function useLight(scene: RefObject<HTMLElement | null>, hour: "dusk" | "night") 
         })
         if (pane && pane.dataset.drawn !== written[0]) { written[0] = pane.dataset.drawn ?? ""; stage.sheet(0, pane) }
         const kept = stage.draw({ width, height, horizon, base, light: lamp, power, reach, slabs, people: people.map(item => item.box),
-          door: door && paneBox ? { ...door.box, pane: { left: paneBox.left, bottom: paneBox.height - paneBox.width, size: paneBox.width } } : undefined }, since)
+          door: door && paneBox ? { ...door.box, open: ajar, pane: { left: paneBox.left, bottom: paneBox.height - paneBox.width, size: paneBox.width } } : undefined }, since)
         if (!kept) without()
       } else for (const shadow of floor.querySelectorAll<HTMLElement>("[data-shadow]")) {
         const item = shadow.dataset.shadow === "pane" ? paneBox && { box: paneBox } : find(shadow.dataset.shadow!)
@@ -126,6 +128,7 @@ function useLight(scene: RefObject<HTMLElement | null>, hour: "dusk" | "night") 
     for (const thing of root.querySelectorAll("[data-stands]")) resize.observe(thing)
     change.observe(root, { childList: true, subtree: true, characterData: true })
     if (pane) change.observe(pane, { attributeFilter: ["data-drawn"] })
+    const door = one<HTMLElement>("stands"); if (night && door) change.observe(door, { attributeFilter: ["data-open"] })
     palette.observe(document.documentElement, { attributeFilter: ["class", "style", "data-palette"] })
     void document.fonts?.ready.then(wake)
     root.addEventListener("pointermove", point); root.addEventListener("pointerdown", point); canvas.addEventListener("webglcontextlost", lost)
@@ -266,6 +269,7 @@ export function Ending({ children, footer }: { children: ReactNode; footer: Reac
     </AddressMaker>
     <div data-floor className={styles.floor}>
       <canvas data-shadow="pane" data-pane-copy width={512} height={512} className={styles.paneLight} aria-hidden="true" />
+      <div data-shadow="door" className={styles.doorLight} aria-hidden="true" />
       {footer}
     </div>
   </section>

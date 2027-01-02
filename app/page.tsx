@@ -3,7 +3,7 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { AppLogo } from "@/components/ui/app-logo"
 import { Heading, LandingTheme, Link as TextLink, Text } from "./landing-astryx"
-import { PalettePicker, SealProvider, ThemeToggle } from "./landing-client"
+import { CreateIdentity, PalettePicker, SealProvider, ThemeToggle } from "./landing-client"
 import { RelayRecord, Tamper, TryIt } from "./landing-examples"
 import { Ending, Opening } from "./landing-stage"
 import styles from "./landing.module.css"
@@ -20,10 +20,6 @@ const limits = [
   PEER_ONLY ? ["Both devices must be online.", "Your contact may see your network address. Direct connections can fail on restrictive networks."] : ["The relay sees metadata.", "It sees routing addresses and timing, and holds sealed payloads for up to seven days."],
   ["Deleting is local.", "Deleting a message does not erase a recipient’s copy."],
 ]
-
-function CreateIdentity() {
-  return <Link prefetch={false} href="/login" className="site-go">Create your identity</Link>
-}
 
 function Bar() {
   return <header className={`site-bar ${styles.header}`}>

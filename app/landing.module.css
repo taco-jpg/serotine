@@ -215,19 +215,33 @@
 .ending .figure { width: calc(clamp(60px, 6.4vw, 96px) * var(--size)); }
 .ending .figure + .figure { margin-left: clamp(-28px, -2vw, -10px); }
 .ending .floor { display: flex; align-items: flex-end; min-height: clamp(20rem, 37svh, 30rem); }
-.door { position: relative; flex: none; width: clamp(14rem, min(23vw, 34svh), 23rem); aspect-ratio: 30 / 49; border-radius: 3px 3px 0 0; background: linear-gradient(100deg, color-mix(in oklab, var(--wall) 90%, var(--figure)), color-mix(in oklab, var(--wall) 97%, var(--figure)) 40%, color-mix(in oklab, var(--wall) 86%, var(--shade))); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--figure) 20%, transparent), inset 0 -40px 60px -30px color-mix(in oklab, var(--figure) 22%, transparent), 0 0 3px 1px color-mix(in oklab, var(--glow) 70%, transparent), 0 0 44px 2px color-mix(in oklab, var(--figure) 22%, transparent); pointer-events: auto; }
-.scene[data-drawn] .door { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--figure) 16%, transparent), inset 0 -50px 70px -34px color-mix(in oklab, var(--figure) 24%, transparent); }
+/* The frame stays where it is. The leaf turns around its left post, seen from as high up as the floor is drawn. */
+.door { position: relative; flex: none; width: clamp(14rem, min(23vw, 34svh), 23rem); aspect-ratio: 30 / 49; border-radius: 3px 3px 0 0; box-shadow: 0 0 3px 1px color-mix(in oklab, var(--glow) 70%, transparent), 0 0 44px 2px color-mix(in oklab, var(--figure) 22%, transparent); perspective: 1100px; perspective-origin: 50% calc(100% - 32rem); pointer-events: auto; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.scene[data-drawn] .door { box-shadow: none; }
+.leaf { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(100deg, color-mix(in oklab, var(--wall) 90%, var(--figure)), color-mix(in oklab, var(--wall) 97%, var(--figure)) 40%, color-mix(in oklab, var(--wall) 86%, var(--shade))); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--figure) 18%, transparent), inset 0 -46px 66px -32px color-mix(in oklab, var(--figure) 23%, transparent); transform: rotateY(calc(var(--open, 0) * -1rad)); transform-origin: 0 50%; transform-style: preserve-3d; }
+/* Turned away from the light, its face goes dark; its edge catches some. */
+.leaf::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(90deg, color-mix(in oklab, var(--shade) 40%, transparent), var(--shade)); opacity: calc(var(--open, 0) * .42); pointer-events: none; }
+.edge { position: absolute; inset: 0 auto 0 100%; width: 11px; background: linear-gradient(90deg, color-mix(in oklab, var(--wall) 80%, var(--figure)), color-mix(in oklab, var(--figure) 74%, var(--glow))); transform: rotateY(90deg); transform-origin: 0 50%; backface-visibility: hidden; pointer-events: none; }
+.doorway { position: absolute; inset: 1px 1px -1px; border-radius: 2px 2px 0 0; background: radial-gradient(120% 90% at 50% 62%, var(--glow) 46%, color-mix(in oklab, var(--glow) 72%, var(--figure))); box-shadow: 0 0 60px color-mix(in oklab, var(--figure) 70%, transparent); opacity: min(1, var(--open, 0) * 24); }
+.door[data-held], .door[data-held] * { cursor: grabbing !important; }
 /* Two sunk panels. Light from below catches their lower lips. */
 .landing .pane, .panel { position: absolute; inset-inline: 13%; border-radius: 2px; background: linear-gradient(color-mix(in oklab, var(--shade) 50%, var(--wall)), color-mix(in oklab, var(--wall) 92%, var(--figure))); box-shadow: inset 0 2px 5px var(--shade), inset 0 0 0 1px color-mix(in oklab, var(--shade) 80%, transparent), 0 1px 0 color-mix(in oklab, var(--figure) 34%, transparent), 0 0 0 5px color-mix(in oklab, var(--wall) 92%, var(--figure)), 0 0 0 6px color-mix(in oklab, var(--figure) 12%, transparent), 0 6px 0 color-mix(in oklab, var(--figure) 26%, transparent); }
-.landing .pane { top: 8%; display: block; width: 74%; min-width: 0; height: auto; min-height: 0; aspect-ratio: 1; padding: 0; cursor: pointer; transition: transform 200ms var(--motion-ease); }
+.landing .pane { z-index: 1; top: 8%; display: block; width: 74%; min-width: 0; height: auto; min-height: 0; aspect-ratio: 1; padding: 0; cursor: pointer; transition: transform 200ms var(--motion-ease); }
 .pane canvas { display: block; width: 100%; height: 100%; color: var(--glow); filter: drop-shadow(0 0 14px color-mix(in oklab, var(--figure) 62%, transparent)); transition: filter 300ms; }
 @media (hover: hover) { .pane:not(:disabled):hover canvas { filter: drop-shadow(0 0 26px color-mix(in oklab, var(--figure) 96%, transparent)); } }
 .pane[data-made] { box-shadow: 0 0 0 5px color-mix(in oklab, var(--wall) 92%, var(--figure)), 0 0 46px 6px color-mix(in oklab, var(--figure) 48%, transparent); }
 .landing .pane[data-made] canvas { filter: none; }
 .landing .pane:focus-visible { outline-color: var(--glow); outline-offset: 8px; }
 .panel { top: 62%; bottom: 8%; }
-.knob { position: absolute; top: 54.6%; right: 3.6%; width: 15px; height: 15px; border-radius: 50%; background: radial-gradient(circle at 40% 76%, var(--figure), var(--figure-edge) 34%, color-mix(in oklab, var(--figure-edge) 30%, var(--shade)) 82%); box-shadow: 0 -3px 5px var(--shade), 0 0 0 1px color-mix(in oklab, var(--shade) 70%, transparent); }
+/* The knob is small; what answers to a finger around it is not. */
+.landing .knob { position: absolute; z-index: 1; top: calc(54.6% - 14px); right: calc(3.6% - 15px); width: 44px; height: 44px; min-width: 0; min-height: 0; border-radius: 50%; cursor: pointer; }
+.knob::before { content: ""; position: absolute; inset: 14px; width: 15px; height: 15px; border-radius: 50%; background: radial-gradient(circle at 40% 76%, var(--figure), var(--figure-edge) 34%, color-mix(in oklab, var(--figure-edge) 30%, var(--shade)) 82%); box-shadow: 0 -3px 5px var(--shade), 0 0 0 1px color-mix(in oklab, var(--shade) 70%, transparent); transition: transform 260ms var(--spring), filter 200ms; }
+@media (hover: hover) { .knob:hover::before { filter: brightness(1.16); transform: scale(1.14); } }
+.landing .knob:active::before { transform: scale(.94); }
+.landing .knob:focus-visible { outline-color: var(--glow); outline-offset: -8px; border-radius: 50%; }
 .paneLight { color: color-mix(in oklab, var(--figure) 66%, transparent); filter: blur(1px); -webkit-mask: linear-gradient(transparent -60%, black); mask: linear-gradient(transparent -60%, black); }
+.landing .paneLight { opacity: calc(1 - var(--open, 0) * 2.4); }
+.doorLight { background: linear-gradient(color-mix(in oklab, var(--figure) 40%, transparent), color-mix(in oklab, var(--glow) 74%, transparent)); opacity: min(.8, var(--open, 0) * 2); clip-path: inset(0 0 0 calc(100% * cos(var(--open, 0) * 1rad))); filter: blur(2px); }
 .address { min-height: 9.5rem; margin-top: clamp(1.5rem, 3vw, 2.5rem) !important; color: color-mix(in oklab, var(--wall-ink) 82%, var(--wall)); font-size: .9375rem; }
 .groups { display: grid; grid-template-columns: repeat(8, 2.7em); gap: 5px 0; width: fit-content; font-variant: tabular-nums no-common-ligatures; font-weight: 480; line-height: 1.35; }
 .groups > span { animation: written 300ms both; }
@@ -244,6 +258,8 @@
 /* ── Narrower, touch, calm ─────────────────────────────────────────────────── */
 
 @media (pointer: coarse) { .header .themeToggle { width: 44px; height: 44px; } .header :global(.site-link) { height: 44px; } .header :global(.site-link)::after { bottom: 9px; } }
+/* Beside the door there is room for the small print, but only in a narrow column: the light needs the rest. */
+@media (max-width: 85rem) { .footer { align-items: flex-start; align-content: flex-end; flex-direction: column; flex-wrap: nowrap; } .footer p { max-width: 17rem; } }
 @media (max-width: 60rem) {
   .lock { grid-template-columns: repeat(var(--middle-row), minmax(0, 1fr)); }
   .lock { --row: 8.75rem; }
@@ -252,6 +268,8 @@
   .ending .ground { grid-area: 2 / 1; padding-top: 2.5rem; }
   .ending .floor { grid-row: 3; min-height: clamp(25rem, 42svh, 34rem); }
   .address { min-height: 0; }
+  .footer { align-items: center; flex-direction: row; }
+  .footer p { max-width: 25rem; }
 }
 @media (max-width: 767px) {
   .nav { display: none !important; }

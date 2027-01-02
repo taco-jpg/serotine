@@ -10,10 +10,18 @@ on:
       - 'lib/v5/**'
       - 'lib/crypto.ts'
       - 'lib/full-backup.ts'
+      - 'lib/messaging.ts'
+      - 'components/identity-security.tsx'
       - 'components/v5-*.tsx'
       - 'client-core/src/v5.rs'
+      - 'client-core/src/recovery.rs'
+      - 'crates/serotine-worker/src/lib.rs'
+      - 'crates/serotine-server/src/main.rs'
       - 'crates/serotine-core/src/v5*'
       - 'crates/serotine-core/src/v5/**'
+      - 'crates/serotine-core/src/relay.rs'
+      - 'crates/serotine-core/src/calls.rs'
+      - 'crates/serotine-core/src/rooms.rs'
       - 'tests/v5-release.test.cjs'
       - '.github/workflows/v5-migration.yml'
   workflow_dispatch:
@@ -50,10 +58,11 @@ jobs:
       - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
       - run: npx playwright install --with-deps chromium
       - run: cargo test --manifest-path client-core/Cargo.toml --features v5-preview --locked
-      - run: node --test tests/v5-release.test.cjs tests/v5-preview.test.cjs tests/full-backup.test.cjs tests/group-admission.test.cjs
+      - run: node --test tests/v5-release.test.cjs tests/v5-preview.test.cjs tests/full-backup.test.cjs tests/group-admission.test.cjs tests/messaging-security.test.cjs
       # Each command creates new synthetic observers and local storage. Nothing
       # from these builds may become an upload or a deployment artifact.
       - run: npm run test:v5-preview -- --migration --relay-only
+      - run: npm run test:v5-preview -- --migration --canary --calls
       - run: npm run test:v5-preview -- --migration --worker --relay-only
       - run: npm run test:v5-preview -- --migration --worker --canary
       - run: npm run deploy:check

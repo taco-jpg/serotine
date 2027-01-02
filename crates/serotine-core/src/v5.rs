@@ -337,6 +337,20 @@ pub async fn handle(
         _ => Err(invalid()),
     }
 }
+// Call signalling has a separate signed transport ID. Its v5 packet carries
+// an independent ID, so check both owners and the live roster without binding
+// that ID to the transport sequence. Leave ordinary v4 calls off the D1 path.
+pub(crate) async fn check_call_signal(ctx: &Context<'_>, signal: &Value) -> Result<()> {
+    let sender = s(signal, "sender");
+    let recipient = s(signal, "recipient");
+    if !migration::selected(ctx.config, sender)? && !migration::selected(ctx.config, recipient)? {
+        return Ok(());
+    }
+    let data = json!({"recipientPubKey":recipient,"encryptedData":signal["encryptedData"]});
+    check_packet(ctx, sender, &data).await?;
+    Ok(())
+}
+
 pub async fn check_packet(ctx: &Context<'_>, sender: &str, data: &Value) -> Result<bool> {
     let recipient = s(data, "recipientPubKey");
     let parsed = serde_json::from_str::<Value>(s(data, "encryptedData")).ok();

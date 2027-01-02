@@ -630,6 +630,7 @@ pub async fn handle(
         {
             return Err(invalid());
         }
+        crate::v5::check_call_signal(ctx, s).await?;
         require_open_group(ctx, strv(&s["roomId"])).await?;
         let inserted = execute(ctx.db,&format!("INSERT INTO CallRoomSignal(id, roomId, sender, recipient, senderSession, targetSession, expiresAt, encryptedData) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS(SELECT 1 FROM CallRoomMember m WHERE m.publicKey = ? AND m.sessionId = ? AND m.roomId = ? AND m.expiresAt > ? AND {ALLOWED}) AND EXISTS(SELECT 1 FROM CallRoomMember m WHERE m.publicKey = ? AND m.sessionId = ? AND m.roomId = ? AND m.expiresAt > ? AND {ALLOWED}) AND (SELECT COUNT(*) FROM CallRoomSignal WHERE roomId = ? AND expiresAt > ?) < 2048 ON CONFLICT(id) DO NOTHING"),
             vec![s["id"].clone(),s["roomId"].clone(),s["sender"].clone(),s["recipient"].clone(),s["senderSession"].clone(),s["targetSession"].clone(),s["expiresAt"].clone(),s["encryptedData"].clone(),json!(me),json!(device),s["roomId"].clone(),json!(now),s["recipient"].clone(),s["targetSession"].clone(),s["roomId"].clone(),json!(now),s["roomId"].clone(),json!(now)]).await?;

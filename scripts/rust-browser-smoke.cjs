@@ -17,6 +17,7 @@ const { chooseFromAccount, chooseFromRow, chooseFromStart } = require('./inbox-s
 const v5 = process.env.SEROTINE_V5_PREVIEW === '1'
 const migration = process.env.SEROTINE_V5_MIGRATION === '1'
 const canary = process.env.SEROTINE_TEST_CANARY === '1'
+const testCalls = migration && process.env.SEROTINE_TEST_CALLS === '1'
 let beforeMigration = migration && process.env.SEROTINE_V5_RELAY_ONLY !== '1'
 const root = path.resolve(__dirname, '..')
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -185,6 +186,7 @@ async function downloadBytes(page, name) {
 }
 async function launchBrowser() {
   const options = { headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote'] }
+  if (testCalls) options.args.push('--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required')
   if (process.env.SEROTINE_CHROMIUM_PATH) return chromium.launch({ ...options, executablePath: process.env.SEROTINE_CHROMIUM_PATH })
   // Let Playwright select its matching full browser or headless-shell install.
   // An executablePath() existence check alone misses shell-only installations.
@@ -447,26 +449,60 @@ async function migrationGroup(a, b, restored, fresh, bob, carol, text) {
   await fresh.getByText('3 members · Encrypted', { exact: true }).first().waitFor()
   assert.equal(await fresh.getByText(text + ' before Carol', { exact: true }).count(), 0)
   await restored.goto('about:blank')
-  async function deliver(message, targets) {
+  async function deliver(message, targets, refuseOne = false) {
+    const row = a.locator('div[id^="message-"]').filter({ has: a.getByText(message, { exact: true }) })
     const sent = new Map()
+    const attempts = []
+    let refused = false
+    const interrupt = async route => {
+      const { action, data } = route.request().postDataJSON()
+      if (action === 'event:send' && data.recipientPubKey === carol && !refused &&
+          await row.getAttribute('id') === 'message-' + data.id) {
+        refused = true
+        return route.fulfill({ status: 409, json: { success: false, error: 'Test recipient temporarily unavailable.' } })
+      }
+      return route.continue()
+    }
     const record = request => {
       if (request.url() !== origin + '/api/relay') return
       const body = request.postDataJSON()
       if (body.action !== 'event:send') return
       const packet = JSON.parse(body.data.encryptedData)
       sent.set(packet.id + '/' + packet.recipient, packet.targets)
+      attempts.push(body)
     }
     a.on('request', record)
+    if (refuseOne) await a.route('**/api/relay', interrupt)
     try {
       await send(a, message)
-      await Promise.all([b, fresh].map(page => waitMessage(page, message)))
-      const row = a.locator('div[id^="message-"]').filter({ has: a.getByText(message, { exact: true }) })
+      await waitMessage(b, message)
       const id = (await row.getAttribute('id')).slice('message-'.length)
+      if (refuseOne) {
+        const retry = row.getByRole('button', { name: 'Failed · Retry', exact: true })
+        await retry.waitFor()
+        assert.ok(refused)
+        assert.equal(await fresh.getByText(message, { exact: true }).count(), 0)
+        await retry.click()
+        await retry.waitFor({ state: 'hidden' })
+      }
+      await waitMessage(fresh, message)
       assert.deepEqual(sent.get(id + '/' + bob), targets)
       assert.deepEqual(sent.get(id + '/' + carol), [other])
-    } finally { a.off('request', record) }
+      if (refuseOne) {
+        const sends = recipient => attempts.filter(x => x.data.id === id && x.data.recipientPubKey === recipient)
+        assert.equal(sends(bob).length, 1)
+        const retried = sends(carol)
+        assert.equal(retried.length, 2)
+        assert.equal(retried[0].data.encryptedData === retried[1].data.encryptedData, true)
+        assert.notEqual(retried[0].proof.nonce, retried[1].proof.nonce)
+        passed('Partial group delivery retries only the refused member with identical ciphertext and a fresh proof')
+      }
+    } finally {
+      a.off('request', record)
+      if (refuseOne) await a.unroute('**/api/relay', interrupt)
+    }
   }
-  await deliver(text + ' group offline', ids)
+  await deliver(text + ' group offline', ids, true)
   await restored.goto(route)
   await waitMessage(restored, text + ' group offline')
   passed('Three-member v5 group checks consent, two recipient rosters and offline linked-device delivery')
@@ -479,6 +515,42 @@ async function migrationGroup(a, b, restored, fresh, bob, carol, text) {
   await close(b)
   await deliver(text + ' group after removal', [remaining])
   passed('After revocation the same group targets both remaining installations and excludes the removed device')
+}
+
+async function migrationCall(a, b) {
+  for (const page of [a, b]) {
+    await page.context().grantPermissions(['microphone'], { origin })
+    await page.evaluate(() => {
+      const Peer = window.RTCPeerConnection
+      window.testPeers = []
+      window.RTCPeerConnection = class extends Peer {
+        constructor(config) {
+          if (config?.iceServers?.length) throw Error('Local call requires host candidates only')
+          super(config)
+          window.testPeers.push(this)
+        }
+      }
+    })
+  }
+  const button = (page, name) => page.getByRole('button', { name, exact: true }).first()
+  await button(a, 'Voice and video call options').click()
+  await a.getByRole('menuitem', { name: 'Voice call', exact: true }).click()
+  await button(a, 'Start call').click()
+  await button(b, 'Answer').click()
+  await button(b, 'Accept and connect').click()
+  await Promise.all([a, b].map(page => page.waitForFunction(async () => {
+    for (const pc of window.testPeers) for (const report of (await pc.getStats()).values()) {
+      if (report.type === 'inbound-rtp' && report.kind === 'audio' && report.packetsReceived > 0) return true
+    }
+    return false
+  }, null, { polling: 250, timeout: 30000 })))
+  await button(a, 'End call').click()
+  for (const page of [a, b]) {
+    await button(page, 'Dismiss call status').click()
+    await page.reload()
+    await page.locator('[title="Inbox connected"]').waitFor()
+  }
+  passed('Migrated accounts connect a local voice call with bidirectional RTP and simulated microphones')
 }
 
 async function exerciseMigration() {
@@ -514,9 +586,10 @@ async function exerciseMigration() {
     await addContact(second, one, 'First')
     await send(first, prior + ' control')
     await waitMessage(second, prior + ' control')
-    await second.goto('about:blank')
+    // Keep this unselected v4 sender open across the global cutoff.
+    await second.context().setOffline(true)
     await first.goto('about:blank')
-    control = { first, one, two }
+    control = { first, second, one, two }
     passed('Two unselected accounts can still exchange v4 messages during the canary')
   }
   const dirs = JSON.parse(process.env.SEROTINE_TEST_WITNESSES)
@@ -571,6 +644,18 @@ async function exerciseMigration() {
     await send(b,prior + ' reply')
     await waitMessage(a,prior + ' reply')
     passed('Bidirectional v5 messages and durable enrollment across reload with automatic witness polling')
+    if (testCalls) await migrationCall(a, b)
+    const tab = await a.context().newPage()
+    tab.on('pageerror', error => errors.push(error.message))
+    await tab.goto(origin + '/chat/' + bob)
+    await tab.locator('[title="Inbox connected"]').waitFor()
+    const concurrent = [prior + ' tab one', prior + ' tab two']
+    await Promise.all([send(a, concurrent[0]), send(tab, concurrent[1])])
+    await Promise.all(concurrent.map(message => waitMessage(b, message)))
+    await tab.close()
+    await a.reload()
+    await Promise.all(concurrent.map(message => waitMessage(a, message)))
+    passed('Concurrent sends from two tabs on one installation survive delivery and reload')
     // Open the saved download in a clean browser with no prior IndexedDB.
     const restored = await newPage()
     await restored.goto(origin + '/login')
@@ -599,6 +684,21 @@ async function exerciseMigration() {
       await restartRelay()
       observing = true
       await observeBoth()
+      const stale = control.second
+      const old = prior + ' stale v4'
+      const row = stale.locator('div[id^="message-"]').filter({ has: stale.getByText(old, { exact: true }) })
+      await stale.context().setOffline(false)
+      const refused = stale.waitForResponse(async response => {
+        if (response.url() !== origin + '/api/relay') return false
+        const body = response.request().postDataJSON()
+        return body?.action === 'event:send' && await row.getAttribute('id') === 'message-' + body.data.id
+      })
+      await send(stale, old)
+      const result = await (await refused).json()
+      assert.equal(result.success, false)
+      assert.match(result.error, /complete the v5 upgrade/)
+      await stale.goto('about:blank')
+      passed('A still-open v4 sender is refused after the full cutoff')
       await a.goto(origin + '/chat/' + bob)
       await b.goto(origin + '/chat/' + alice)
       await waitMessage(a, prior + ' recovered')
@@ -606,6 +706,7 @@ async function exerciseMigration() {
       await send(b, prior + ' after retirement')
       await waitMessage(a, prior + ' after retirement')
       await upgrade(control.first, control.one, control.two, false, prior + ' control')
+      assert.equal(await control.first.getByText(old, { exact: true }).count(), 0)
       passed('Full migration preserves both canary accounts and upgrades a returning v4 account')
     }
     const fresh = await newPage()

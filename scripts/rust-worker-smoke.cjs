@@ -67,6 +67,7 @@ async function start(summaryEnabled = false, configPath = 'wrangler.rust.toml') 
       '--ip', '127.0.0.1', '--port', new URL(origin).port, '--inspector-port', '0', '--persist-to', persist, '--test-scheduled',
       '--var', `SUMMARY_AI_ENABLED:${summaryEnabled}`, '--var', 'CALL_TURN_KEY_ID:', '--var', 'CALL_TURN_API_TOKEN:',
       '--var', 'SEROTINE_CALL_SOCKET_DIAGNOSTICS:true',
+      ...(process.env.SEROTINE_TEST_CALLS === '1' ? ['--var', 'CALL_STUN_URLS:'] : []),
       ...(process.env.SEROTINE_V5_PREVIEW === '1' && process.env.SEROTINE_V5_MIGRATION !== '1'
         ? ['--var', 'SEROTINE_V5_PREVIEW:1', '--var',
           'SEROTINE_V5_WITNESS_KEYS:' + (process.env.SEROTINE_V5_WITNESS_KEYS || '')] : [])],

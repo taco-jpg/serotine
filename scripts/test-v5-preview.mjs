@@ -24,6 +24,14 @@ try {
   const canary = process.argv.includes("--canary")
   if (canary && !migrateBrowser) throw new Error("--canary requires a migration browser rehearsal.")
   env.SEROTINE_TEST_CANARY = canary ? "1" : "0"
+  const calls = process.argv.includes("--calls")
+  if (calls && !migrateBrowser) throw new Error("--calls requires a local migration browser rehearsal.")
+  env.SEROTINE_TEST_CALLS = calls ? "1" : "0"
+  if (calls) {
+    env.CALL_STUN_URLS = ""
+    delete env.CALL_TURN_KEY_ID
+    delete env.CALL_TURN_API_TOKEN
+  }
   if (migrateBrowser) {
     const before = { ...env, SEROTINE_V5_MIGRATION: "0", SEROTINE_V5_PREVIEW: "0", SEROTINE_V5_WITNESS_KEYS: "" }
     execFileSync(process.execPath, ["scripts/build-client.mjs"], { stdio: "inherit", env: before })

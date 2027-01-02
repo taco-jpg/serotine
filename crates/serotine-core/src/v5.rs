@@ -215,6 +215,12 @@ pub async fn handle(
     auth::limit_writes(ctx, proof, action, rate).await?;
     let owner = proof.public_key.as_str();
     let device = s(d, "device");
+    if matches!(action, "v5:prepare" | "v5:change")
+        && ctx.config.v5_canary_hashes.is_some()
+        && !migration::selected(ctx.config, owner)?
+    {
+        return Err(Error::new(403, "This account is outside the v5 rollout."));
+    }
     if ctx.config.v5_migration {
         let keys = migration::trusted(ctx)?;
         match action {
@@ -336,7 +342,7 @@ pub async fn check_packet(ctx: &Context<'_>, sender: &str, data: &Value) -> Resu
     let parsed = serde_json::from_str::<Value>(s(data, "encryptedData")).ok();
     let is_v5 = parsed.as_ref().is_some_and(|p| p["version"] == 5);
     if !is_v5 {
-        if ctx.config.v5_migration {
+        if migration::selected(ctx.config, sender)? || migration::selected(ctx.config, recipient)? {
             return Err(Error::new(
                 409,
                 "Update Serotine and complete the v5 upgrade on this device before sending.",

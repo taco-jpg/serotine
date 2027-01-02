@@ -2,7 +2,8 @@
 
 import { PEER_ONLY } from "@/lib/peer-mode"
 import { V5Devices } from "./v5-devices"
-import { v5Build } from "@/lib/v5/vault"
+import { v5Build, v5Required } from "@/lib/v5/vault"
+import { v5Migration } from "@/lib/v5/witness"
 import { useId, useState } from "react"
 import { Loader2 } from "@/components/ui/icons"
 import { KeyFingerprints } from "@/components/key-fingerprints"
@@ -33,7 +34,7 @@ export function IdentitySecurity({ identity, onBusyChange }: { identity: Identit
   }
   if (PEER_ONLY) return <div className="stack"><KeyFingerprints key={identity.publicKey} identity={identity} /><p className="help">There is no central revocation service here. If a backup leaks, stop using that address and verify a new one with each contact.</p></div>
   return <div className="stack">
-    {v5Build && <V5Devices key={identity.publicKey} identity={identity} onBusyChange={onBusyChange} />}
+    {v5Build && (!v5Migration || v5Required(identity.publicKey)) && <V5Devices key={identity.publicKey} identity={identity} onBusyChange={onBusyChange} />}
     <KeyFingerprints key={identity.publicKey} identity={identity} />
     <section className="set" aria-labelledby={`${id}-leak`}>
       <h3 id={`${id}-leak`}>Leaked a backup password?</h3>

@@ -2,7 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from "idb"
 import { getNativeBridge } from "../../native/shared/bridge"
 import { rustClient } from "../rust-client"
 import { flushNativeStorage } from "../native-persistence"
-import { v5Migration, keys as witnesses } from "./witness"
+import { migrating, v5Migration, keys as witnesses } from "./witness"
 import { deviceFor, confirmDeviceEnrollment, KeyStorageError, PeerKeyError } from "../pq-peer"
 import { encoder } from "../pq-public"
 import { arrayBufferToBase64 as b64 } from "../encoding"
@@ -19,7 +19,7 @@ export function v5Required(owner: string) {
   return localStorage.getItem(marker(owner)) !== null
 }
 export async function needsMigration(owner: string) {
-  if (!v5Migration) return false
+  if (!v5Migration || (!v5Required(owner) && !await migrating(owner))) return false
   // Restoring the minimum protocol alone cannot enroll an installation.
   if (localStorage.getItem(marker(owner)) !== "5:linked") return true
   const db = await database(owner)

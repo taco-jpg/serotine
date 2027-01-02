@@ -60,3 +60,71 @@ test('Workers Builds cannot activate v5 from dashboard variables alone', async (
     assert.deepEqual(resolve({ ...env, SEROTINE_V5_MIGRATION: '0', SEROTINE_V5_PREVIEW: '0' }, file), v4)
   }
 })
+
+test('a two-account rollout is selected only with the reviewed hashes and pins', async () => {
+  const { resolveV5Build: resolve } = await config
+  const canaryAccountHashes = ['a'.repeat(64), 'b'.repeat(64)]
+  const staged = { ...enabled, canaryAccountHashes }
+  assert.deepEqual(resolve(production, staged), { ...v5, canaryAccountHashes })
+  assert.deepEqual(resolve(branch, staged), v4)
+  const env = { SEROTINE_V5_MIGRATION: '1', SEROTINE_V5_WITNESS_KEYS: pins.join(','),
+    SEROTINE_V5_CANARY_HASHES: canaryAccountHashes.join(',') }
+  assert.deepEqual(resolve(env, disabled), { ...v5, canaryAccountHashes })
+  assert.throws(() => resolve({ ...production, ...env }, staged), /conflict/)
+  assert.throws(() => resolve({ ...env, SEROTINE_V5_MIGRATION: '0' }, disabled), /require migration/)
+  assert.throws(() => resolve(branch, { ...disabled, canaryAccountHashes }), /Invalid config/)
+  for (const bad of [null, [], ['invalid', '0'.repeat(64)], [canaryAccountHashes[0]],
+    [canaryAccountHashes[0], canaryAccountHashes[0]], [...canaryAccountHashes, '0'.repeat(64)], pins]) {
+    assert.throws(() => resolve(branch, { ...enabled, canaryAccountHashes: bad }), /canary/)
+  }
+})
+
+test('canary enrollment uses the lower-case address text and leaves unrelated accounts on v4', async () => {
+  const { buildSync } = require('esbuild')
+  const { createHash } = require('node:crypto')
+  const accounts = [keys(), keys()]
+  const hashes = accounts.map(owner => createHash('sha256').update(owner).digest('hex'))
+  const result = buildSync({ entryPoints: ['lib/v5/witness.ts'], bundle: true, platform: 'node', format: 'cjs',
+    define: { __SEROTINE_V5_MIGRATION__: 'true', __SEROTINE_V5_CANARY_HASHES__: JSON.stringify(hashes) }, write: false })
+  const module = { exports: {} }
+  new Function('module', 'exports', 'require', result.outputFiles[0].text)(module, module.exports, require)
+  const { migrating } = module.exports
+  for (const account of accounts) assert.equal(await migrating(account), true)
+  assert.equal(await migrating(keys()), false)
+})
+
+test('deployment verification requires the expected phase, pins, revision and working recovery download', async () => {
+  const { identifyBuild } = await config
+  const { verifyDeployment } = await import('../scripts/verify-v5-deployment.mjs')
+  const { createHash } = require('node:crypto')
+  const sha = 'a'.repeat(40)
+  const expected = identifyBuild(sha, v5)
+  const origin = 'https://release.example.org'
+  const app = '/assets/app-ABC123.js', recovery = '/assets/recovery-XYZ987.js'
+  const paths = [app, recovery]
+  const artifacts = Object.fromEntries(paths.map(path => [path, {
+    bytes: path.length, sha256: createHash('sha256').update(path).digest('hex'),
+  }]))
+  const contents = {
+    '/healthz': JSON.stringify({ service: 'serotine', runtime: 'rust', ok: true, build: expected }),
+    '/': `<meta name="serotine-build" content="${expected}"><meta name="serotine-v5-recovery" content="${recovery}"><script type="module" src="${app}"></script>`,
+    '/asset-manifest.json': JSON.stringify({ javascript: app, artifacts }),
+    [app]: app, [recovery]: recovery,
+  }
+  const read = async (url, init) => {
+    assert.equal(new URL(url).origin, origin)
+    assert.equal(init.credentials, 'omit')
+    assert.equal(init.redirect, 'error')
+    return new Response(contents[new URL(url).pathname])
+  }
+  assert.deepEqual((await verifyDeployment(origin, expected, read)).assets, paths)
+  for (const wrong of [identifyBuild('b'.repeat(40), v5), identifyBuild(sha, { ...v5, witnesses: [...pins].reverse() }),
+    identifyBuild(sha, { ...v5, canaryAccountHashes: ['0'.repeat(64), '1'.repeat(64)] })]) {
+    await assert.rejects(verifyDeployment(origin, wrong, read), /Worker health/)
+  }
+  await assert.rejects(verifyDeployment('http://release.example.org', expected, read), /HTTPS/)
+  contents[recovery] = 'stale content'
+  await assert.rejects(verifyDeployment(origin, expected, read), /Asset mismatch/)
+  contents['/'] = contents['/'].replace(expected, 'different')
+  await assert.rejects(verifyDeployment(origin, expected, read), /Browser revision/)
+})

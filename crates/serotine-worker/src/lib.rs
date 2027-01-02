@@ -35,8 +35,13 @@ pub fn config(env: &Env) -> serotine_core::Config {
         v5_witness_keys: pinned
             .map(str::to_owned)
             .or_else(|| variable(env, "SEROTINE_V5_WITNESS_KEYS")),
-        v5_preview: variable(env, "SEROTINE_V5_PREVIEW").as_deref() == Some("1"),
+        v5_preview: option_env!("SEROTINE_COMPILED_BUILD")
+            .is_some_and(|build| build.split('/').nth(1) == Some("preview"))
+            && variable(env, "SEROTINE_V5_PREVIEW").as_deref() == Some("1"),
         v5_migration: pinned.is_some(),
+        v5_canary_hashes: option_env!("SEROTINE_COMPILED_CANARY_HASHES")
+            .filter(|hashes| !hashes.is_empty())
+            .map(str::to_owned),
         giphy_api_key: variable(env, "NEXT_PUBLIC_GIPHY_API_KEY"),
         summary_enabled: variable(env, "SUMMARY_AI_ENABLED").as_deref() == Some("true"),
         summary_model: variable(env, "SUMMARY_AI_MODEL"),
@@ -115,7 +120,8 @@ pub async fn main(mut request: Request, env: Env, runtime: worker::Context) -> R
     }
     if path == "/healthz" {
         return response(ApiResponse::json(
-            json!({"ok":true,"service":"serotine","runtime":"rust"}),
+            json!({"ok":true,"service":"serotine","runtime":"rust",
+                "build":option_env!("SEROTINE_COMPILED_BUILD")}),
             200,
         ));
     }

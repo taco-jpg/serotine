@@ -492,7 +492,21 @@ async function main() {
   fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify({ success: true, runtime: 'real local workerd', stages, origin, persist, stores }, null, 2) + '\n')
   console.log(`Worker integration artifacts: ${artifacts}`)
 }
-main().catch(error => {
+// A migration rehearsal must switch both compiled bundles on the same local
+// origin and keep the original D1, R2 and Durable Object storage across restarts.
+module.exports = {
+  async startLocal(config) {
+    assert.ok(!external, 'A migration rehearsal requires a disposable local Worker.')
+    await start(false, config)
+    return origin
+  },
+  stop,
+  async close() {
+    await stop()
+    if (logHandle !== undefined) fs.closeSync(logHandle)
+  },
+}
+if (require.main === module) main().catch(error => {
   fs.writeFileSync(path.join(artifacts, 'result.json'), JSON.stringify({ success: false, stages, error: error.stack, origin, persist, stores }, null, 2) + '\n')
   console.error(error.stack)
   const runtimeLog = path.join(artifacts, 'workerd.log')
@@ -502,7 +516,4 @@ main().catch(error => {
   }
   console.error(`Worker integration artifacts: ${artifacts}`)
   process.exitCode = 1
-}).finally(async () => {
-  await stop()
-  if (logHandle !== undefined) fs.closeSync(logHandle)
-})
+}).finally(module.exports.close)

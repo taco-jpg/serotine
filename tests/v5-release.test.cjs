@@ -128,3 +128,59 @@ test('deployment verification requires the expected phase, pins, revision and wo
   contents['/'] = contents['/'].replace(expected, 'different')
   await assert.rejects(verifyDeployment(origin, expected, read), /Browser revision/)
 })
+
+test('staging snapshots use their own Worker, D1, R2 and local Durable Objects', async () => {
+  const { stagingConfig } = await import('../scripts/v5-staging.mjs')
+  const { experimental_readRawConfig } = await import('wrangler')
+  const { rawConfig: prod } = experimental_readRawConfig({ config: 'wrangler.rust.toml' })
+  const isolated = { STAGING_WORKER: 'fixture', STAGING_D1_DATABASE: 'fixture-db',
+    STAGING_D1_ID: '99999999-aaaa-bbbb-cccc-000000000001', STAGING_R2_BUCKET: 'fixture-files',
+    STAGING_ORIGIN: 'https://fixture.example.workers.dev' }
+  const original = JSON.stringify(prod)
+  const config = stagingConfig(prod, isolated)
+  assert.equal(config.workers_dev, true)
+  assert.equal(config.name, isolated.STAGING_WORKER)
+  assert.equal(config.d1_databases[0].database_id, isolated.STAGING_D1_ID)
+  assert.equal(config.r2_buckets[0].bucket_name, isolated.STAGING_R2_BUCKET)
+  assert.equal(config.durable_objects.bindings.length, 2)
+  assert.deepEqual(config.durable_objects, prod.durable_objects)
+  assert.deepEqual(config.migrations, prod.migrations)
+  assert.equal(JSON.stringify(prod), original)
+  const custom = stagingConfig({ ...prod, routes: ['example.org/*'], services: [{}],
+    durable_objects: { bindings: [{ ...prod.durable_objects.bindings[0], script_name: prod.name }] } },
+    { ...isolated, STAGING_ORIGIN: 'https://staging.example.org' })
+  assert.equal(custom.workers_dev, false)
+  assert.equal(custom.routes, undefined)
+  assert.equal(custom.services, undefined)
+  assert.equal(custom.durable_objects.bindings[0].script_name, undefined)
+  for (const change of [{ STAGING_WORKER: prod.name, STAGING_ORIGIN: 'https://stage.example.org' },
+    { STAGING_D1_DATABASE: prod.d1_databases[0].database_name },
+    { STAGING_D1_ID: prod.d1_databases[0].database_id.toUpperCase() },
+    { STAGING_D1_ID: undefined }, { STAGING_R2_BUCKET: prod.r2_buckets[0].bucket_name },
+    { STAGING_ORIGIN: 'https://serotine.peni667.org' }, { STAGING_ORIGIN: 'https://other.example.workers.dev' },
+    { STAGING_ORIGIN: 'http://stage.example.org' }, { STAGING_ORIGIN: 'https://stage.example.org/path' }]) {
+    assert.throws(() => stagingConfig(prod, { ...isolated, ...change }))
+  }
+})
+
+test('staging requires matching phase, HEAD, both built assets and separate witnesses', async () => {
+  const { checkStagingBuild: check } = await import('../scripts/v5-staging.mjs')
+  const { identifyBuild } = await config
+  const sha = 'b'.repeat(40)
+  const base = { SEROTINE_BUILD_REVISION: sha }
+  const migrating = { ...base, SEROTINE_V5_MIGRATION: '1', SEROTINE_V5_WITNESS_KEYS: pins.join(',') }
+  const hashes = ['1'.repeat(64), '2'.repeat(64)]
+  for (const [phase, selection, env] of [['v4', v4, base], ['migration', v5, migrating],
+    ['canary', { ...v5, canaryAccountHashes: hashes }, { ...migrating, SEROTINE_V5_CANARY_HASHES: hashes.join(',') }]]) {
+    const build = identifyBuild(sha, selection)
+    const html = `<meta name="serotine-build" content="${build}">`
+    const wasm = Buffer.from(build)
+    assert.equal(check(phase, sha, env, disabled, html, wasm), build)
+    assert.throws(() => check(phase, sha, { ...env, WORKERS_CI: '1' }, disabled, html, wasm))
+    assert.throws(() => check(phase, 'c'.repeat(40), env, disabled, html, wasm))
+    assert.throws(() => check(phase, sha, env, disabled, '', wasm))
+    assert.throws(() => check(phase, sha, env, disabled, html, Buffer.alloc(0)))
+    assert.throws(() => check(phase === 'canary' ? 'migration' : 'canary', sha, env, disabled, html, wasm))
+    if (phase !== 'v4') assert.throws(() => check(phase, sha, env, enabled, html, wasm), /separate witnesses/)
+  }
+})

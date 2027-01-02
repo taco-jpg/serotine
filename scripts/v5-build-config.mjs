@@ -19,9 +19,9 @@ export function resolveV5Build(env, release) {
   }
   if (release.migration) validateKeys(release.witnessPublicKeys)
   const keys = env.SEROTINE_V5_WITNESS_KEYS?.split(",").map(key => key.trim()) ?? []
-  if (release.migration && onCloudflare(env)) {
-    if (!env.WORKERS_CI_BRANCH) throw new Error("Cannot select the v5 release without WORKERS_CI_BRANCH.")
-    if (env.WORKERS_CI_BRANCH === "main") {
+  if (onCloudflare(env)) {
+    if (release.migration && !env.WORKERS_CI_BRANCH) throw new Error("Cannot select the v5 release without WORKERS_CI_BRANCH.")
+    if (release.migration && env.WORKERS_CI_BRANCH === "main") {
       if ((env.SEROTINE_V5_MIGRATION !== undefined && env.SEROTINE_V5_MIGRATION !== "1")
         || env.SEROTINE_V5_PREVIEW === "1"
         || (env.SEROTINE_V5_WITNESS_KEYS !== undefined && keys.join(",") !== release.witnessPublicKeys.join(","))) {
@@ -29,6 +29,12 @@ export function resolveV5Build(env, release) {
       }
       return { migration: true, preview: true, witnesses: release.witnessPublicKeys }
     }
+    // Stale dashboard variables must never opt an unrelated build into a
+    // permanent enrollment. Explicit, isolated rehearsals run outside Workers Builds.
+    if (env.SEROTINE_V5_MIGRATION === "1" || env.SEROTINE_V5_PREVIEW === "1" || env.SEROTINE_V5_WITNESS_KEYS) {
+      throw new Error("Cloudflare build settings conflict with the disabled v5 release on this branch.")
+    }
+    return { migration: false, preview: false, witnesses: [] }
   }
   const migration = env.SEROTINE_V5_MIGRATION === "1"
   const preview = migration || env.SEROTINE_V5_PREVIEW === "1"

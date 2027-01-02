@@ -47,3 +47,16 @@ test('conflicting settings cannot downgrade a release or replace its approved ke
   assert.deepEqual(resolve({ SEROTINE_V5_PREVIEW: '1', SEROTINE_V5_WITNESS_KEYS: other.join(',') }, enabled),
     { migration: false, preview: true, witnesses: other })
 })
+
+test('Workers Builds cannot activate v5 from dashboard variables alone', async () => {
+  const { resolveV5Build: resolve } = await config
+  const overrides = [
+    { SEROTINE_V5_MIGRATION: '1', SEROTINE_V5_WITNESS_KEYS: pins.join(',') },
+    { SEROTINE_V5_PREVIEW: '1' },
+    { SEROTINE_V5_WITNESS_KEYS: pins.join(',') },
+  ]
+  for (const [env, file] of [[production, disabled], [branch, disabled], [branch, enabled]]) {
+    for (const change of overrides) assert.throws(() => resolve({ ...env, ...change }, file), /conflict/)
+    assert.deepEqual(resolve({ ...env, SEROTINE_V5_MIGRATION: '0', SEROTINE_V5_PREVIEW: '0' }, file), v4)
+  }
+})

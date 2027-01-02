@@ -32,7 +32,15 @@ const server = createServer((req, res) => {
 })
 
 async function create(browser, origin) {
-  const context = await browser.newContext()
+  // Headless Chromium can suppress host candidates without prior media
+  // permission. Only this isolated fixture sees a fake microphone. The
+  // peer app must pair by data channel without capturing media.
+  const context = await browser.newContext({ permissions: noIce ? [] : ['microphone'] })
+  await context.addInitScript(() => {
+    if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = () => {
+      throw new Error('Peer pairing must not request media')
+    }
+  })
   const page = await context.newPage()
   page.setDefaultTimeout(25_000)
   page.on('pageerror', e => errors.push(e.message))
@@ -86,10 +94,17 @@ async function pair({ page }, open = true) {
   await dialog.getByRole('checkbox', { name: /verified this contact/ }).check()
   return dialog
 }
+async function acknowledged(from, text) {
+  // Rendering on the recipient can precede the signed acknowledgement.
+  // Finish that send before starting another transfer or disconnecting.
+  const row = from.page.locator('div[id^="message-"]').filter({ has: from.page.getByText(text, { exact: true }) })
+  await row.locator('[data-delivery="delivered"], [data-delivery="read"]').first().waitFor({ state: 'attached' })
+}
 async function send(from, to, text) {
   await from.page.getByRole('textbox', { name: 'Message', exact: true }).fill(text)
   await button(from.page, 'Send message').click()
   await to.page.getByText(text, { exact: true }).first().waitFor()
+  await acknowledged(from, text)
 }
 async function main() {
   server.listen(0, '127.0.0.1')
@@ -99,7 +114,8 @@ async function main() {
   let browser, savedCopy
   try {
     browser = await chromium.launch({ headless: true, executablePath: process.env.SEROTINE_CHROMIUM_PATH || undefined,
-      args: ['--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns'] })
+      args: ['--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns',
+        '--disable-dev-shm-usage', '--use-fake-device-for-media-stream'] })
     if (testDownload) {
       assert.ok(portable, 'test the downloaded file with --portable')
       const page = await browser.newPage()
@@ -149,6 +165,7 @@ async function main() {
       const name = 'direct.txt'
       await alice.page.getByLabel('Direct file, up to 2 MiB').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Direct attachment') })
       await bob.page.getByText(name, { exact: true }).first().waitFor()
+      await acknowledged(alice, name)
       await button(bob.page, 'Connection details').click()
       await button(b, 'Disconnect').click()
       await button(alice.page, 'Pair devices').waitFor()

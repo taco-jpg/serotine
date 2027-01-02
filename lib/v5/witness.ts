@@ -1,9 +1,17 @@
 import { verifyRequestProofResult } from "../request-auth"
 import type { RequestProof } from "../protocol"
+import { arrayBufferToHex } from "../encoding"
 
 declare const __SEROTINE_V5_WITNESS_KEYS__: string[]
 declare const __SEROTINE_V5_MIGRATION__: boolean
+declare const __SEROTINE_V5_CANARY_HASHES__: string[]
 export const v5Migration = typeof __SEROTINE_V5_MIGRATION__ !== "undefined" && __SEROTINE_V5_MIGRATION__
+const canary = typeof __SEROTINE_V5_CANARY_HASHES__ === "undefined" ? [] : __SEROTINE_V5_CANARY_HASHES__
+export async function migrating(address: string) {
+  if (!v5Migration || !canary.length) return v5Migration
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(address))
+  return canary.includes(arrayBufferToHex(digest))
+}
 export const keys = typeof __SEROTINE_V5_WITNESS_KEYS__ === "undefined" ? [] : __SEROTINE_V5_WITNESS_KEYS__
 export const witnessed = keys.length > 0
 export const localPreview = () => ["127.0.0.1", "[::1]", "localhost"].includes(location.hostname)

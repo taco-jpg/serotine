@@ -248,6 +248,7 @@ pub async fn handle(
             {
                 return Err(invalid());
             }
+            crate::v5::check_call_signal(ctx, s).await?;
             let inserted = execute(ctx.db, "INSERT INTO CallSession(callId, caller, recipient, callerSession, recipientSession, status, createdAt, inviteExpiresAt, expiresAt, callerAliveUntil, recipientAliveUntil, reason, noHistory) SELECT ?, ?, ?, ?, NULL, 'ringing', ?, ?, ?, ?, ?, NULL, ? WHERE NOT EXISTS(SELECT 1 FROM CallSession WHERE status != 'ended' AND expiresAt > ? AND (caller IN (?, ?) OR recipient IN (?, ?))) AND NOT EXISTS(SELECT 1 FROM CallRoomMember WHERE expiresAt > ? AND publicKey IN (?, ?)) AND NOT EXISTS(SELECT 1 FROM RetiredIdentity WHERE publicKey IN (?, ?)) AND EXISTS(SELECT 1 FROM CallPresence p WHERE publicKey = ? AND expiresAt > ? AND EXISTS(SELECT 1 FROM json_each(p.incomingPeers) WHERE value = ?)) AND EXISTS(SELECT 1 FROM CallPresence p WHERE publicKey = ? AND sessionId = ? AND expiresAt > ? AND EXISTS(SELECT 1 FROM json_each(p.peers) WHERE value = ?)) ON CONFLICT(callId) DO NOTHING",
                 vec![s["callId"].clone(), json!(me), s["recipient"].clone(), json!(device), json!(now), s["expiresAt"].clone(), s["expiresAt"].clone(), s["expiresAt"].clone(), s["expiresAt"].clone(), json!(i64::from(data["noHistory"].as_bool().unwrap_or(false))),
                     json!(now), json!(me), s["recipient"].clone(), json!(me), s["recipient"].clone(), json!(now), json!(me), s["recipient"].clone(), json!(me), s["recipient"].clone(), s["recipient"].clone(), json!(now), json!(me), json!(me), json!(device), json!(now), s["recipient"].clone()]).await?;
@@ -294,6 +295,7 @@ pub async fn handle(
             {
                 return Err(invalid());
             }
+            crate::v5::check_call_signal(ctx, s).await?;
             if data["noHistory"] == true {
                 execute(ctx.db, "UPDATE CallSession SET noHistory = 1 WHERE callId = ? AND ((caller = ? AND callerSession = ?) OR (recipient = ? AND recipientSession = ?))",
                     vec![s["callId"].clone(), json!(me), json!(device), json!(me), json!(device)]).await?;
@@ -707,6 +709,40 @@ mod lifecycle_tests {
     use super::test_support::*;
     use super::*;
     use futures::executor::block_on;
+    #[test]
+    fn migration_refuses_old_call_and_room_signals_before_writes() {
+        block_on(async {
+            let db = Db::new().await;
+            let config = crate::Config {
+                v5_migration: true,
+                ..Default::default()
+            };
+            let ctx = context(&db, &config);
+            let a = Identity::new(1);
+            let b = Identity::new(2);
+            let mut signal = json!({
+                "id":uid(100), "callId":uid(101), "sender":a.public, "recipient":b.public,
+                "senderSession":uid(102), "targetSession":null, "expiresAt":NOW+10_000,
+                "encryptedData":json!({"version":4,"recipient":b.public}).to_string()
+            });
+            for action in ["call:invite", "call:send", "room:send"] {
+                if action != "call:invite" {
+                    signal["targetSession"] = json!(uid(103));
+                }
+                let mut data = json!({"sessionId":uid(102),"signal":signal});
+                if action == "room:send" {
+                    data["signal"].as_object_mut().unwrap().remove("callId");
+                    data["signal"]["roomId"] =
+                        json!(format!("group:{}:admin:{}", uid(104), a.public));
+                } else {
+                    data["noHistory"] = json!(false);
+                }
+                let error = a.call(&ctx, action, data).await.unwrap_err();
+                assert_eq!(error.code.as_deref(), Some("V5_REQUIRED"), "{action}");
+            }
+        });
+    }
+
     #[test]
     fn signed_calls_arbitrate_devices_signals_and_tombstones() {
         block_on(async {

@@ -29,11 +29,24 @@ module.exports = async function checkRelay(origin) {
   const storage = { getItem: k => values.get(k) ?? null, setItem: (k,v) => values.set(k,v) }
   const location = new URL(origin)
   const request = globalThis.fetch, published = new Map()
-  const api = (url, init) => {
+  let lostChange, repeated = false
+  const api = async (url, init) => {
     assert.equal(url, '/api/relay')
     const { action, data, proof } = JSON.parse(init.body)
     if (action === 'v5:publish') published.set(proof.publicKey, data)
-    return request(origin+url, { ...init, headers: { ...init.headers, Origin: origin } })
+    const response = await request(origin+url, { ...init, headers: { ...init.headers, Origin: origin } })
+    if (migration && action === 'v5:change' && !repeated) {
+      assert.ok(response.ok)
+      if (!lostChange) {
+        lostChange = { data, nonce: proof.nonce }
+        await response.body.cancel()
+        return new Response('Temporary upstream interruption', { status: 503 })
+      }
+      assert.deepEqual(data, lostChange.data)
+      assert.notEqual(proof.nonce, lostChange.nonce)
+      repeated = true
+    }
+    return response
   }
   const module = { exports: {} }
   new Function('module', 'exports', 'require', 'window', 'location', 'localStorage', 'fetch', bundle.outputFiles[0].text)(
@@ -84,6 +97,11 @@ module.exports = async function checkRelay(origin) {
   }
   const a = await make(migration), b = await make()
   const { changes } = await client.request(a.key, 'directory', { address: a.address })
+  if (migration) {
+    assert.ok(repeated)
+    assert.equal(changes.length, 1)
+    process.stdout.write('PASS A lost enrollment acknowledgement retries with fresh proof and a single directory change\n')
+  }
   const entry = JSON.parse(changes[0])
   const invalid = Buffer.alloc(4627).toString('base64')
   // A new valid request signature cannot replace the PQ signature on the

@@ -1,5 +1,6 @@
 import { ml_dsa87 } from "@noble/post-quantum/ml-dsa.js"
 import { apiFetch } from "../../native/shared/transport"
+import { getNativeBridge } from "../../native/shared/bridge"
 import { arrayBufferToBase64 as b64, arrayBufferToHex as hex, hexToArrayBuffer } from "../encoding"
 import { deviceFor, recipientKeys, PeerKeyError } from "../pq-peer"
 import { localPreview, witnessed, verifyWitnesses, v5Migration } from "./witness"
@@ -21,6 +22,10 @@ export type Roster = Checkpoint & { devices: Map<string, string>; changes: Chang
 export type Pins = Record<string, Checkpoint>
 
 export async function request<T>(key: CryptoKey, action: string, data: object): Promise<T> {
+  return sendRequest(key, action, data, 0)
+}
+
+async function sendRequest<T>(key: CryptoKey, action: string, data: object, attempt: number): Promise<T> {
   const owner = (await deviceFor(key)).bundle.address
   const proof = await createRequestProof("v5:" + action, data, await crypto.subtle.exportKey("jwk", key), owner)
   const response = await apiFetch("/api/relay", {
@@ -28,6 +33,18 @@ export async function request<T>(key: CryptoKey, action: string, data: object): 
     referrerPolicy: "strict-origin", headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ version: 2, action: "v5:" + action, data, proof }), signal: AbortSignal.timeout(15_000),
   })
+  // A gateway can lose the reply after a commit. Only retry identical
+  // idempotent operations, with a new signed proof for every HTTP attempt.
+  // A prekey claim consumes a slot and must never be repeated here.
+  if ([502, 503, 504].includes(response.status) && !response.headers.get("content-type")?.startsWith("application/json")) {
+    await response.body?.cancel()
+    if (v5Migration && !getNativeBridge() && attempt < 2 &&
+      ["prepare", "directory", "status", "anchor", "publish", "change"].includes(action)) {
+      await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1) ** 2))
+      return sendRequest(key, action, data, attempt + 1)
+    }
+    throw new PeerKeyError("The relay is temporarily unavailable. Keep this browser data and retry.")
+  }
   requireV5(response.headers.get("content-type")?.startsWith("application/json"), "The relay lacks v5 support.")
   const result = await response.json()
   requireV5(response.ok && result?.success === true, typeof result?.error === "string" ? result.error.slice(0, 300) : "V5 relay unavailable.")

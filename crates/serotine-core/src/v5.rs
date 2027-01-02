@@ -215,6 +215,12 @@ pub async fn handle(
     auth::limit_writes(ctx, proof, action, rate).await?;
     let owner = proof.public_key.as_str();
     let device = s(d, "device");
+    if matches!(action, "v5:prepare" | "v5:change")
+        && ctx.config.v5_canary_hashes.is_some()
+        && !migration::selected(ctx.config, owner)?
+    {
+        return Err(Error::new(403, "This account is outside the v5 rollout."));
+    }
     if ctx.config.v5_migration {
         let keys = migration::trusted(ctx)?;
         match action {
@@ -331,12 +337,26 @@ pub async fn handle(
         _ => Err(invalid()),
     }
 }
+// Call signalling has a separate signed transport ID. Its v5 packet carries
+// an independent ID, so check both owners and the live roster without binding
+// that ID to the transport sequence. Leave ordinary v4 calls off the D1 path.
+pub(crate) async fn check_call_signal(ctx: &Context<'_>, signal: &Value) -> Result<()> {
+    let sender = s(signal, "sender");
+    let recipient = s(signal, "recipient");
+    if !migration::selected(ctx.config, sender)? && !migration::selected(ctx.config, recipient)? {
+        return Ok(());
+    }
+    let data = json!({"recipientPubKey":recipient,"encryptedData":signal["encryptedData"]});
+    check_packet(ctx, sender, &data).await?;
+    Ok(())
+}
+
 pub async fn check_packet(ctx: &Context<'_>, sender: &str, data: &Value) -> Result<bool> {
     let recipient = s(data, "recipientPubKey");
     let parsed = serde_json::from_str::<Value>(s(data, "encryptedData")).ok();
     let is_v5 = parsed.as_ref().is_some_and(|p| p["version"] == 5);
     if !is_v5 {
-        if ctx.config.v5_migration {
+        if migration::selected(ctx.config, sender)? || migration::selected(ctx.config, recipient)? {
             return Err(Error::new(
                 409,
                 "Update Serotine and complete the v5 upgrade on this device before sending.",

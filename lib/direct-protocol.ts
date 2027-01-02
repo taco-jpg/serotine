@@ -44,6 +44,10 @@ export function directIceConfiguration(servers: RTCIceServer[] = []): RTCConfigu
 }
 /** Candidate-pair evidence, never presence or connectionState alone. */
 export function verifiedDirectPair(stats: RTCStatsReport): boolean {
+  return selectedDirectPairState(stats) === "succeeded"
+}
+
+export function selectedDirectPairState(stats: RTCStatsReport): "succeeded" | "in-progress" | undefined {
   // A nominated/succeeded pair may be historical, including after an ICE
   // restart. Only the data-channel transport's explicitly selected pair
   // establishes the current route. Missing/ambiguous evidence fails closed.
@@ -53,11 +57,12 @@ export function verifiedDirectPair(stats: RTCStatsReport): boolean {
     transports++
     if (typeof row.selectedCandidatePairId === "string") selectedId = row.selectedCandidatePairId
   })
-  if (transports !== 1 || !selectedId) return false
+  if (transports !== 1 || !selectedId) return undefined
   const selected = stats.get(selectedId)
-  if (selected?.type !== "candidate-pair" || selected.state !== "succeeded") return false
-  if (!selected.localCandidateId || !selected.remoteCandidateId) return false
+  if (selected?.type !== "candidate-pair" || (selected.state !== "succeeded" && selected.state !== "in-progress")) return undefined
+  if (!selected.localCandidateId || !selected.remoteCandidateId) return undefined
   const local = stats.get(selected.localCandidateId), remote = stats.get(selected.remoteCandidateId)
   return local?.type === "local-candidate" && remote?.type === "remote-candidate"
     && [local.candidateType, remote.candidateType].every(type => ["host", "srflx", "prflx"].includes(type))
+    ? selected.state : undefined
 }

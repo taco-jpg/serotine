@@ -3,6 +3,21 @@
 //! after a signed preparation request, before the first permanent device add.
 use super::*;
 
+// During the first release only the two reviewed accounts may enroll.
+// For those accounts the v4 fence must precede even the inbox drain.
+pub(super) fn selected(config: &crate::Config, address: &str) -> Result<bool> {
+    let Some(hashes) = config.v5_canary_hashes.as_deref() else {
+        return Ok(config.v5_migration);
+    };
+    let invalid_config = || Error::unavailable("Invalid v5 canary configuration.");
+    let (a, b) = hashes.split_once(',').ok_or_else(invalid_config)?;
+    if !config.v5_migration || a == b || !protocol::hash(a) || !protocol::hash(b) {
+        return Err(invalid_config());
+    }
+    let digest = hex::encode(Sha256::digest(address.as_bytes()));
+    Ok(digest == a || digest == b)
+}
+
 pub(super) fn trusted<'a>(ctx: &'a Context<'_>) -> Result<Vec<&'a str>> {
     let keys: Vec<_> = ctx
         .config
@@ -156,4 +171,32 @@ pub(super) async fn require_observed(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staged_release_limits_enrollment_and_fences_selected_addresses() {
+        let mut config = crate::Config::default();
+        let alice = "04".to_owned() + &"a".repeat(128);
+        let bob = "04".to_owned() + &"b".repeat(128);
+        let other = "04".to_owned() + &"c".repeat(128);
+        assert!(!selected(&config, &alice).unwrap());
+        let a = hex::encode(Sha256::digest(alice.as_bytes()));
+        let b = hex::encode(Sha256::digest(bob.as_bytes()));
+        config.v5_canary_hashes = Some(format!("{a},{b}"));
+        assert!(selected(&config, &other).is_err());
+        config.v5_migration = true;
+        assert!(selected(&config, &alice).unwrap());
+        assert!(selected(&config, &bob).unwrap());
+        assert!(!selected(&config, &other).unwrap());
+        for bad in [format!("{a},{a}"), format!("{a},bad"), format!("{a},{b},")] {
+            config.v5_canary_hashes = Some(bad);
+            assert!(selected(&config, &other).is_err());
+        }
+        config.v5_canary_hashes = None;
+        assert!(selected(&config, &other).unwrap());
+    }
 }

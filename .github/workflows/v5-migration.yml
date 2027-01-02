@@ -1,0 +1,69 @@
+name: V5 web migration
+on:
+  pull_request:
+    paths:
+      - 'config/v5-release.json'
+      - 'scripts/*v5*'
+      - 'scripts/rust-*-smoke.cjs'
+      - 'scripts/build-client.mjs'
+      - 'scripts/build-worker.mjs'
+      - 'lib/v5/**'
+      - 'lib/crypto.ts'
+      - 'lib/full-backup.ts'
+      - 'lib/messaging.ts'
+      - 'components/identity-security.tsx'
+      - 'components/v5-*.tsx'
+      - 'client-core/src/v5.rs'
+      - 'client-core/src/recovery.rs'
+      - 'crates/serotine-worker/src/lib.rs'
+      - 'crates/serotine-server/src/main.rs'
+      - 'crates/serotine-core/src/v5*'
+      - 'crates/serotine-core/src/v5/**'
+      - 'crates/serotine-core/src/relay.rs'
+      - 'crates/serotine-core/src/calls.rs'
+      - 'crates/serotine-core/src/rooms.rs'
+      - 'tests/v5-release.test.cjs'
+      - '.github/workflows/v5-migration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: v5-web-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  migration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            client-core
+      - run: npm ci
+      - run: cargo install wasm-bindgen-cli --version 0.2.131 --locked
+      - run: npx playwright install --with-deps chromium
+      - run: cargo test --manifest-path client-core/Cargo.toml --features v5-preview --locked
+      - run: node --test tests/v5-release.test.cjs tests/v5-preview.test.cjs tests/full-backup.test.cjs tests/group-admission.test.cjs tests/messaging-security.test.cjs
+      # Each command creates new synthetic observers and local storage. Nothing
+      # from these builds may become an upload or a deployment artifact.
+      - run: npm run test:v5-preview -- --migration --relay-only
+      - run: npm run test:v5-preview -- --migration --canary --calls
+      - run: npm run test:v5-preview -- --migration --worker --relay-only
+      - run: npm run test:v5-preview -- --migration --worker --canary
+      - run: npm run deploy:check
+      - run: npm run test:v5-preview -- --installed

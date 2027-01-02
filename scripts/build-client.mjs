@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Build the unchanged browser UI for the Rust service; no Next server runtime. */
-import { migration, preview, previewDefines, witnesses } from "./v5-build-config.mjs"
+import { buildId, preview, previewDefines } from "./v5-build-config.mjs"
 import { buildClientCore } from "./build-client-core.mjs"
 import { build } from "esbuild"
 import postcss from "postcss"
@@ -144,6 +144,7 @@ const html = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  ${peerOnly ? "" : `<meta name="serotine-build" content="${buildId}">`}
   ${peerOnly ? `<meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">` : ""}
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
@@ -184,6 +185,5 @@ for (const output of Object.keys(result.metafile.outputs)) {
   artifacts[browserPath(output)] = { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") }
 }
 await writeFile(path.join(destination, "asset-manifest.json"), JSON.stringify({ version: 1, javascript, css, artifacts }, null, 2) + "\n")
-if (!peerOnly) await writeFile(path.join(root, "dist/client-migration-pins"), migration ? witnesses.join(",") : "")
 process.stdout.write(`Static browser built: ${path.relative(root, destination)} (${Object.keys(artifacts).length} assets)\n`)
 

@@ -73,6 +73,7 @@ impl std::error::Error for Error {}
 pub struct Config {
     pub v5_preview: bool,
     pub v5_migration: bool,
+    pub v5_canary_hashes: Option<String>,
     pub v5_witness_keys: Option<String>,
     pub giphy_api_key: Option<String>,
     pub summary_enabled: bool,

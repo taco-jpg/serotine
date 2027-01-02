@@ -7,15 +7,17 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const net = require('node:net')
-const { spawn } = require('node:child_process')
+const { execFileSync, spawn } = require('node:child_process')
 const { once } = require('node:events')
-const { randomBytes } = require('node:crypto')
+const { createHash, randomBytes } = require('node:crypto')
 const { chromium } = require('playwright')
 const { runRuntimeProbes } = require('./rust-runtime-perf.cjs')
 const { chooseFromAccount, chooseFromRow, chooseFromStart } = require('./inbox-smoke-support.cjs')
 
 const v5 = process.env.SEROTINE_V5_PREVIEW === '1'
 const migration = process.env.SEROTINE_V5_MIGRATION === '1'
+const canary = process.env.SEROTINE_TEST_CANARY === '1'
+const testCalls = migration && process.env.SEROTINE_TEST_CALLS === '1'
 let beforeMigration = migration && process.env.SEROTINE_V5_RELAY_ONLY !== '1'
 const root = path.resolve(__dirname, '..')
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -24,6 +26,7 @@ fs.mkdirSync(artifacts, { recursive: true })
 let server, browser, origin, serverLog, observerTimer
 const errors = [], apiFailures = [], proxyDrops = [], stages = []
 const rustRuntime = process.env.SEROTINE_RUST_BROWSER_RUNTIME || 'native'
+const localWorker = beforeMigration && rustRuntime === 'worker' ? require('./rust-worker-smoke.cjs') : null
 const transferred = { encryptedEvents: 0, fileChunks: 0 }
 
 function localOrigin(value) {
@@ -42,6 +45,10 @@ async function availablePort() {
   return port
 }
 async function startServer(samePort) {
+  if (localWorker) {
+    assert.ok(process.env.SEROTINE_TEST_V4_CONFIG && !process.env.SEROTINE_TEST_URL)
+    return localWorker.startLocal(beforeMigration ? process.env.SEROTINE_TEST_V4_CONFIG : 'wrangler.rust.toml')
+  }
   const supplied = process.env.SEROTINE_TEST_URL || process.env.SEROTINE_RUST_TEST_ORIGIN
   if (supplied) return localOrigin(supplied)
   const port = samePort || await availablePort()
@@ -67,7 +74,7 @@ async function waitForServer() {
   throw new Error('The local Rust relay did not become ready.')
 }
 function passed(stage) { stages.push(stage); console.log(`PASS ${stage}`) }
-async function newPage() {
+async function newPage(legacy = false) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'light', acceptDownloads: true })
   context.setDefaultTimeout(v5 ? 60_000 : 30_000)
   // This suite needs no external content. It never queries GIPHY, AI, STUN,
@@ -88,8 +95,9 @@ async function newPage() {
       const body = request.postDataJSON()
       if (body.action !== 'event:send') return
       const packet = JSON.parse(body.data.encryptedData)
-      assert.equal(packet.version, v5 && !beforeMigration ? 5 : 4, 'unexpected Serotine protocol')
-      if (v5 && !beforeMigration) {
+      const expectV5 = v5 && !beforeMigration && !legacy
+      assert.equal(packet.version, expectV5 ? 5 : 4, 'unexpected Serotine protocol')
+      if (expectV5) {
         assert.equal(JSON.parse(packet.header).version, 5)
         assert.equal(packet.id, body.data.id)
         assert.equal(packet.recipient, body.data.recipientPubKey)
@@ -178,6 +186,7 @@ async function downloadBytes(page, name) {
 }
 async function launchBrowser() {
   const options = { headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--no-zygote'] }
+  if (testCalls) options.args.push('--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required')
   if (process.env.SEROTINE_CHROMIUM_PATH) return chromium.launch({ ...options, executablePath: process.env.SEROTINE_CHROMIUM_PATH })
   // Let Playwright select its matching full browser or headless-shell install.
   // An executablePath() existence check alone misses shell-only installations.
@@ -368,8 +377,184 @@ async function exercisePreview() {
   assert.deepEqual(apiFailures, [])
 }
 
+async function restartRelay(accounts) {
+  if (localWorker) await localWorker.stop()
+  else {
+    const exited = once(server, 'exit')
+    server.kill('SIGINT')
+    await exited
+    fs.closeSync(serverLog)
+    serverLog = undefined
+  }
+  beforeMigration = false
+  if (canary) {
+    if (accounts) process.env.SEROTINE_V5_CANARY_HASHES = accounts.map(
+      address => createHash('sha256').update(address).digest('hex')).join(',')
+    else delete process.env.SEROTINE_V5_CANARY_HASHES
+    execFileSync(process.execPath, ['scripts/build-client.mjs'], { stdio: 'inherit', cwd: root })
+    if (localWorker) execFileSync(process.execPath, ['scripts/build-worker.mjs'], { stdio: 'inherit', cwd: root })
+  }
+  assert.equal(await startServer(Number(new URL(origin).port)), origin)
+  await waitForServer()
+  if (localWorker) {
+    const { identifyBuild, release, resolveV5Build } = await import('./v5-build-config.mjs')
+    const { verifyDeployment } = await import('./verify-v5-deployment.mjs')
+    const revision = process.env.WORKERS_CI_COMMIT_SHA ?? process.env.SEROTINE_BUILD_REVISION ?? 'local'
+    const expected = identifyBuild(revision, resolveV5Build(process.env, release))
+    await verifyDeployment(origin, expected)
+    assert.equal(expected.split('/')[1], canary && accounts ? 'canary' : 'migration')
+    passed('Worker and browser match the selected build, application and recovery assets')
+  }
+}
+
+async function migrationGroup(a, b, restored, fresh, bob, carol, text) {
+  // Get each device ID from its owner's UI. Assert exact routing on the
+  // message UUID, excluding interleaved receipts and membership updates.
+  async function devices(page) {
+    await chooseFromAccount(page, 'Backups and linked devices')
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: 'Security', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Check linked v5 devices' }).click()
+    const section = dialog.getByRole('region', { name: 'V5 devices' })
+    await section.getByText('This installation', { exact: true }).waitFor()
+    return section
+  }
+  const close = async page => {
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  }
+  const bobDevices = await devices(b)
+  const ids = (await bobDevices.locator('.code').allTextContents()).sort()
+  assert.equal(ids.length, 2)
+  const remaining = await bobDevices.locator('.well').filter({ hasText: 'This installation' }).locator('.code').innerText()
+  await close(b)
+  const other = await (await devices(fresh)).locator('.code').innerText()
+  await close(fresh)
+  await chooseFromStart(a, 'Create group chat')
+  const group = a.getByRole('dialog')
+  await group.getByRole('textbox', { name: 'Group name', exact: true }).fill('Migration group')
+  for (const name of [/Bob/, /Carol/]) await group.getByRole('checkbox', { name }).check()
+  await group.getByRole('button', { name: 'Create group', exact: true }).click()
+  await a.waitForURL(url => decodeURIComponent(url.pathname).startsWith('/chat/group:'))
+  const route = a.url()
+  async function admit(page, members) {
+    await page.getByRole('button', { name: /1 message requests?/i }).first().click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Accept', exact: true }).click()
+    await a.getByText(members + ' members · Encrypted', { exact: true }).first().waitFor()
+  }
+  await admit(b, 2)
+  await send(a, text + ' before Carol')
+  await waitMessage(b, text + ' before Carol')
+  await admit(fresh, 3)
+  await fresh.getByText('3 members · Encrypted', { exact: true }).first().waitFor()
+  assert.equal(await fresh.getByText(text + ' before Carol', { exact: true }).count(), 0)
+  await restored.goto('about:blank')
+  async function deliver(message, targets, refuseOne = false) {
+    const row = a.locator('div[id^="message-"]').filter({ has: a.getByText(message, { exact: true }) })
+    const sent = new Map()
+    const attempts = []
+    let refused = false
+    const interrupt = async route => {
+      const { action, data } = route.request().postDataJSON()
+      if (action === 'event:send' && data.recipientPubKey === carol && !refused &&
+          await row.getAttribute('id') === 'message-' + data.id) {
+        refused = true
+        return route.fulfill({ status: 409, json: { success: false, error: 'Test recipient temporarily unavailable.' } })
+      }
+      return route.continue()
+    }
+    const record = request => {
+      if (request.url() !== origin + '/api/relay') return
+      const body = request.postDataJSON()
+      if (body.action !== 'event:send') return
+      const packet = JSON.parse(body.data.encryptedData)
+      sent.set(packet.id + '/' + packet.recipient, packet.targets)
+      attempts.push(body)
+    }
+    a.on('request', record)
+    if (refuseOne) await a.route('**/api/relay', interrupt)
+    try {
+      await send(a, message)
+      await waitMessage(b, message)
+      const id = (await row.getAttribute('id')).slice('message-'.length)
+      if (refuseOne) {
+        const retry = row.getByRole('button', { name: 'Failed · Retry', exact: true })
+        await retry.waitFor()
+        assert.ok(refused)
+        assert.equal(await fresh.getByText(message, { exact: true }).count(), 0)
+        await retry.click()
+        await retry.waitFor({ state: 'hidden' })
+      }
+      await waitMessage(fresh, message)
+      assert.deepEqual(sent.get(id + '/' + bob), targets)
+      assert.deepEqual(sent.get(id + '/' + carol), [other])
+      if (refuseOne) {
+        const sends = recipient => attempts.filter(x => x.data.id === id && x.data.recipientPubKey === recipient)
+        assert.equal(sends(bob).length, 1)
+        const retried = sends(carol)
+        assert.equal(retried.length, 2)
+        assert.equal(retried[0].data.encryptedData === retried[1].data.encryptedData, true)
+        assert.notEqual(retried[0].proof.nonce, retried[1].proof.nonce)
+        passed('Partial group delivery retries only the refused member with identical ciphertext and a fresh proof')
+      }
+    } finally {
+      a.off('request', record)
+      if (refuseOne) await a.unroute('**/api/relay', interrupt)
+    }
+  }
+  await deliver(text + ' group offline', ids, true)
+  await restored.goto(route)
+  await waitMessage(restored, text + ' group offline')
+  passed('Three-member v5 group checks consent, two recipient rosters and offline linked-device delivery')
+  await restored.goto('about:blank')
+  const section = await devices(b)
+  await section.getByRole('button', { name: 'Remove device', exact: true }).click()
+  await section.getByRole('button', { name: 'Confirm removal', exact: true }).click()
+  await section.getByRole('button', { name: 'Confirm removal', exact: true }).waitFor({ state: 'hidden' })
+  assert.deepEqual(await section.locator('.code').allTextContents(), [remaining])
+  await close(b)
+  await deliver(text + ' group after removal', [remaining])
+  passed('After revocation the same group targets both remaining installations and excludes the removed device')
+}
+
+async function migrationCall(a, b) {
+  for (const page of [a, b]) {
+    await page.context().grantPermissions(['microphone'], { origin })
+    await page.evaluate(() => {
+      const Peer = window.RTCPeerConnection
+      window.testPeers = []
+      window.RTCPeerConnection = class extends Peer {
+        constructor(config) {
+          if (config?.iceServers?.length) throw Error('Local call requires host candidates only')
+          super(config)
+          window.testPeers.push(this)
+        }
+      }
+    })
+  }
+  const button = (page, name) => page.getByRole('button', { name, exact: true }).first()
+  await button(a, 'Voice and video call options').click()
+  await a.getByRole('menuitem', { name: 'Voice call', exact: true }).click()
+  await button(a, 'Start call').click()
+  await button(b, 'Answer').click()
+  await button(b, 'Accept and connect').click()
+  await Promise.all([a, b].map(page => page.waitForFunction(async () => {
+    for (const pc of window.testPeers) for (const report of (await pc.getStats()).values()) {
+      if (report.type === 'inbound-rtp' && report.kind === 'audio' && report.packetsReceived > 0) return true
+    }
+    return false
+  }, null, { polling: 250, timeout: 30000 })))
+  await button(a, 'End call').click()
+  for (const page of [a, b]) {
+    await button(page, 'Dismiss call status').click()
+    await page.reload()
+    await page.locator('[title="Inbox connected"]').waitFor()
+  }
+  passed('Migrated accounts connect a local voice call with bidirectional RTP and simulated microphones')
+}
+
 async function exerciseMigration() {
-  assert.ok(server && beforeMigration, 'Migration must start on an isolated v4 installation')
+  assert.ok((server || localWorker) && beforeMigration, 'Migration must start on an isolated v4 installation')
   const a = await newPage(), b = await newPage()
   const alice = await createIdentity(a), bob = await createIdentity(b)
   await addContact(a,bob,'Bob')
@@ -380,22 +565,36 @@ async function exerciseMigration() {
   await a.getByText(/^(Delivered|Read)$/).last().waitFor()
   await b.goto('about:blank')
   const retained = prior + ' while away'
-  const accepted = a.waitForResponse(response => response.url().endsWith('/api/relay')
-    && response.request().postDataJSON()?.action === 'event:send')
+  // A receipt or capability update can also produce an event:send response.
+  // Keep the browser open until the relay accepts this exact message UUID.
+  const outgoing = a.locator('div[id^="message-"]').filter({ has: a.getByText(retained, { exact: true }) })
+  const accepted = a.waitForResponse(async response => {
+    if (response.url() !== origin + '/api/relay') return false
+    const body = response.request().postDataJSON()
+    return body?.action === 'event:send' && await outgoing.getAttribute('id') === 'message-' + body.data.id
+  })
   await send(a, retained)
   assert.equal((await (await accepted).json()).success, true)
   await a.goto('about:blank')
   passed('Two real v4 browser identities, saved history and a retained delivery')
-  const exited = once(server, 'exit')
-  server.kill('SIGINT')
-  await exited
-  fs.closeSync(serverLog)
-  beforeMigration = false
-  assert.equal(await startServer(Number(new URL(origin).port)),origin)
-  await waitForServer()
+  await restartRelay([alice, bob])
+  let control
+  if (canary) {
+    const first = await newPage(true), second = await newPage(true)
+    const one = await createIdentity(first), two = await createIdentity(second)
+    await addContact(first, two, 'Second')
+    await addContact(second, one, 'First')
+    await send(first, prior + ' control')
+    await waitMessage(second, prior + ' control')
+    // Keep this unselected v4 sender open across the global cutoff.
+    await second.context().setOffline(true)
+    await first.goto('about:blank')
+    control = { first, second, one, two }
+    passed('Two unselected accounts can still exchange v4 messages during the canary')
+  }
   const dirs = JSON.parse(process.env.SEROTINE_TEST_WITNESSES)
   const { pollWitness } = await import('./v5-witness.mjs')
-  let observing = true
+  let observing = true, observation
   async function observeBoth() {
     try {
       for (const dir of dirs) {
@@ -403,13 +602,16 @@ async function exerciseMigration() {
         if (page.failed) errors.push('Witness failed to verify the migration')
       }
     } catch (e) { errors.push(e.message) }
-    if (observing) observerTimer = setTimeout(observeBoth,1200)
+    if (observing) observerTimer = setTimeout(() => { observation = observeBoth() },1200)
   }
   await observeBoth()
   try {
-    async function upgrade(page, owner, peer) {
-      await page.goto(origin + '/chat/' + peer)
+    async function upgrade(page, owner, peer, restored = false, history = prior) {
+      if (peer) await page.goto(origin + '/chat/' + peer)
       await page.getByRole('heading',{name:'Upgrade to Serotine v5'}).waitFor()
+      const address = () => page.evaluate(() => JSON.parse(localStorage.getItem('serotine_identity_v2')).publicKey)
+      owner ??= await address()
+      assert.match(owner, /^04[0-9a-f]{128}$/)
       const password = randomBytes(20).toString('hex')
       await page.getByLabel('Backup password',{exact:true}).fill(password)
       await page.getByLabel('Confirm backup password',{exact:true}).fill(password)
@@ -422,15 +624,16 @@ async function exerciseMigration() {
       await finish.click()
       await page.getByText(/This copy differs/).waitFor()
       const marker = 'serotine_v5_required:' + owner
-      assert.equal(await page.evaluate(k => localStorage.getItem(k), marker), null)
+      assert.equal(await page.evaluate(k => localStorage.getItem(k), marker), restored ? '5' : null)
       await picker.setInputFiles(file)
       await finish.click()
       await page.locator('[title="Inbox connected"]').waitFor({ timeout: 120000 })
       assert.equal(await page.evaluate(k => localStorage.getItem(k), marker), '5:linked')
-      assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('serotine_identity_v2')).publicKey), owner)
-      await waitMessage(page, prior)
+      assert.equal(await address(), owner)
+      if (peer) await waitMessage(page, history)
+      return { file, password, owner }
     }
-    await upgrade(b, bob, alice)
+    const backup = await upgrade(b, bob, alice)
     await waitMessage(b, retained)
     await upgrade(a, alice, bob)
     passed('Mismatched file refused, both addresses preserved and offline v4 inbox recovered')
@@ -441,9 +644,92 @@ async function exerciseMigration() {
     await send(b,prior + ' reply')
     await waitMessage(a,prior + ' reply')
     passed('Bidirectional v5 messages and durable enrollment across reload with automatic witness polling')
+    if (testCalls) await migrationCall(a, b)
+    const tab = await a.context().newPage()
+    tab.on('pageerror', error => errors.push(error.message))
+    await tab.goto(origin + '/chat/' + bob)
+    await tab.locator('[title="Inbox connected"]').waitFor()
+    const concurrent = [prior + ' tab one', prior + ' tab two']
+    await Promise.all([send(a, concurrent[0]), send(tab, concurrent[1])])
+    await Promise.all(concurrent.map(message => waitMessage(b, message)))
+    await tab.close()
+    await a.reload()
+    await Promise.all(concurrent.map(message => waitMessage(a, message)))
+    passed('Concurrent sends from two tabs on one installation survive delivery and reload')
+    // Open the saved download in a clean browser with no prior IndexedDB.
+    const restored = await newPage()
+    await restored.goto(origin + '/login')
+    await restored.getByRole('button', { name: 'I have a backup', exact: true }).click()
+    await restored.locator('input[type=file]').setInputFiles(backup.file)
+    await restored.locator('input[type=password]').fill(backup.password)
+    await restored.getByRole('button', { name: 'Restore backup', exact: true }).click()
+    await restored.waitForURL(origin + '/chat')
+    await upgrade(restored, bob, alice, true)
+    await waitMessage(restored, retained)
+    await send(restored, prior + ' recovered')
+    await Promise.all([a, b].map(p => waitMessage(p, prior + ' recovered')))
+    passed('Saved migration backup restores the original address and retained history on a new installation')
+    await restored.goto('about:blank')
+    await send(a, prior + ' offline v5')
+    await waitMessage(b, prior + ' offline v5')
+    await restored.goto(origin + '/chat/' + alice)
+    await waitMessage(restored, prior + ' offline v5')
+    passed('Both linked devices received the new v5 event, including the returning offline installation')
+    if (control) {
+      // Quiesce the observers and the test pages before changing the bundle.
+      observing = false
+      clearTimeout(observerTimer)
+      await observation
+      await Promise.all([a,b,restored].map(page => page.goto('about:blank')))
+      await restartRelay()
+      observing = true
+      await observeBoth()
+      const stale = control.second
+      const old = prior + ' stale v4'
+      const row = stale.locator('div[id^="message-"]').filter({ has: stale.getByText(old, { exact: true }) })
+      await stale.context().setOffline(false)
+      const refused = stale.waitForResponse(async response => {
+        if (response.url() !== origin + '/api/relay') return false
+        const body = response.request().postDataJSON()
+        return body?.action === 'event:send' && await row.getAttribute('id') === 'message-' + body.data.id
+      })
+      await send(stale, old)
+      const result = await (await refused).json()
+      assert.equal(result.success, false)
+      assert.match(result.error, /complete the v5 upgrade/)
+      await stale.goto('about:blank')
+      passed('A still-open v4 sender is refused after the full cutoff')
+      await a.goto(origin + '/chat/' + bob)
+      await b.goto(origin + '/chat/' + alice)
+      await waitMessage(a, prior + ' recovered')
+      await waitMessage(b, prior + ' offline v5')
+      await send(b, prior + ' after retirement')
+      await waitMessage(a, prior + ' after retirement')
+      await upgrade(control.first, control.one, control.two, false, prior + ' control')
+      assert.equal(await control.first.getByText(old, { exact: true }).count(), 0)
+      passed('Full migration preserves both canary accounts and upgrades a returning v4 account')
+    }
+    const fresh = await newPage()
+    await fresh.goto(origin + '/login')
+    await fresh.getByRole('button', { name: 'Create my identity', exact: true }).click()
+    await fresh.waitForURL(origin + '/chat')
+    const { owner: carol } = await upgrade(fresh)
+    await addContact(fresh, alice, 'Alice')
+    await addContact(a, carol, 'Carol')
+    await send(fresh, prior + ' fresh')
+    await waitMessage(a, prior + ' fresh')
+    passed('Fresh account completes recovery verification and sends to a migrated contact')
+    const filename = 'v5-migration.bin', original = randomBytes(75_000)
+    await a.getByLabel('Choose attachments', { exact: true }).setInputFiles({ name: filename, mimeType: 'application/octet-stream', buffer: original })
+    await a.getByRole('button', { name: 'Send message', exact: true }).click()
+    await waitMessage(fresh, filename)
+    assert.deepEqual(await downloadBytes(fresh, filename), original)
+    assert.ok(transferred.fileChunks > 0)
+    passed('Migrated-to-fresh encrypted attachment round trip matches all 75000 bytes')
+    await migrationGroup(a, b, restored, fresh, bob, carol, prior)
     assert.deepEqual(errors, [])
-      assert.deepEqual(apiFailures, [])
-  } finally { observing = false; clearTimeout(observerTimer) }
+    assert.deepEqual(apiFailures, [])
+  } finally { observing = false; clearTimeout(observerTimer); await observation }
 }
 
 async function main() {
@@ -692,6 +978,7 @@ main().catch(async error => {
 }).finally(async () => {
   clearTimeout(observerTimer)
   if (browser) await browser.close()
+  if (localWorker) await localWorker.close()
   if (server && server.exitCode === null) {
     server.kill('SIGINT')
     await Promise.race([once(server, 'exit'), pause(5000)])

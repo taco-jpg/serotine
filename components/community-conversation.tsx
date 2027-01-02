@@ -375,7 +375,7 @@ function CommunityTextConversation({ api, community, channel, notices, listOpen,
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submit() }
   }} />
     <div className="composer-send" data-mode={canRecord ? "voice" : "send"}>
-      {canRecord && <button type="button" className="composer-mic" aria-label="Record voice message" title="Record a voice message" disabled={!canPost || !draftReady || sending || attachmentState.unavailable} onClick={() => attachmentComposer.current?.record()}><Mic /></button>}
+      {canRecord && <button type="button" className="composer-mic" aria-label="Record voice message" title="Record a voice message" disabled={!canPost || !draftReady || sending || attachmentState.unavailable} onClick={event => attachmentComposer.current?.record(event)}><Mic /></button>}
       <Button type="submit" size="icon" aria-label="Send message" title="Send" className="composer-submit size-full min-h-0 min-w-0 rounded-full shadow-none" disabled={!canPost || !draftReady || (!content.trim() && !attachmentState.count) || sending || attachmentState.unavailable}>{busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}</Button>
     </div>
   </div>

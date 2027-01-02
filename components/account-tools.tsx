@@ -1,7 +1,7 @@
 "use client"
 
 import { PEER_ONLY } from "@/lib/peer-mode"
-import { useEffect, useId, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import { Loader2 } from "@/components/ui/icons"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -12,9 +12,11 @@ import { backupFileLimit, exportFullBackup, restoreBackup } from "@/lib/full-bac
 import { RestoreConfirmation } from "@/components/auth/restore-confirmation"
 import { IdentitySecurity } from "@/components/identity-security"
 import { saveDownload } from "@/lib/save-download"
+import { isRepeatedPointerPress, rememberPointerPress, type PointerPress } from "@/lib/focus"
 
 export function AccountTools({ identity, open, onOpenChange }: { identity: Identity; open: boolean; onOpenChange: (open: boolean) => void }) {
   const id = useId()
+  const modePress = useRef<PointerPress | null>(null)
   const [mode, setMode] = useState<"backup" | "link" | "restore" | "security">("backup")
   const [password, setPassword] = useState("")
   const [confirmation, setConfirmation] = useState("")
@@ -64,14 +66,19 @@ export function AccountTools({ identity, open, onOpenChange }: { identity: Ident
   return <Dialog open={open} onOpenChange={value => {
     if (busy) return
     onOpenChange(value); setError(null); setStatus(null)
-    if (!value) { setPassword(""); setConfirmation(""); setFile(null); setShowPassword(false); setConflict(null); setSource(null) }
+    if (!value) { modePress.current = null; setPassword(""); setConfirmation(""); setFile(null); setShowPassword(false); setConflict(null); setSource(null) }
   }}>
-    <DialogContent className="max-h-[90dvh] overflow-y-auto">
+    <DialogContent className="max-h-[90dvh] overflow-y-auto" onPointerDownOutside={event => {
+      // Switching modes can recenter the dialog under a repeated press. Only
+      // suppress that same-position repeat; deliberate outside presses still close it.
+      if (isRepeatedPointerPress(modePress.current, event.detail.originalEvent)) event.preventDefault()
+    }}>
       <DialogHeader><DialogTitle>{mode === "security" ? "Identity security" : mode === "link" ? "Link another device" : mode === "restore" ? "Restore a backup" : source ? "Back up a previous identity" : "Back up your conversations"}</DialogTitle>
         <DialogDescription>{mode === "security" ? PEER_ONLY ? "Compare saved fingerprints with your contacts." : "Compare encryption keys or retire an exposed address." : mode === "link" ? "Use the same Serotine identity on your computer and phone." : mode === "restore" ? "Recover a backup, or switch to the identity from your other device." : "Your identity, contacts, messages, files and settings, encrypted."}</DialogDescription>
       </DialogHeader>
       <div className="segmented" role="group" aria-label="Backup actions">
-        {(["backup", "link", "restore", "security"] as const).map(value => <button key={value} type="button" data-state={mode === value ? "checked" : "unchecked"} aria-pressed={mode === value} disabled={busy} onClick={() => {
+        {(["backup", "link", "restore", "security"] as const).map(value => <button key={value} type="button" data-state={mode === value ? "checked" : "unchecked"} aria-pressed={mode === value} disabled={busy} onClick={event => {
+          modePress.current = rememberPointerPress(event)
           setMode(value); setError(null); setStatus(null); setPassword(""); setConfirmation(""); setShowPassword(false); setConflict(null); setSource(null); setFile(null)
         }}>{value === "backup" ? "Backup" : value === "link" ? <span>Link<span className="sr-only"> another device</span></span> : value === "security" ? "Security" : "Restore"}</button>)}
       </div>

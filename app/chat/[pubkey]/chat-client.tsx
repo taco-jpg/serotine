@@ -576,7 +576,7 @@ export default function ChatWindow({ params }: { params: { pubkey: string } }) {
           if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submit() }
         }} />
     <div className="composer-send" data-mode={canRecord ? "voice" : "send"}>
-      {canRecord && <button type="button" className="composer-mic" aria-label="Record voice message" title="Record a voice message" disabled={!usable || !draftReady || sending || attachmentState.unavailable} onClick={() => attachmentComposer.current?.record()}><Mic /></button>}
+      {canRecord && <button type="button" className="composer-mic" aria-label="Record voice message" title="Record a voice message" disabled={!usable || !draftReady || sending || attachmentState.unavailable} onClick={event => attachmentComposer.current?.record(event)}><Mic /></button>}
       <Button type="submit" aria-label="Send message" title="Send" onMouseDown={event => event.preventDefault()} disabled={!usable || !draftReady || (!content.trim() && !hasAttachments) || sending || attachmentsUnavailable || (privateSendingPaused && resolvePluginCommand(content) !== AI_SUMMARY_PLUGIN_ID)} size="icon" className="composer-submit size-full min-h-0 min-w-0 rounded-full shadow-none">{busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}</Button>
     </div>
   </div>

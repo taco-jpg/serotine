@@ -139,6 +139,14 @@ export function GroupSettings({ groupName, members, candidates, canManage, left,
   const [error, setError] = useState("")
   const [confirmLeave, setConfirmLeave] = useState(false)
   const [remove, setRemove] = useState<MemberLabel | null>(null)
+  // Admin identity does not change during membership reconciliation. Keep the
+  // destructive action disabled then, rather than falling back to Leave group.
+  const isAdmin = ownerPub === myPub
+  const groupActionUnavailable = busy || (isAdmin && !canManage)
+  const confirmGroupAction = () => {
+    if (groupActionUnavailable) return
+    void act(isAdmin ? onDissolve : onLeave)
+  }
   const act = async (action: () => Promise<void>) => {
     if (busy) return
     setBusy(true); setError("")
@@ -156,7 +164,8 @@ export function GroupSettings({ groupName, members, candidates, canManage, left,
       }} /></form>}
     {error && <p role="alert">{error}</p>}
     {canManage && pendingInvitations.length > 0 && <div><h3>Pending invitations · {pendingInvitations.length}</h3><ul>{pendingInvitations.map(invitation => <li key={invitation.id} className="setting"><span>{invitation.label}</span><Button size="sm" variant="secondary" disabled={busy} onClick={() => void act(() => onRevoke(invitation.id))}>Revoke</Button></li>)}</ul></div>}
-    {left ? <p className="help">{members.length === 0 ? "This group is closed. Saved messages are still available here." : "You left this group. Saved messages are still available here."}</p> : confirmLeave ? <div className="set rule"><p>{canManage ? "Permanently dissolve this group? All invitations become invalid and no one can send more messages under this group address. Saved copies on other devices cannot be recalled." : "Leave this group? Your saved messages will remain on this device."}</p><DialogFooter><Button variant="secondary" disabled={busy} onClick={() => setConfirmLeave(false)}>Stay</Button><Button variant="destructive" disabled={busy} onClick={() => void act(canManage ? onDissolve : onLeave)}>{busy && <Loader2 className="size-4 animate-spin" />}{canManage ? "Dissolve group" : "Leave group"}</Button></DialogFooter></div> : <div className="rule -mb-2 !pt-2"><button type="button" className="details-row text-destructive" onClick={() => setConfirmLeave(true)}><LogOut /><span>{canManage ? "Dissolve group" : "Leave group"}</span></button></div>}
+    {isAdmin && !canManage && !left && <p role="status" className="help">Updating group membership. Dissolve group will be available when the update finishes.</p>}
+    {left ? <p className="help">{members.length === 0 ? "This group is closed. Saved messages are still available here." : "You left this group. Saved messages are still available here."}</p> : confirmLeave ? <div className="set rule"><p>{isAdmin ? "Permanently dissolve this group? All invitations become invalid and no one can send more messages under this group address. Saved copies on other devices cannot be recalled." : "Leave this group? Your saved messages will remain on this device."}</p><DialogFooter><Button variant="secondary" disabled={busy} onClick={() => setConfirmLeave(false)}>Stay</Button><Button variant="destructive" disabled={groupActionUnavailable} onClick={confirmGroupAction}>{busy && <Loader2 className="size-4 animate-spin" />}{isAdmin ? "Dissolve group" : "Leave group"}</Button></DialogFooter></div> : <div className="rule -mb-2 !pt-2"><button type="button" className="details-row text-destructive" disabled={groupActionUnavailable} onClick={() => { if (!groupActionUnavailable) setConfirmLeave(true) }}><LogOut /><span>{isAdmin ? "Dissolve group" : "Leave group"}</span></button></div>}
     <Dialog open={!!remove} onOpenChange={open => { if (!open && !busy) setRemove(null) }}><DialogContent><DialogHeader><DialogTitle>Remove group member?</DialogTitle><DialogDescription>{remove?.label} will no longer receive new group messages.</DialogDescription></DialogHeader><DialogFooter><Button variant="secondary" disabled={busy} onClick={() => setRemove(null)}>Cancel</Button><Button variant="destructive" disabled={busy} onClick={() => void act(async () => { if (remove) { await onRemove(remove.pub); setRemove(null) } })}>Remove member</Button></DialogFooter></DialogContent></Dialog>
   </div>
 }
